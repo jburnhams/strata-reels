@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from strata_python.clients import faces as fs
 from strata_python.clients import models as sm
 
-from app import describe, jobs, overrides, people, scenes, shots, sources, speech
+from app import describe, jobs, overrides, people, scenes, settings, shots, sources, speech
 from app.models import Source
 
 
@@ -68,8 +68,11 @@ def test_tracks_are_asked_shot_by_shot_and_kept_in_a_file(engine, tmp_path, tape
         assert len([j for j in tape_faces.jobs if j["role"] == "face-tracks"]) == 2
 
 
-def test_every_still_goes_into_the_face_store_under_the_tapes_tag(engine, tmp_path, tape_faces):
+def test_every_still_goes_into_the_face_store_under_the_tapes_tag(engine, tmp_path, tape_faces, monkeypatch):
     src = added(engine, tmp_path)
+    models: list[str] = []
+    index = fs.index
+    monkeypatch.setattr(fs, "index", lambda *a, **k: (models.append(k["model"]), index(*a, **k))[1])
     with Session(engine) as s:
         with pytest.raises(KeyError, match="no face tracks"):
             people.store(s, src)
@@ -80,6 +83,8 @@ def test_every_still_goes_into_the_face_store_under_the_tapes_tag(engine, tmp_pa
         assert {k: len(v) for k, v in kept.payload["faces"].items()} == {"1": 2, "2": 2, "3": 2, "4": 2}
         assert people.store(s, src) == (kept, False)
         tracking = kept.parameters["tracks"]
+    # under the embeddings' model (the faces pack's), so every app's search compares them with its photos: not face-tracks' own name
+    assert models == ["buffalo_l"] * 8
     store = tape_faces.faces
     assert store.tags == {"strata-reels": True}  # other apps see these faces only when they ask for them
     assert len(store.images) == 8
@@ -225,7 +230,7 @@ def test_the_cast_says_who_is_in_each_scene_and_where_on_each_keyframe(engine, t
         assert [p["name"] for p in later.payload["scenes"][1]["people"]] == ["Benjamin"]
 
 
-def test_the_tape_waits_for_its_people_then_goes_on(engine, tmp_path, tape_faces, client: TestClient):
+def test_the_tape_waits_for_its_people_then_goes_on(engine, tmp_path, tape_faces, client: TestClient, monkeypatch):
     src = added(engine, tmp_path)
     q = jobs.queue(engine)
     jobs.ingest_later(q, src)
@@ -242,6 +247,12 @@ def test_the_tape_waits_for_its_people_then_goes_on(engine, tmp_path, tape_faces
     crop = client.get(f"/api/sources/{src.id}/faces/{face}/crop")
     assert (crop.status_code, crop.content[:4]) == (200, b"\x89PNG")
     assert client.get(f"/api/sources/{src.id}/faces/999/crop").status_code == 404
+    # kept once fetched: shown again with the face store out of reach, and only for this tape
+    assert os.path.isfile(os.path.join(settings.SETTINGS.home(), people.CROPS, str(src.id), f"{face}.png"))
+    with monkeypatch.context() as m:
+        m.setattr(fs, "crop_url", lambda face_id: "http://127.0.0.1:9/nothing")
+        again = client.get(f"/api/sources/{src.id}/faces/{face}/crop")
+        assert (again.status_code, again.content, again.headers["content-type"]) == (200, crop.content, "image/png")
     client.post(
         f"/api/sources/{src.id}/people", json={"tracks": got["groups"][0]["tracks"], "answer": "name", "name": "Ann"}
     )

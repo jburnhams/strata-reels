@@ -29,6 +29,7 @@ does what.
 import dataclasses
 import json
 import os
+import urllib.request
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -174,7 +175,9 @@ def store(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
     if tracked is None:
         raise KeyError(f"{source.name} has no face tracks yet")
     got = tracks_of(tracked)
-    model = str(got.raw.get("model") or sm.role_model("faces") or "buffalo_l")
+    # the embeddings' model, as the face store keys them: face-tracks runs the faces pack (buffalo_l), so its stills are searched beside
+    # every app's photos only under that name; its own registry name (buffalo_l-tracks) matched nothing (2026-11-28, tapes stored before)
+    model = str(got.raw.get("embedding_model") or sm.role_model("faces") or "buffalo_l")
     params = {"tracks": tracked.cache_key, "model": model}
     provenance = dataclasses.replace(STORE, model=model)
     stored = results.find(db, results.cache_key("face-store", [source.sha256 or ""], provenance, params))
@@ -232,6 +235,40 @@ def current_store(db: Session, source: Source) -> Result | None:
         (r for r in results.current(db, source, "face-store") if r.parameters.get("tracks") == tracked.cache_key),
         None,
     )
+
+
+CROPS = "face-crops"  # under the app's home: <source id>/<face id>.<ext>, the face store's crops kept once fetched
+
+
+def crop(db: Session, source: Source, face_id: int) -> tuple[bytes, str]:
+    """A face of this tape cut from its still, as (bytes, media type): from the app's own copy when it has one, else from the face
+    store (then kept). The People tab shows a crop per track (a long tape, hundreds at once): each fetched through the face store
+    held a database connection here and one there, and a page of them ran Postgres out of connections, so crops failed ("No
+    picture", 2026-11-28). A face id names one face for good, so the copy never goes stale; the folder is per tape so a copy also
+    says the face is this tape's. KeyError for a face not on the tape."""
+    folder = os.path.join(settings.SETTINGS.home(), CROPS, str(source.id))
+    for ext, kind in _KINDS.items():
+        kept = os.path.join(folder, f"{face_id}{ext}")
+        if os.path.isfile(kept):
+            with open(kept, "rb") as f:
+                return f.read(), kind
+    stored = current_store(db, source)
+    if stored is None or not any(face_id in ids for ids in stored.payload["faces"].values()):
+        raise KeyError(f"face {face_id} is not one of this tape's")
+    db.close()  # its connection back to the pool before the wait on the face store
+    with urllib.request.urlopen(fs.crop_url(face_id), timeout=30) as r:  # noqa: S310 - the service's URL
+        body, kind = r.read(), str(r.headers.get("Content-Type") or "image/webp").split(";")[0].strip()
+    ext = next((e for e, k in _KINDS.items() if k == kind), None)
+    if ext is not None:
+        os.makedirs(folder, exist_ok=True)
+        part = os.path.join(folder, f".{face_id}.{uuid.uuid4().hex}.part")
+        with open(part, "wb") as f:
+            f.write(body)
+        os.replace(part, os.path.join(folder, f"{face_id}{ext}"))
+    return body, kind
+
+
+_KINDS = {".webp": "image/webp", ".jpg": "image/jpeg", ".png": "image/png"}
 
 
 # --- what the person said ---------------------------------------------------------------------------------------------

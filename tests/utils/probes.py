@@ -129,7 +129,16 @@ def name_chapter(params):
 
 # Faces on the tape, followed shot by shot (strata-models' face-tracks): one person (A) in the first shot and again in
 # the second, beside another (B), who is alone in the last. Two people seen together are never one.
-NO_TRACKS = {"tracks": [], "together": [], "width": 720, "height": 576, "fps": 10.0, "model": "buffalo_l"}
+# `model` is face-tracks' own registry name; `embedding_model` the face store's name for its embeddings (the faces pack's)
+NO_TRACKS = {
+    "tracks": [],
+    "together": [],
+    "width": 720,
+    "height": 576,
+    "fps": 10.0,
+    "model": "buffalo_l-tracks",
+    "embedding_model": "buffalo_l",
+}
 A, B = [1.0, 0.0], [0.0, 1.0]
 TRACKS = [
     # id, shot, start, end, who, box (x0, y0, x1, y1 in the video's pixels)
