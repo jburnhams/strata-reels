@@ -378,8 +378,8 @@ describe('the people on a tape', () => {
     expect(answeredNote({ answer: 'skip' }, 2, true)).toBe('Skipped 2\u00a0faces.')
     expect(answeredNote({ answer: 'not-faces' }, 4, false)).toBe('Marked a group as not faces.')
     expect(answeredNote({ answer: 'not-faces' }, 1, true)).toBe('Marked 1\u00a0face as not faces.')
-    expect(splitNote(0, 8)).toMatch(/^Your answer is for the whole group\. If some are someone else/)
-    expect(splitNote(8, 8)).toBe('Your answer is for the whole group: every face is chosen.')
+    expect(splitNote(0, 8)).toBe('No face is chosen: choose the faces your answer is for.')
+    expect(splitNote(8, 8)).toMatch(/^Every face is chosen, so your answer is for the whole group\. Untick any/)
     expect(splitNote(1, 8)).toBe('Your answer is for the 1\u00a0chosen face; the other 7\u00a0faces stay in the group.')
   })
 

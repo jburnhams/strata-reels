@@ -72,7 +72,6 @@ types are generated from it."""
 
 import contextlib
 import os
-import urllib.request
 from collections.abc import AsyncGenerator, Sequence
 from typing import Annotated, Any, Literal
 
@@ -256,14 +255,9 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.get("/api/sources/{source_id}/faces/{face_id}/crop")
     def get_face_crop(source_id: int, face_id: int, s: DbSession) -> Response:
         # Through this server, so the page reaches strata-models only through the app (one origin, one base path), and
-        # only for faces of this tape.
-        kept = people.current_store(s, one(s, source_id))
-        if kept is None or not any(face_id in ids for ids in kept.payload["faces"].values()):
-            raise KeyError(f"face {face_id} is not one of this tape's")
-        with urllib.request.urlopen(face_store.crop_url(face_id), timeout=30) as r:  # noqa: S310 - the service's URL
-            return Response(
-                r.read(), media_type=r.headers.get("Content-Type", "image/webp"), headers={"Cache-Control": IMMUTABLE}
-            )
+        # only for faces of this tape; kept on disk once fetched (people.crop).
+        body, kind = people.crop(s, one(s, source_id), face_id)
+        return Response(body, media_type=kind, headers={"Cache-Control": IMMUTABLE})
 
     @app.get("/api/people")
     def get_known(q: str | None = None) -> list[Known]:

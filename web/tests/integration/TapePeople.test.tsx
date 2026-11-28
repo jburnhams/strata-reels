@@ -41,9 +41,11 @@ describe('the people on a tape', () => {
     const { user } = openApp('/sources/5?view=people')
     let asked = await group()
     expect(within(asked).getByText('3 groups left')).toBeInTheDocument()
-    // every face of the group, each one a choice; nothing chosen, the answer is for the whole group
-    expect(within(asked).getAllByRole('checkbox', { name: /Face \d, on screen for / })).toHaveLength(8)
-    expect(within(asked).getByText(/^Your answer is for the whole group\./)).toBeInTheDocument()
+    // every face of the group, each one a choice, all chosen to start with: the answer is for the whole group
+    const faces = within(asked).getAllByRole('checkbox', { name: /Face \d, on screen for / })
+    expect(faces).toHaveLength(8)
+    expect(faces.every(f => (f as HTMLInputElement).checked)).toBe(true)
+    expect(within(asked).getByText(/^Every face is chosen, so your answer is for the whole group\./)).toBeInTheDocument()
     expectOneFilledButton()
     await user.click(within(asked).getByRole('button', { name: 'This is Uncle Pete' }))
     asked = await group()
@@ -98,17 +100,30 @@ describe('the people on a tape', () => {
     startNaming()
     const { user } = openApp('/sources/5?view=people')
     let asked = await group()
+    // nothing chosen, nothing can be answered
+    await user.click(within(asked).getByRole('button', { name: 'Choose none' }))
+    expect(within(asked).getByText('No face is chosen: choose the faces your answer is for.')).toBeInTheDocument()
+    expect(within(asked).getByRole('button', { name: 'This is Uncle Pete' })).toBeDisabled()
+    expect(within(asked).getByRole('button', { name: 'Skip' })).toBeDisabled()
+    expect(within(asked).getByRole('button', { name: 'Not faces' })).toBeDisabled()
+    await user.type(within(asked).getByRole('textbox', { name: 'Someone else: their name' }), 'Cousin Amy')
+    await user.click(within(asked).getByRole('button', { name: 'Name them' }))
+    expect(within(asked).getByText('Choose the faces that are them first.')).toBeInTheDocument()
+    await user.clear(within(asked).getByRole('textbox', { name: 'Someone else: their name' }))
     await user.click(within(asked).getByRole('checkbox', { name: /^Select Face 2,/ }))
     await user.click(within(asked).getByRole('checkbox', { name: /^Select Face 4,/ }))
     expect(within(asked).getByText(/^Your answer is for the 2\schosen faces; the other 6\sfaces stay in the group\.$/)).toBeInTheDocument()
     expectOneFilledButton()
     await user.type(within(asked).getByRole('textbox', { name: 'Someone else: their name' }), 'Cousin Amy')
     await user.click(within(asked).getByRole('button', { name: 'Name them' }))
-    // the rest of the group is asked about next, still with its suggestion, and nothing is chosen
+    // the rest of the group is asked about next, still with its suggestion, every face chosen again
     asked = await group()
     expect(within(asked).getByText('3 groups left')).toBeInTheDocument()
-    expect(within(asked).getAllByRole('checkbox', { name: /Face \d, on screen for / })).toHaveLength(6)
+    const rest = within(asked).getAllByRole('checkbox', { name: /Face \d, on screen for / })
+    expect(rest).toHaveLength(6)
+    expect(rest.every(f => (f as HTMLInputElement).checked)).toBe(true)
     expect(screen.getByText('Named Cousin Amy.')).toBeInTheDocument()
+    await user.click(within(asked).getByRole('button', { name: 'Choose none' }))
     await user.click(within(asked).getByRole('checkbox', { name: /^Select Face 6,/ }))
     expect(within(asked).getByRole('button', { name: 'This one is Uncle Pete' })).toBeInTheDocument()
     await user.click(within(asked).getByRole('button', { name: /^Skip 1\sface$/ }))
@@ -117,6 +132,25 @@ describe('the people on a tape', () => {
     expect(mock.people[5].groups[0].tracks).toEqual(['t3', 't14', 't25', 't27', 't31', 't33'])
     expect(within(await group()).getAllByRole('checkbox', { name: /Face \d, on screen for / })).toHaveLength(5)
     await user.click(screen.getByRole('button', { name: 'Undo' }))
+  })
+
+  it('sends an answer still in its Undo window when the page goes away', async () => {
+    startNaming()
+    const { user } = openApp('/sources/5?view=people')
+    await user.click(within(await group()).getByRole('button', { name: 'This is Uncle Pete' }))
+    expect(mock.people[5].groups).toHaveLength(3) // waiting out its window
+    window.dispatchEvent(new Event('pagehide'))
+    await waitFor(() => expect(mock.people[5].people.map(p => p.name)).toContain('Uncle Pete'))
+  })
+
+  it('says so when the answer sent as the page goes fails, and the group is back', async () => {
+    startNaming()
+    server.use(http.post('*/api/sources/:id/people', () => new HttpResponse(null, { status: 503 })))
+    const { user } = openApp('/sources/5?view=people')
+    await user.click(within(await group()).getByRole('button', { name: 'This is Uncle Pete' }))
+    window.dispatchEvent(new Event('pagehide'))
+    expect(await screen.findByText(/^The group is back: the answer did not go through\./)).toBeInTheDocument()
+    expect(within(await group()).getByText('3 groups left')).toBeInTheDocument()
   })
 
   it('skips the rest, which lets the scenes be described', async () => {

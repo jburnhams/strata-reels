@@ -4,6 +4,29 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-28
 
+**People tab: an answer still in its Undo window is sent when the page goes (branch `people-tab-speed`)**
+Found while looking at answers that seemed not to stick: `useUndoable` commits a pending removal when its owner unmounts, but a reload or a closed tab never unmounts, so an answer given less than 8 seconds before a reload was dropped. (The answers Jonathan saw come back were the tag read fixed above; this is a second way to lose one.)
+- `web/src/screens/TapePeople.tsx`: `pagehide` flushes the pending answer, and the answer's request is `keepalive`, so the browser finishes it after the page has gone.
+- `web/tests/integration/TapePeople.test.tsx`: the answer sent on `pagehide`, and its failure shown with the group back.
+
+**People tab: answers are read back (branch `people-tab-speed`)**
+Jonathan: "Add to Hannah Riches", reload, and the same faces are there as if never added. Every answer reached the face store (batches 370-416 on 2026-11-28 are this tape's), but reels read its decisions back by the tape's tag, and the face store lists an opt-in tag's pictures (the app tag `strata-reels`) only to a caller who names it: the read answered nothing, so every track stayed open. The stand-in face store does not hide opt-in tags, so the tests did not see it.
+- `src/app/people.py`: `decisions` reads by the app tag (naming it asks for it) and keeps the tape's pictures.
+- `tests/unit/test_people.py`: an answer read back through a face store that hides opt-in tags as the service does.
+
+**People tab: every face of a group starts chosen (branch `people-tab-speed`)**
+Jonathan: with no face chosen, "This is X", a typed name or "Add to them" should be for all of the group, and perhaps all should be chosen to start with, as nothing chosen meaning everyone was confusing. It did answer for the whole group, but the grid did not show that.
+- `web/src/screens/TapePeople.tsx`: `useSelection`'s `initial` chooses every face of a group when it is shown, so an answer straight away is for the whole group and the grid shows each face ticked; untick any that are someone else. After an answer for part of a group, the rest are all chosen again. With nothing chosen, every answer is disabled and the name form says "Choose the faces that are them first." `splitNote`: the sentences for all and none.
+- `web/tests/integration/TapePeople.test.tsx`, `web/tests/unit/logic.test.ts`: all chosen at first and after a split; nothing chosen answers nothing. Visual baselines of the naming shots regenerated on the CI runner.
+- `web/tests/visual/baselines/`: the four People naming shots, every face ticked and the new note (looked at).
+
+**People tab: crops kept on disk, and the tape's faces stored under the model other apps search (branch `people-tab-speed`)**
+Jonathan: the People tab is very slow to load and shows a few "No picture". The crops failed because the face store's Postgres had run out of connections: each crop held a connection here and one in strata-models for the whole fetch, and the tab asks for a crop per track (hundreds on a real tape). The slowness was strata-models' `group-tracks` (14 of 15 s, an exact vector scan per group; its own PR). Found on the way: the tape's stills were indexed under `buffalo_l-tracks`, face-tracks' registry name, while every other app's faces are under `buffalo_l` (the same ArcFace network), so a face named on a tape was never compared with anyone's photos, shared or not.
+- `src/app/people.py`: `crop` (**new**) serves a face's crop from `<home>/face-crops/<source>/<face>.<ext>` when kept, else checks the face is the tape's, gives the database connection back and fetches it from the face store, then keeps it (a face id is one face for good). `store` indexes under the answer's `embedding_model` (strata-models' face-tracks gives it), else the faces role's model, never face-tracks' own name.
+- `src/app/server/app.py`: the crop route calls `people.crop`.
+- `tests/utils/probes.py`: face-tracks' answer carries `model: buffalo_l-tracks` and `embedding_model: buffalo_l`, as the service's. `tests/unit/test_people.py`: the stills indexed under `buffalo_l`; a crop shown again with the face store out of reach.
+- Tapes stored before this keep their `buffalo_l-tracks` embeddings until the tape is added again (`app add`: the store step's parameters name the model, so it runs and indexes the same pictures under `buffalo_l`; the face store keeps each face, and the decisions on it, when a picture is indexed again with another model).
+
 **Split a group of faces that is more than one person (branch `claude/project-thread-l890x5`)**
 Jonathan, after naming the VHS tape: a group can hold several people, so there should be a way to pick some of its faces (a highlight on each) and have the answer apply to those alone, the rest left as the group, with every face of the group in view and a scroll. The highlight is SelectableGrid's own chosen style (the primary border and a ticked box), not a new green, so it matches every other choice of pictures.
 - `src/app/people.py`: `Group.members` (**new** `Member`: each track once, the longest first, with its first still, seconds and start) replaces `Group.faces` (a few crops); `_best` and `SHOWN` are gone, and a named person's face is the first still of their longest track. The answer route already took any tracks of the tape, so answering part of a group needed no change there.
