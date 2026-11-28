@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-28
 
+**strata-python 0.2.28 from PyPI (branch `claude/project-thread-bs7oaa`)**
+Jonathan asked to update the dependency now that strata-python PR #97 is released as 0.2.28, so reels no longer takes it from the PR's commit.
+- `pyproject.toml`, `uv.lock`: `strata-python[db]>=0.2.28,<0.3` from PyPI; the `[tool.uv.sources]` git pin is gone.
+- `AGENTS.md`: the version range.
+
 **People tab: what the face store said kept a while; an answer shows without asking again (branch `people-tab-faster`)**
 Jonathan, on the remaining 8 to 10 s a load: yes to keeping the answers in reels. Each read asked the face store for the tape's decisions (1.9 s), each named person's name (0.6 s each) and the grouping (2.3 s).
 - `src/app/people.py`: `people_of` keeps those for `KEEP_S` (5 minutes) in the server process, keyed by database and face-store result; `answer` writes its decision (and a new person's name) into what is kept, so the next read shows it at once and only the tracks left are grouped again. `forget` drops it all. The gate and `cast` (job processes) still always ask the face store. On the VHS tape: a reload 0.13 s (was 8-10 s); the first read after a restart is still the full one.
