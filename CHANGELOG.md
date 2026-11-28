@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-28
 
+**strata-python 0.2.28 from PyPI (branch `claude/project-thread-bs7oaa`)**
+Jonathan asked to update the dependency now that strata-python PR #97 is released as 0.2.28, so reels no longer takes it from the PR's commit.
+- `pyproject.toml`, `uv.lock`: `strata-python[db]>=0.2.28,<0.3` from PyPI; the `[tool.uv.sources]` git pin is gone.
+- `AGENTS.md`: the version range.
+
 **Face crops with no database, and no transaction held across slow work (branch `claude/project-thread-bs7oaa`)**
 The People tab ran the shared Postgres out of connections. Jonathan asked for pictures on disk to be served without Postgres, by a path with a secret hash so they cannot be enumerated, and, once the server ends a session idle in a transaction for 2 min, for jobs to give their connections back instead of holding one through a long stage. Built on PR #29 (crops kept on disk) and strata-python PR #97 (bounded pools, `links`), taken from its commit until it is released.
 - `src/app/people.py`: `Member.crop` and `Person.crop`, a signed link (`crop_link`, `links()`: strata-python's `Links` under the app's home) written into the People answer, which already read the tape's faces; `fill_crop` fetches a crop the disk does not have from the face store with no database, reading a copy #29 kept under its type's extension first. Crops are now kept as `face-crops/<source>/<face>` (typed by their first bytes). The store stage releases its transaction before its calls to the face store. Replaces `crop`.
