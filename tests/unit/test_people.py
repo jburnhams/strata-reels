@@ -124,6 +124,27 @@ def test_answers_are_read_back_through_the_opt_in_tag(engine, tmp_path, tape_fac
         assert by_group(got) == {"3": ["3", "4"]}
 
 
+def test_the_tab_keeps_what_the_face_store_said_and_an_answer_shows_at_once(engine, tmp_path, tape_faces, monkeypatch):
+    asked: list[str] = []
+    for name in ("images", "identity", "group_tracks"):
+        real = getattr(fs, name)
+        monkeypatch.setattr(fs, name, lambda *a, _real=real, _name=name, **k: (asked.append(_name), _real(*a, **k))[1])
+    src = added(engine, tmp_path)
+    with Session(engine) as s:
+        tracked(s, src)
+        people.people_of(s, src, done=False)
+        assert sorted(asked) == ["group_tracks", "images"]
+        people.people_of(s, src, done=False)  # a reload asks nothing
+        assert sorted(asked) == ["group_tracks", "images"]
+        people.answer(s, src, ["1", "2"], "name", author="person", name="Ann")
+        asked.clear()
+        got = people.people_of(s, src, done=False)
+        assert ([p.name for p in got.people], got.named, got.open) == (["Ann"], 2, 2)
+        assert asked == ["group_tracks"]  # the rest grouped again; the answer and the new name were kept here
+        people.answer(s, src, ["3"], "not-faces", author="person")
+        assert (people.people_of(s, src, done=False).not_faces, asked.count("images")) == (1, 0)
+
+
 def test_naming_a_group_skipping_one_and_the_gate(engine, tmp_path, tape_faces, client: TestClient):
     src = added(engine, tmp_path)
     with Session(engine) as s:
@@ -184,7 +205,8 @@ def test_a_known_person_is_suggested_and_hidden_faces_wait_for_nobody(engine, tm
     tape_faces.faces.suggest["1"] = ann.id
     with Session(engine) as s:
         tracked(s, src)
-        groups = {g.tracks[0]: g for g in people.people_of(s, src, done=False).groups}
+        got_groups = people.people_of(s, src, done=False).groups
+        groups = {g.tracks[0]: g for g in got_groups}
         suggested = groups["1"].suggested
         assert suggested is not None
         assert (suggested.id, suggested.name) == (ann.id, "Ann")
@@ -192,6 +214,8 @@ def test_a_known_person_is_suggested_and_hidden_faces_wait_for_nobody(engine, tm
         kept = people.current_store(s, src)
         assert kept is not None
         tape_faces.faces.hidden.update(f for ids in kept.payload["faces"].values() for f in ids)  # all under the bar
+        assert people.people_of(s, src, done=False).groups == got_groups  # the tab keeps what it was told a while
+        people.forget()
         got = people.people_of(s, src, done=False)
         assert (got.groups, got.hidden, got.open) == ([], 4, 0)
         assert not people.is_open(s, src)
