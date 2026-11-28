@@ -135,7 +135,9 @@ def transcribe(db: Session, source: Source, *, job_id: int | None = None) -> tup
         found = results.find(db, results.cache_key("transcript", [source.sha256], planned, PARAMETERS))
         if found is not None:
             return found, False
-    answer, served = sm.run_with_provenance(ROLE, {"path": os.path.abspath(source.path), **ASK}, APP, priority="low")
+    ask = {"path": os.path.abspath(source.path), **ASK}
+    results.release(db)
+    answer, served = sm.run_with_provenance(ROLE, ask, APP, priority="low")
     return results.record(
         db,
         source,

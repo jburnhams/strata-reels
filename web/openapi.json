@@ -849,6 +849,18 @@
    "Member": {
     "description": "One track of a group, as the person sees it: a still to recognise it by, so a group that holds two people can\nbe split (the answer goes to the tracks chosen, the rest stay a group).",
     "properties": {
+     "crop": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "that still's crop: a signed link, served from disk (`crop_link`)",
+      "title": "Crop"
+     },
      "face": {
       "anyOf": [
        {
@@ -858,7 +870,7 @@
         "type": "null"
        }
       ],
-      "description": "the face store's id of the track's first still, for a crop",
+      "description": "the face store's id of the track's first still",
       "title": "Face"
      },
      "seconds": {
@@ -879,6 +891,7 @@
     "required": [
      "track",
      "face",
+     "crop",
      "seconds",
      "start"
     ],
@@ -1067,6 +1080,18 @@
    "Person": {
     "description": "Someone named on this tape.",
     "properties": {
+     "crop": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "that still's crop, as `Member.crop`",
+      "title": "Crop"
+     },
      "face": {
       "anyOf": [
        {
@@ -1076,7 +1101,7 @@
         "type": "null"
        }
       ],
-      "description": "one of their stills here, for a crop",
+      "description": "one of their stills here",
       "title": "Face"
      },
      "id": {
@@ -1108,7 +1133,8 @@
      "name",
      "tracks",
      "seconds",
-     "face"
+     "face",
+     "crop"
     ],
     "title": "Person",
     "type": "object"
@@ -3763,52 +3789,6 @@
      }
     },
     "summary": "Get Source"
-   }
-  },
-  "/api/sources/{source_id}/faces/{face_id}/crop": {
-   "get": {
-    "operationId": "get_face_crop_api_sources__source_id__faces__face_id__crop_get",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "source_id",
-      "required": true,
-      "schema": {
-       "title": "Source Id",
-       "type": "integer"
-      }
-     },
-     {
-      "in": "path",
-      "name": "face_id",
-      "required": true,
-      "schema": {
-       "title": "Face Id",
-       "type": "integer"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Get Face Crop"
    }
   },
   "/api/sources/{source_id}/keyframes/{name}": {

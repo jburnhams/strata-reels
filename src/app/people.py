@@ -30,6 +30,7 @@ import dataclasses
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 import uuid
 from collections import Counter, defaultdict
@@ -42,6 +43,7 @@ from strata_python import mediatime
 from strata_python.clients import faces as fs
 from strata_python.clients import models as sm
 from strata_python.contracts import ApiModel
+from strata_python.links import Links
 
 from app import derived, overrides, results, scenes, settings, shots
 from app.models import Override, Result, Source
@@ -87,6 +89,7 @@ def track(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
     os.makedirs(folder, exist_ok=True)
     cuts = [float(mediatime.rational(s["start"])) for s in found.payload["shots"][1:]]
     ask = {"path": os.path.abspath(source.path), "cuts": cuts, "out_dir": os.path.join(folder, "stills"), **ASK}
+    results.release(db)
     answer, served = sm.run_with_provenance(ROLE, ask, APP, priority="low")
     got = sm.FaceTracks.from_json(answer)
     with open(os.path.join(folder, "tracks.json.part"), "w", encoding="utf-8") as f:
@@ -184,6 +187,7 @@ def store(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
     stored = results.find(db, results.cache_key("face-store", [source.sha256 or ""], provenance, params))
     if stored is not None:
         return stored, False
+    results.release(db)  # a call to the face store per still, hundreds of them: no transaction held across them
     fs.set_tag(TAG, opt_in=True)
     w, h = still_size(got.width, got.height)
     kx, ky = w / got.width if got.width else 1.0, h / got.height if got.height else 1.0
@@ -238,38 +242,48 @@ def current_store(db: Session, source: Source) -> Result | None:
     )
 
 
-CROPS = "face-crops"  # under the app's home: <source id>/<face id>.<ext>, the face store's crops kept once fetched
+CROPS = "face-crops"  # under the app's home: <source id>/<face id>, the face store's crops kept once fetched
 
 
-def crop(db: Session, source: Source, face_id: int) -> tuple[bytes, str]:
-    """A face of this tape cut from its still, as (bytes, media type): from the app's own copy when it has one, else from the face
-    store (then kept). The People tab shows a crop per track (a long tape, hundreds at once): each fetched through the face store
-    held a database connection here and one there, and a page of them ran Postgres out of connections, so crops failed ("No
-    picture", 2026-11-28). A face id names one face for good, so the copy never goes stale; the folder is per tape so a copy also
-    says the face is this tape's. KeyError for a face not on the tape."""
-    folder = os.path.join(settings.SETTINGS.home(), CROPS, str(source.id))
-    for ext, kind in _KINDS.items():
-        kept = os.path.join(folder, f"{face_id}{ext}")
-        if os.path.isfile(kept):
-            with open(kept, "rb") as f:
-                return f.read(), kind
-    stored = current_store(db, source)
-    if stored is None or not any(face_id in ids for ids in stored.payload["faces"].values()):
-        raise KeyError(f"face {face_id} is not one of this tape's")
-    db.close()  # its connection back to the pool before the wait on the face store
-    with urllib.request.urlopen(fs.crop_url(face_id), timeout=30) as r:  # noqa: S310 - the service's URL
-        body, kind = r.read(), str(r.headers.get("Content-Type") or "image/webp").split(";")[0].strip()
-    ext = next((e for e, k in _KINDS.items() if k == kind), None)
-    if ext is not None:
-        os.makedirs(folder, exist_ok=True)
-        part = os.path.join(folder, f".{face_id}.{uuid.uuid4().hex}.part")
-        with open(part, "wb") as f:
-            f.write(body)
-        os.replace(part, os.path.join(folder, f"{face_id}{ext}"))
-    return body, kind
+def links() -> Links:
+    """Signed links to files under the app's home (`strata_python.links`; the key is `links.key` there)."""
+    return Links(settings.SETTINGS.home())
 
 
-_KINDS = {".webp": "image/webp", ".jpg": "image/jpeg", ".png": "image/png"}
+def crop_path(source_id: int, face_id: int) -> str:
+    return f"{CROPS}/{source_id}/{face_id}"
+
+
+def crop_link(source: Source, face_id: int | None) -> str | None:
+    """The URL a page shows a face's crop at, or None for a track with no still. The People tab shows a crop per track
+    (a long tape, hundreds at once), and each request that looked up the tape's faces held a database connection here
+    (and, before the crops were kept, one in the face store too), so a page of them ran Postgres out of connections
+    ("No picture", 2026-11-28). The link is written into the People answer, which already read the tape's faces, and
+    signed, so the crop is served from disk with no database at all and only for faces this answer named."""
+    return None if face_id is None else links().url(crop_path(source.id, face_id))
+
+
+def fill_crop(path: str) -> bytes | None:
+    """A crop the disk does not have yet (`web.add_files`' fill): from the face store, which says what it is in its
+    first bytes. The path was signed by `crop_link`, so the face is this tape's; None (404) for any other path."""
+    parts = path.split("/")
+    if len(parts) != 3 or parts[0] != CROPS or not (parts[1].isdigit() and parts[2].isdigit()):
+        return None
+    folder = os.path.join(settings.SETTINGS.home(), CROPS, parts[1])
+    for ext in _OLD:  # kept by the release before the links, under the face store's type
+        if os.path.isfile(old := os.path.join(folder, parts[2] + ext)):
+            with open(old, "rb") as f:
+                return f.read()
+    try:
+        with urllib.request.urlopen(fs.crop_url(int(parts[2])), timeout=30) as r:  # noqa: S310 - the service's URL
+            return r.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+
+
+_OLD = (".webp", ".jpg", ".png")
 
 
 # --- what the person said ---------------------------------------------------------------------------------------------
@@ -399,7 +413,8 @@ class Member(ApiModel):
     be split (the answer goes to the tracks chosen, the rest stay a group)."""
 
     track: str
-    face: int | None = Field(description="the face store's id of the track's first still, for a crop")
+    face: int | None = Field(description="the face store's id of the track's first still")
+    crop: str | None = Field(description="that still's crop: a signed link, served from disk (`crop_link`)")
     seconds: float = Field(description="how long the track is on screen")
     start: float = Field(description="when it starts, seconds into the tape")
 
@@ -422,7 +437,8 @@ class Person(ApiModel):
     name: str | None
     tracks: int
     seconds: float
-    face: int | None = Field(description="one of their stills here, for a crop")
+    face: int | None = Field(description="one of their stills here")
+    crop: str | None = Field(description="that still's crop, as `Member.crop`")
 
 
 class People(ApiModel):
@@ -478,7 +494,7 @@ def people_of(db: Session, source: Source, *, done: bool) -> People:
     groups = [
         Group(
             tracks=g.tracks,
-            members=members(g.tracks, faces, by_id),
+            members=members(source, g.tracks, faces, by_id),
             seconds=round(sum(by_id[k].end - by_id[k].start for k in g.tracks), 1),
             first=round(min(by_id[k].start for k in g.tracks), 1),
             suggested=None
@@ -490,16 +506,19 @@ def people_of(db: Session, source: Source, *, done: bool) -> People:
     mine: dict[int, list[str]] = defaultdict(list)
     for k, who in state.person.items():
         mine[who].append(k)
-    people = [
-        Person(
-            id=who,
-            name=name_of(db, who),
-            tracks=len(ks),
-            seconds=round(sum(by_id[k].end - by_id[k].start for k in ks if k in by_id), 1),
-            face=members([k for k in ks if k in by_id], faces, by_id)[0].face,
+    people: list[Person] = []
+    for who, ks in mine.items():
+        shown = members(source, [k for k in ks if k in by_id], faces, by_id)[0]
+        people.append(
+            Person(
+                id=who,
+                name=name_of(db, who),
+                tracks=len(ks),
+                seconds=round(sum(by_id[k].end - by_id[k].start for k in ks if k in by_id), 1),
+                face=shown.face,
+                crop=shown.crop,
+            )
         )
-        for who, ks in mine.items()
-    ]
     people.sort(key=lambda p: (-p.seconds, p.id))
     counts = Counter(state.status.values())
     return People(
@@ -515,14 +534,18 @@ def people_of(db: Session, source: Source, *, done: bool) -> People:
     )
 
 
-def members(keys: Sequence[str], faces: Mapping[str, Sequence[int]], by_id: Mapping[str, sm.FaceTrack]) -> list[Member]:
+def members(
+    source: Source, keys: Sequence[str], faces: Mapping[str, Sequence[int]], by_id: Mapping[str, sm.FaceTrack]
+) -> list[Member]:
     """Every track of a group with one still each, the longest first (then the earliest), so the person sees all of
     it and can pick out the ones that are someone else."""
     order = sorted(keys, key=lambda k: (-(by_id[k].end - by_id[k].start), by_id[k].start, k))
+    first = {k: next(iter(faces.get(k, ())), None) for k in order}
     return [
         Member(
             track=k,
-            face=next(iter(faces.get(k, ())), None),
+            face=first[k],
+            crop=crop_link(source, first[k]),
             seconds=round(by_id[k].end - by_id[k].start, 1),
             start=round(by_id[k].start, 1),
         )

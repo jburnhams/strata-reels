@@ -20,7 +20,8 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
     GET /api/sources/{id}/people      its faces (`people.People`): groups of tracks left to name, the people named
     POST /api/sources/{id}/people {tracks, answer: name|not-faces|skip, name?, person?}   the person's answer for a
                                       group; queues the tape's job (the gate asks again, the cast is made again)
-    GET /api/sources/{id}/faces/{face}/crop   one of its faces, cut from its still by strata-models' face store
+    GET /api/files/{signature}/face-crops/{id}/{face}   one of its faces, cut from its still by strata-models' face
+                                      store: the link the People answer gives, read from disk with no database
     GET /api/people?q=                people the face store knows, to add a group to
     GET /api/sources/{id}/transcript  its speech, segment by segment with word timings
     GET /api/sources/{id}/peaks?buckets=4000   its waveform, reduced to that many slices (404 before it is made)
@@ -252,12 +253,8 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         jobs.ingest_later(jobs.queue(records.engine()), source, by=WHO)
         return people.people_of(s, source, done=named(source))
 
-    @app.get("/api/sources/{source_id}/faces/{face_id}/crop")
-    def get_face_crop(source_id: int, face_id: int, s: DbSession) -> Response:
-        # Through this server, so the page reaches strata-models only through the app (one origin, one base path), and
-        # only for faces of this tape; kept on disk once fetched (people.crop).
-        body, kind = people.crop(s, one(s, source_id), face_id)
-        return Response(body, media_type=kind, headers={"Cache-Control": IMMUTABLE})
+    # Face crops by the signed links the People answer gives (`people.crop_link`): from disk, no database.
+    web.add_files(app, people.links(), fill=people.fill_crop)
 
     @app.get("/api/people")
     def get_known(q: str | None = None) -> list[Known]:

@@ -136,6 +136,16 @@ def current(db: Session, source: Source, kind: str) -> list[Result]:
     return sorted(rows, key=_when)
 
 
+def release(db: Session) -> None:
+    """End the session's transaction before slow work (ffmpeg, a strata-models job, a run of face store calls), so its
+    connection goes back to the pool while it runs; the next query takes one again. The shared Postgres ends a session
+    left idle in a transaction for 2 min (strata-python's pool), and a stage that read its inputs and then waited an
+    hour on a model inside the same transaction held a connection all that time. Call it with every argument of the
+    slow call already worked out: with `expire_on_commit` (the default) a row read after this is fetched again, in a
+    new transaction."""
+    db.commit()
+
+
 def find(db: Session, key: str) -> Result | None:
     """The current result with this cache key: a job looks before it asks strata-models to do the work again."""
     return db.scalars(select(Result).where(Result.cache_key == key, Result.superseded_by.is_(None))).first()

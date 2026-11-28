@@ -122,7 +122,9 @@ def detect(db: Session, source: Source, *, job_id: int | None = None) -> tuple[R
         found = results.find(db, results.cache_key("shots", [source.sha256], planned, ASK))
         if found is not None:
             return found, False
-    answer, served = sm.run_with_provenance(ROLE, {"path": os.path.abspath(source.path), **ASK}, APP, priority="low")
+    ask = {"path": os.path.abspath(source.path), **ASK}
+    results.release(db)
+    answer, served = sm.run_with_provenance(ROLE, ask, APP, priority="low")
     return results.record(
         db,
         source,
@@ -178,12 +180,10 @@ def keyframes(db: Session, source: Source, *, job_id: int | None = None) -> tupl
     if found is not None and os.path.isdir(derived.path_of(found)):
         return found, False
     rel = os.path.join(derived.folder(key), "keyframes")
+    path, frames, info = source.path, keyframe_frames(shots.payload), media.Probe.from_json(source.path, source.probe)
+    results.release(db)
     made = derive.frames(
-        source.path,
-        os.path.join(settings.SETTINGS.home(), rel),
-        keyframe_frames(shots.payload),
-        height=int(KEYFRAMES["height"]),
-        info=media.Probe.from_json(source.path, source.probe),
+        path, os.path.join(settings.SETTINGS.home(), rel), frames, height=int(KEYFRAMES["height"]), info=info
     )
     if found is not None:
         return found, True  # the folder was cleared: made again at the same path, the row kept (append-only)

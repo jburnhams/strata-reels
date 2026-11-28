@@ -491,6 +491,7 @@ def name(db: Session, source: Source, *, job_id: int | None = None) -> list[tupl
             if stored is not None:
                 out.append((stored, False))
                 continue
+        results.release(db)
         answer, served = sm.run_with_provenance(
             NAME_ROLE, {"preset": NAME_PRESET, "context": context}, shots.APP, priority="low"
         )

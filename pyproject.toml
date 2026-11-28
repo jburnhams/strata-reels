@@ -75,3 +75,7 @@ typeCheckingMode = "strict"
 
 [tool.strata-db]
 file = "src/app/strata-db.toml"
+
+[tool.uv.sources]
+# strata-python PR #97 (bounded pools, signed file links) until its release: then back to PyPI
+strata-python = { git = "https://github.com/jburnhams/strata-python", rev = "6605cdd" }
