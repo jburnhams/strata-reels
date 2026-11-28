@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-28
 
+**People tab: answers are read back (branch `people-tab-speed`)**
+Jonathan: "Add to Hannah Riches", reload, and the same faces are there as if never added. Every answer reached the face store (batches 370-416 on 2026-11-28 are this tape's), but reels read its decisions back by the tape's tag, and the face store lists an opt-in tag's pictures (the app tag `strata-reels`) only to a caller who names it: the read answered nothing, so every track stayed open. The stand-in face store does not hide opt-in tags, so the tests did not see it.
+- `src/app/people.py`: `decisions` reads by the app tag (naming it asks for it) and keeps the tape's pictures.
+- `tests/unit/test_people.py`: an answer read back through a face store that hides opt-in tags as the service does.
+
 **People tab: every face of a group starts chosen (branch `people-tab-speed`)**
 Jonathan: with no face chosen, "This is X", a typed name or "Add to them" should be for all of the group, and perhaps all should be chosen to start with, as nothing chosen meaning everyone was confusing. It did answer for the whole group, but the grid did not show that.
 - `web/src/screens/TapePeople.tsx`: `useSelection`'s `initial` chooses every face of a group when it is shown, so an answer straight away is for the whole group and the grid shows each face ticked; untick any that are someone else. After an answer for part of a group, the rest are all chosen again. With nothing chosen, every answer is disabled and the name form says "Choose the faces that are them first." `splitNote`: the sentences for all and none.

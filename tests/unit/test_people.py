@@ -105,6 +105,25 @@ def test_a_still_of_a_wide_video_has_its_box_in_the_frames_pixels():
     assert people.still_size(1921, 1081) == (1600, 900)
 
 
+def test_answers_are_read_back_through_the_opt_in_tag(engine, tmp_path, tape_faces, monkeypatch):
+    # The face store lists an opt-in tag's pictures only to a caller who names that tag (the stand-in does not): a read by
+    # the tape's tag answered nothing on the real service, so every answer looked unanswered after a reload.
+    images = fs.images
+
+    def as_the_service(app=None, *, tag=None, page=500):
+        hidden = {t for t, opt_in in tape_faces.faces.tags.items() if opt_in and t != tag}
+        return (i for i in images(app, tag=tag, page=page) if not hidden & set(i.tags))
+
+    monkeypatch.setattr(fs, "images", as_the_service)
+    src = added(engine, tmp_path)
+    with Session(engine) as s:
+        tracked(s, src)
+        people.answer(s, src, ["1", "2"], "name", author="person", name="Ann")
+        got = people.people_of(s, src, done=False)
+        assert (got.named, got.open, [p.name for p in got.people]) == (2, 2, ["Ann"])
+        assert by_group(got) == {"3": ["3", "4"]}
+
+
 def test_naming_a_group_skipping_one_and_the_gate(engine, tmp_path, tape_faces, client: TestClient):
     src = added(engine, tmp_path)
     with Session(engine) as s:

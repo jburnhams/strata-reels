@@ -303,10 +303,15 @@ def said_key(db: Session, source: Source) -> list[int]:
 
 
 def decisions(faces: Mapping[str, Sequence[int]], tag: str) -> dict[int, tuple[int | None, str | None]]:
-    """face id -> (person, status) for the tape's stills, read from the face store."""
+    """face id -> (person, status) for the tape's stills, read from the face store. Asked by the app's own tag, not the
+    tape's (`tag`, kept for the callers): the app tag is opt-in, and the face store leaves an opt-in tag's pictures out of
+    every list that does not name it, so a read by the tape's tag answered nothing and every answer the person gave
+    looked unanswered after a reload (2026-11-28). The app's pictures of every tape, kept to this tape's faces."""
     want = {f for ids in faces.values() for f in ids}
     out: dict[int, tuple[int | None, str | None]] = {}
-    for img in fs.images(APP, tag=tag):
+    for img in fs.images(APP, tag=TAG):
+        if tag not in img.tags:
+            continue
         for f in img.faces:
             if f.id in want:
                 out[f.id] = (f.identity_id, f.status)
