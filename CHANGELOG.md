@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-28
 
+**People tab: what the face store said kept a while; an answer shows without asking again (branch `people-tab-faster`)**
+Jonathan, on the remaining 8 to 10 s a load: yes to keeping the answers in reels. Each read asked the face store for the tape's decisions (1.9 s), each named person's name (0.6 s each) and the grouping (2.3 s).
+- `src/app/people.py`: `people_of` keeps those for `KEEP_S` (5 minutes) in the server process, keyed by database and face-store result; `answer` writes its decision (and a new person's name) into what is kept, so the next read shows it at once and only the tracks left are grouped again. `forget` drops it all. The gate and `cast` (job processes) still always ask the face store. On the VHS tape: a reload 0.13 s (was 8-10 s); the first read after a restart is still the full one.
+- `tests/unit/test_people.py`: a reload asks nothing; after an answer only the grouping is asked; a change made in the face store shows once forgotten.
+
 **People tab: an answer still in its Undo window is sent when the page goes (branch `people-tab-speed`)**
 Found while looking at answers that seemed not to stick: `useUndoable` commits a pending removal when its owner unmounts, but a reload or a closed tab never unmounts, so an answer given less than 8 seconds before a reload was dropped. (The answers Jonathan saw come back were the tag read fixed above; this is a second way to lose one.)
 - `web/src/screens/TapePeople.tsx`: `pagehide` flushes the pending answer, and the answer's request is `keepalive`, so the browser finishes it after the page has gone.

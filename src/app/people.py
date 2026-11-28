@@ -28,11 +28,12 @@ does what.
 
 import dataclasses
 import json
+import time
 import os
 import urllib.request
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import Field
@@ -318,6 +319,45 @@ def decisions(faces: Mapping[str, Sequence[int]], tag: str) -> dict[int, tuple[i
     return out
 
 
+# --- what the People tab asked the face store, kept a while ------------------------------------------------------------
+# The tab is read on every load and after every answer, and each read asked the face store for the tape's decisions (the
+# pictures a page at a time, 1.9 s on the VHS tape), each named person's name (0.6 s each) and the grouping (2.3 s): 8 to
+# 10 s a load (2026-11-28). Kept in this process for KEEP_S, an answer given here updates them at once; what is changed
+# on strata-models' own pages (a rename, an undo) shows within KEEP_S. Only the tab reads these: the gate and the cast run
+# in job processes and always ask, so a name given here is never missed there.
+KEEP_S = 300.0
+_kept: dict[tuple[str, str, object], tuple[float, Any]] = {}
+
+
+def _reuse(db: Session, what: str, key: object, make: Callable[[], Any]) -> Any:
+    k = (
+        str(db.get_bind().engine.url),
+        what,
+        key,
+    )  # the database too: tests (and a CLI beside the server) use their own
+    hit = _kept.get(k)
+    if hit is not None and time.monotonic() - hit[0] < KEEP_S:
+        return hit[1]
+    value = make()
+    _kept[k] = (time.monotonic(), value)
+    return value
+
+
+def forget() -> None:
+    """Drop everything kept: the next read asks the face store again."""
+    _kept.clear()
+
+
+def _forget_old() -> None:
+    now = time.monotonic()
+    for k in [k for k, (at, _) in _kept.items() if now - at >= KEEP_S]:
+        _kept.pop(k, None)
+
+
+def name_of(db: Session, who: int) -> str | None:
+    return _reuse(db, "name", who, lambda: fs.identity(who, app=APP).name)
+
+
 def decide(
     faces: Mapping[str, Sequence[int]],
     said: Mapping[int, tuple[int | None, str | None]],
@@ -409,19 +449,27 @@ def people_of(db: Session, source: Source, *, done: bool) -> People:
         return People(
             waiting=waiting, groups=[], people=[], open=0, named=0, skipped=0, not_faces=0, hidden=0, done=done
         )
+    _forget_old()
     faces: dict[str, list[int]] = kept.payload["faces"]
-    said = decisions(faces, kept.payload["tag"])
+    said: dict[int, tuple[int | None, str | None]] = _reuse(
+        db, "said", kept.id, lambda: decisions(faces, kept.payload["tag"])
+    )
     first = decide(faces, said, skipped(db, source, kept))
     got = tracks_of(tracked)
     by_id = {str(t.id): t for t in got.tracks}
     open_keys = first.open()
-    grouped = (
-        fs.group_tracks(
-            {k: by_id[k].embedding for k in open_keys},
-            app=APP,
-            faces={k: faces[k] for k in open_keys},
-            apart=[(str(a), str(b)) for a, b in got.together],
-            include=[TAG],
+    grouped: fs.TrackGroups = (
+        _reuse(
+            db,
+            "groups",
+            (kept.id, tuple(sorted(open_keys))),  # an answer changes what is open, so the tracks are grouped again
+            lambda: fs.group_tracks(
+                {k: by_id[k].embedding for k in open_keys},
+                app=APP,
+                faces={k: faces[k] for k in open_keys},
+                apart=[(str(a), str(b)) for a, b in got.together],
+                include=[TAG],
+            ),
         )
         if open_keys
         else fs.TrackGroups([], [])
@@ -445,7 +493,7 @@ def people_of(db: Session, source: Source, *, done: bool) -> People:
     people = [
         Person(
             id=who,
-            name=fs.identity(who, app=APP).name,
+            name=name_of(db, who),
             tracks=len(ks),
             seconds=round(sum(by_id[k].end - by_id[k].start for k in ks if k in by_id), 1),
             face=members([k for k in ks if k in by_id], faces, by_id)[0].face,
@@ -485,6 +533,14 @@ def members(keys: Sequence[str], faces: Mapping[str, Sequence[int]], by_id: Mapp
 Answer = Literal["name", "not-faces", "skip"]
 
 
+def _told(db: Session, kept: Result, ids: Sequence[int], who: int | None, status: str) -> None:
+    """An answer given here, into the tab's kept decisions (when it has them), so the next read shows it at once."""
+    hit = _kept.get((str(db.get_bind().engine.url), "said", kept.id))
+    if hit is not None:
+        for f in ids:
+            hit[1][f] = (who, status)
+
+
 def answer(
     db: Session,
     source: Source,
@@ -513,13 +569,17 @@ def answer(
     if what == "not-faces":
         batch = fs.assign(ids, None, app=APP, status="rejected", note=source.name)
         who = None
+        _told(db, kept, ids, None, "rejected")
     else:
         if person is None:
             if not (name or "").strip():
                 raise ValueError("a new person needs a name")
-            person = fs.create_identity(name=(name or "").strip(), app=APP).id
+            made = fs.create_identity(name=(name or "").strip(), app=APP)
+            person = made.id
+            _kept[(str(db.get_bind().engine.url), "name", person)] = (time.monotonic(), made.name)
         batch = fs.assign(ids, person, app=APP, note=source.name)
         who = person
+        _told(db, kept, ids, person, "confirmed")
     return overrides.add(
         db, "tape", source.id, SAID, {"tracks": list(tracks), "person": who, "batch": batch}, author=author
     )
