@@ -9,6 +9,11 @@ Jonathan asked to update the dependency now that strata-python PR #97 is release
 - `pyproject.toml`, `uv.lock`: `strata-python[db]>=0.2.28,<0.3` from PyPI; the `[tool.uv.sources]` git pin is gone.
 - `AGENTS.md`: the version range.
 
+**People tab: what the face store said kept a while; an answer shows without asking again (branch `people-tab-faster`)**
+Jonathan, on the remaining 8 to 10 s a load: yes to keeping the answers in reels. Each read asked the face store for the tape's decisions (1.9 s), each named person's name (0.6 s each) and the grouping (2.3 s).
+- `src/app/people.py`: `people_of` keeps those for `KEEP_S` (5 minutes) in the server process, keyed by database and face-store result; `answer` writes its decision (and a new person's name) into what is kept, so the next read shows it at once and only the tracks left are grouped again. `forget` drops it all. The gate and `cast` (job processes) still always ask the face store. On the VHS tape: a reload 0.13 s (was 8-10 s); the first read after a restart is still the full one.
+- `tests/unit/test_people.py`: a reload asks nothing; after an answer only the grouping is asked; a change made in the face store shows once forgotten.
+
 **Face crops with no database, and no transaction held across slow work (branch `claude/project-thread-bs7oaa`)**
 The People tab ran the shared Postgres out of connections. Jonathan asked for pictures on disk to be served without Postgres, by a path with a secret hash so they cannot be enumerated, and, once the server ends a session idle in a transaction for 2 min, for jobs to give their connections back instead of holding one through a long stage. Built on PR #29 (crops kept on disk) and strata-python PR #97 (bounded pools, `links`), taken from its commit until it is released.
 - `src/app/people.py`: `Member.crop` and `Person.crop`, a signed link (`crop_link`, `links()`: strata-python's `Links` under the app's home) written into the People answer, which already read the tape's faces; `fill_crop` fetches a crop the disk does not have from the face store with no database, reading a copy #29 kept under its type's extension first. Crops are now kept as `face-crops/<source>/<face>` (typed by their first bytes). The store stage releases its transaction before its calls to the face store. Replaces `crop`.
