@@ -262,16 +262,25 @@ def test_the_tape_waits_for_its_people_then_goes_on(engine, tmp_path, tape_faces
     )  # fmt: skip
     got = client.get(f"/api/sources/{src.id}/people").json()
     assert (len(got["groups"]), got["done"]) == (2, False)
-    face = got["groups"][0]["members"][0]["face"]
-    crop = client.get(f"/api/sources/{src.id}/faces/{face}/crop")
-    assert (crop.status_code, crop.content[:4]) == (200, b"\x89PNG")
-    assert client.get(f"/api/sources/{src.id}/faces/999/crop").status_code == 404
-    # kept once fetched: shown again with the face store out of reach, and only for this tape
-    assert os.path.isfile(os.path.join(settings.SETTINGS.home(), people.CROPS, str(src.id), f"{face}.png"))
+    member = got["groups"][0]["members"][0]
+    face, link = member["face"], member["crop"]
+    assert link.startswith("/api/files/")
+    assert link.endswith(f"/face-crops/{src.id}/{face}")
+    with monkeypatch.context() as m:  # served with no database: a request that opened a session would fail here
+        m.setattr(Session, "execute", lambda *_a, **_k: pytest.fail("a crop asked the database"))
+        crop = client.get(link)
+    assert (crop.status_code, crop.content[:4], crop.headers["content-type"]) == (200, b"\x89PNG", "image/png")
+    # only the faces this tape's answer named: another face, or another tape's path, is not reachable with it
+    signature = link.split("/")[3]
+    assert client.get(f"/api/files/{signature}/face-crops/{src.id}/999").status_code == 404
+    assert client.get(f"/api/files/{signature}/face-crops/{src.id + 1}/{face}").status_code == 404
+    assert client.get(f"/api/sources/{src.id}/faces/{face}/crop").status_code == 404  # the old route is gone
+    # kept once fetched: shown again with the face store out of reach
+    assert os.path.isfile(os.path.join(settings.SETTINGS.home(), people.CROPS, str(src.id), str(face)))
     with monkeypatch.context() as m:
         m.setattr(fs, "crop_url", lambda face_id: "http://127.0.0.1:9/nothing")
-        again = client.get(f"/api/sources/{src.id}/faces/{face}/crop")
-        assert (again.status_code, again.content, again.headers["content-type"]) == (200, crop.content, "image/png")
+        again = client.get(link)
+        assert (again.status_code, again.content) == (200, crop.content)
     client.post(
         f"/api/sources/{src.id}/people", json={"tracks": got["groups"][0]["tracks"], "answer": "name", "name": "Ann"}
     )
@@ -287,3 +296,34 @@ def test_the_tape_waits_for_its_people_then_goes_on(engine, tmp_path, tape_faces
     assert scenes_now["analysis"]["cast"] is True
     assert [[p["name"] for p in sc["people"]] for sc in scenes_now["scenes"]] == [["Ann"], []]
     assert scenes_now["scenes"][0]["description"]["who"] == []  # the stand-in describer says nobody
+
+
+def test_fill_crop_takes_only_crop_paths_and_reads_a_copy_kept_before_the_links(isolated_env, monkeypatch):
+    assert people.fill_crop("face-crops/1") is None
+    assert people.fill_crop("face-crops/1/x") is None
+    assert people.fill_crop("thumbs/1/2") is None
+    old = os.path.join(settings.SETTINGS.home(), people.CROPS, "1", "2.webp")
+    os.makedirs(os.path.dirname(old))
+    with open(old, "wb") as f:
+        f.write(b"RIFF....WEBP")
+    monkeypatch.setattr(fs, "crop_url", lambda face_id: pytest.fail("fetched a crop it had"))
+    assert people.fill_crop("face-crops/1/2") == b"RIFF....WEBP"
+
+
+def test_no_stage_holds_a_database_connection_while_strata_models_works(engine, tmp_path, tape_faces):
+    """Every stage gives its connection back before it waits on a model (`results.release`): the shared Postgres ends a
+    session left idle in a transaction, and a stage that held one for an hour's transcription starved the other apps."""
+    held: dict[str, int] = {}
+    for role, given in list(tape_faces.results.items()):
+
+        def answering(params, role=role, given=given):
+            held[role] = engine.pool.checkedout()  # asked while the stage waits on this job
+            return given(params) if callable(given) else given
+
+        tape_faces.results[role] = answering
+    src = added(engine, tmp_path)
+    q = jobs.queue(engine)
+    jobs.ingest_later(q, src)
+    jobs.work(q)
+    assert {"shot-boundaries", "image-embed", "faces", "face-tracks", "transcribe"} <= set(held)
+    assert held == dict.fromkeys(held, 0)

@@ -380,23 +380,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sources/{source_id}/faces/{face_id}/crop": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Face Crop */
-        get: operations["get_face_crop_api_sources__source_id__faces__face_id__crop_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/sources/{source_id}/keyframes/{name}": {
         parameters: {
             query?: never;
@@ -1051,8 +1034,13 @@ export interface components {
          */
         Member: {
             /**
+             * Crop
+             * @description that still's crop: a signed link, served from disk (`crop_link`)
+             */
+            crop: string | null;
+            /**
              * Face
-             * @description the face store's id of the track's first still, for a crop
+             * @description the face store's id of the track's first still
              */
             face: number | null;
             /**
@@ -1135,8 +1123,13 @@ export interface components {
          */
         Person: {
             /**
+             * Crop
+             * @description that still's crop, as `Member.crop`
+             */
+            crop: string | null;
+            /**
              * Face
-             * @description one of their stills here, for a crop
+             * @description one of their stills here
              */
             face: number | null;
             /** Id */
@@ -2463,38 +2456,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Described"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_face_crop_api_sources__source_id__faces__face_id__crop_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                face_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

@@ -114,7 +114,8 @@ export function answeredNote(said: Answer, n: number, part: boolean): string {
   return said.answer === 'skip' ? `Skipped ${which}.` : `Marked ${part ? which : 'a group'} as not faces.`
 }
 
-const cropUrl = (id: number, face: number) => api.url(`/api/sources/${id}/faces/${face}/crop`)
+// The server's signed link (served from disk, no database): only the base path goes in front.
+const cropUrl = (crop: string | null) => (crop === null ? null : api.url(crop))
 
 export function TapePeople({ id, run, onSeek }: { id: number; run: Job<WorkflowRun>; onSeek: (t: number, play?: boolean) => void }) {
   const load = useLoad({
@@ -227,7 +228,6 @@ function PeopleBoard({
       {group ? (
         <GroupAnswer
           key={group.tracks[0]}
-          id={id}
           group={group}
           left={left.length}
           onAnswer={(tracks, said) => answer(tracks, tracks.length < group.members.length, said)}
@@ -239,19 +239,17 @@ function PeopleBoard({
         </div>
       ) : null}
       <UndoBar undoable={undoable} />
-      {people.people.length > 0 && <Named id={id} people={people.people} />}
+      {people.people.length > 0 && <Named people={people.people} />}
     </div>
   )
 }
 
 function GroupAnswer({
-  id,
   group,
   left,
   onAnswer,
   onSeek,
 }: {
-  id: number
   group: FaceGroup
   /** Groups still to answer, this one included. Its `members` are the tracks not answered yet. */
   left: number
@@ -307,9 +305,7 @@ function GroupAnswer({
           rows={members}
           rowKey={m => m.track}
           tileSize="sm"
-          renderImage={m => (
-            <Thumbnail src={m.face === null ? null : cropUrl(id, m.face)} alt="" className="size-full" missing="No picture" />
-          )}
+          renderImage={m => <Thumbnail src={cropUrl(m.crop)} alt="" className="size-full" missing="No picture" />}
           detail={m => <span className="tabular-nums">{format.runningTime(m.seconds)}</span>}
           selection={{ selected: selection.selected, onChange: selection.onChange, rowLabel: m => labels.get(m.track)! }}
         />
@@ -421,7 +417,7 @@ function KnownChoice({ others, disabled, onAnswer }: { others: Known[]; disabled
   )
 }
 
-function Named({ id, people }: { id: number; people: Person[] }) {
+function Named({ people }: { people: Person[] }) {
   return (
     <section aria-labelledby="named-heading" className="grid max-w-2xl gap-3">
       <h3 id="named-heading" className="type-heading">
@@ -430,7 +426,7 @@ function Named({ id, people }: { id: number; people: Person[] }) {
       <ul className="grid gap-3">
         {people.map(p => (
           <li key={p.id} className="flex items-center gap-3">
-            <Thumbnail src={p.face === null ? null : cropUrl(id, p.face)} alt="" className="w-10 rounded-pill" missing="No picture" />
+            <Thumbnail src={cropUrl(p.crop)} alt="" className="w-10 rounded-pill" missing="No picture" />
             <div className="min-w-0">
               <p className="type-body">{personName(p)}</p>
               <p className="type-body-sm tabular-nums text-muted-foreground">

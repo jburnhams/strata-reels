@@ -33,7 +33,7 @@ from strata_python.contracts import ApiModel
 from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
-from app import settings
+from app import results, settings
 from app.models import Reel, Render, Revision, Source
 
 KIND = "render"
@@ -223,6 +223,7 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
     home = settings.SETTINGS.home()
     target = os.path.join(home, rel)
     os.makedirs(os.path.dirname(target), exist_ok=True)
+    results.release(db)  # the render takes as long as the reel and more: nothing in it reads the database
     made = render.render(
         cuts,
         target,

@@ -155,6 +155,7 @@ def embed(db: Session, source: Source, keys: Result, *, job_id: int | None = Non
     folder = derived.path_of(keys)
     frames = [int(f["frame"]) for f in keys.payload["frames"]]
     paths = [os.path.join(folder, str(f["name"])) for f in keys.payload["frames"]]
+    results.release(db)
     answer, served = sm.run_with_provenance(EMBED_ROLE, {"paths": paths}, shots.APP, priority="low")
     images = sm.Embeddings.from_json(answer).images
     if len(images) != len(frames):

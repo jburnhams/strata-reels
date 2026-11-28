@@ -188,7 +188,7 @@ describe('the people on a tape', () => {
   })
 
   it('lists someone added without a name or a face to show, seen once', async () => {
-    const people = { ...tapePeople, people: [{ id: 9, name: null, tracks: 1, seconds: 4, face: null }] }
+    const people = { ...tapePeople, people: [{ id: 9, name: null, tracks: 1, seconds: 4, face: null, crop: null }] }
     server.use(http.get('*/api/sources/:id/people', () => HttpResponse.json(people)))
     openApp('/sources/5?view=people')
     const named = await screen.findByRole('region', { name: 'Named on this tape' })

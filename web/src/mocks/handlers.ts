@@ -159,7 +159,7 @@ export const paths = {
   chapterMark: '/api/sources/:id/scenes/:scene/chapter-mark',
   chapterTitle: '/api/sources/:id/scenes/:scene/chapter-title',
   people: '/api/sources/:id/people',
-  faceCrop: '/api/sources/:id/faces/:face/crop',
+  faceCrop: '/api/files/:signature/face-crops/:id/:face',
   known: '/api/people',
   runs: '/api/workflows/tape/subjects',
   run: '/api/workflows/tape/subjects/:subject',
@@ -277,6 +277,7 @@ export const handlers = [
           tracks: group.tracks.length,
           seconds: group.seconds,
           face: group.members[0]?.face ?? null,
+          crop: group.members[0]?.crop ?? null,
         })
       p.people.sort((x, y) => y.seconds - x.seconds)
       p.named += group.tracks.length

@@ -101,6 +101,7 @@ def describe(db: Session, source: Source, *, job_id: int | None = None) -> list[
                 out.append((stored, False))
                 continue
         ask = {"images": [os.path.join(folder, names[f]) for f in frames], "preset": PRESET, "context": context}
+        results.release(db)
         answer, served = sm.run_with_provenance(ROLE, ask, shots.APP, priority="low")
         said_back = sm.Answer.from_json(answer).json
         if not isinstance(said_back, dict):
@@ -157,6 +158,7 @@ def find_faces(db: Session, source: Source, *, job_id: int | None = None) -> tup
     folder = derived.path_of(keys)
     frames = [int(f["frame"]) for f in keys.payload["frames"]]
     paths = [os.path.join(folder, str(f["name"])) for f in keys.payload["frames"]]
+    results.release(db)
     answer, served = sm.run_with_provenance(
         FACES_ROLE, {"paths": paths, "fields": FACE_FIELDS}, shots.APP, priority="low"
     )
