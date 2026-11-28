@@ -83,8 +83,9 @@ export const faceLabel = (m: Pick<FaceMember, 'seconds' | 'start'>, n: number) =
 /** What a choice of faces does to the answer: the whole group, or the chosen part, the rest left to answer next. */
 export function splitNote(chosen: number, of: number): string {
   if (of === 1) return 'One face in this group.'
-  if (chosen === 0) return 'Your answer is for the whole group. If some are someone else, choose them to answer for those alone.'
-  if (chosen === of) return 'Your answer is for the whole group: every face is chosen.'
+  if (chosen === 0) return 'No face is chosen: choose the faces your answer is for.'
+  if (chosen === of)
+    return 'Every face is chosen, so your answer is for the whole group. Untick any that are someone else to leave them for later.'
   return `Your answer is for the ${format.count(chosen, 'chosen face')}; the other ${format.count(of - chosen, 'face')} stay in the group.`
 }
 
@@ -253,12 +254,25 @@ function GroupAnswer({
   const [problem, setProblem] = useState<string>()
   const known = useLoad({ queryKey: keys.known, queryFn: () => api.get('/api/people') })
   const members = group.members
-  const selection = useSelection(members, m => m.track)
+  // every face starts chosen: an answer given straight away is for the whole group, and the grid shows it (Jonathan,
+  // 2026-11-28: with nothing chosen meaning "all", it was not clear the faces would count). Untick the ones that are
+  // someone else; the rest of the group comes back after the answer, all chosen again.
+  const selection = useSelection(
+    members,
+    m => m.track,
+    () => true,
+  )
+  const none = selection.count === 0
   const labels = useMemo(() => new Map(members.map((m, i) => [m.track, faceLabel(m, i + 1)])), [members])
   const part = selection.count > 0 && selection.count < members.length
   const answerFor = (said: Answer) => {
-    onAnswer(selection.count ? members.filter(m => selection.selected.has(m.track)).map(m => m.track) : members.map(m => m.track), said)
-    selection.clear()
+    // never with nothing chosen: every answer's control is disabled then, and the name form says so
+    const [chosen, rest] = [members.filter(m => selection.selected.has(m.track)), members.filter(m => !selection.selected.has(m.track))]
+    onAnswer(
+      chosen.map(m => m.track),
+      said,
+    )
+    selection.onChange(new Set(rest.map(m => m.track))) // the rest of the group, asked about next, all chosen again
     setName('')
   }
   const suggested = group.suggested
@@ -266,6 +280,7 @@ function GroupAnswer({
   const named = (e: FormEvent) => {
     e.preventDefault()
     const typed = name.trim()
+    if (none) return setProblem('Choose the faces that are them first.')
     if (!typed) return setProblem('Type their name, or skip the group.')
     answerFor({ answer: 'name', name: typed, who: typed })
   }
@@ -309,7 +324,11 @@ function GroupAnswer({
       </div>
       {suggested && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <Button variant="default" onClick={() => answerFor({ answer: 'name', person: suggested.id, who: personName(suggested) })}>
+          <Button
+            variant="default"
+            disabled={none}
+            onClick={() => answerFor({ answer: 'name', person: suggested.id, who: personName(suggested) })}
+          >
             {part
               ? `${selection.count === 1 ? 'This one is' : `These ${selection.count} are`} ${personName(suggested)}`
               : `This is ${personName(suggested)}`}
@@ -347,13 +366,13 @@ function GroupAnswer({
         skeleton={<Skeleton className="h-10 w-full" />}
         empty={<p className="type-body-sm text-muted-foreground">Nobody else is named on any tape yet.</p>}
       >
-        {people => <KnownChoice others={people.filter(k => k.id !== suggested?.id)} onAnswer={answerFor} />}
+        {people => <KnownChoice others={people.filter(k => k.id !== suggested?.id)} disabled={none} onAnswer={answerFor} />}
       </DataView>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={() => answerFor({ answer: 'skip' })}>
+        <Button variant="outline" disabled={none} onClick={() => answerFor({ answer: 'skip' })}>
           {part ? `Skip ${format.count(selection.count, 'face')}` : 'Skip'}
         </Button>
-        <Button variant="ghost" onClick={() => answerFor({ answer: 'not-faces' })}>
+        <Button variant="ghost" disabled={none} onClick={() => answerFor({ answer: 'not-faces' })}>
           {part ? `${format.count(selection.count, 'face')} not faces` : 'Not faces'}
         </Button>
       </div>
@@ -362,7 +381,7 @@ function GroupAnswer({
 }
 
 /** Adding the group to someone the face store knows already. */
-function KnownChoice({ others, onAnswer }: { others: Known[]; onAnswer: (said: Answer) => void }) {
+function KnownChoice({ others, disabled, onAnswer }: { others: Known[]; disabled: boolean; onAnswer: (said: Answer) => void }) {
   const [chosen, setChosen] = useState('')
   return (
     <Field
@@ -370,7 +389,7 @@ function KnownChoice({ others, onAnswer }: { others: Known[]; onAnswer: (said: A
       action={
         <Button
           variant="outline"
-          disabled={!chosen}
+          disabled={!chosen || disabled}
           onClick={() => {
             // enabled only once a listed person is chosen
             const k = others.find(o => String(o.id) === chosen)!

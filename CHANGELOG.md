@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-28
 
+**People tab: every face of a group starts chosen (branch `people-tab-speed`)**
+Jonathan: with no face chosen, "This is X", a typed name or "Add to them" should be for all of the group, and perhaps all should be chosen to start with, as nothing chosen meaning everyone was confusing. It did answer for the whole group, but the grid did not show that.
+- `web/src/screens/TapePeople.tsx`: `useSelection`'s `initial` chooses every face of a group when it is shown, so an answer straight away is for the whole group and the grid shows each face ticked; untick any that are someone else. After an answer for part of a group, the rest are all chosen again. With nothing chosen, every answer is disabled and the name form says "Choose the faces that are them first." `splitNote`: the sentences for all and none.
+- `web/tests/integration/TapePeople.test.tsx`, `web/tests/unit/logic.test.ts`: all chosen at first and after a split; nothing chosen answers nothing. Visual baselines of the naming shots regenerated on the CI runner.
+
 **People tab: crops kept on disk, and the tape's faces stored under the model other apps search (branch `people-tab-speed`)**
 Jonathan: the People tab is very slow to load and shows a few "No picture". The crops failed because the face store's Postgres had run out of connections: each crop held a connection here and one in strata-models for the whole fetch, and the tab asks for a crop per track (hundreds on a real tape). The slowness was strata-models' `group-tracks` (14 of 15 s, an exact vector scan per group; its own PR). Found on the way: the tape's stills were indexed under `buffalo_l-tracks`, face-tracks' registry name, while every other app's faces are under `buffalo_l` (the same ArcFace network), so a face named on a tape was never compared with anyone's photos, shared or not.
 - `src/app/people.py`: `crop` (**new**) serves a face's crop from `<home>/face-crops/<source>/<face>.<ext>` when kept, else checks the face is the tape's, gives the database connection back and fetches it from the face store, then keeps it (a face id is one face for good). `store` indexes under the answer's `embedding_model` (strata-models' face-tracks gives it), else the faces role's model, never face-tracks' own name.
