@@ -169,6 +169,7 @@ def make(db: Session, source: Source, kind: str, *, job_id: int | None = None) -
     if found is not None and os.path.exists(path_of(found)):
         return found, False
     assert source.sha256 is not None  # noqa: S101 - key_for refused it otherwise
+    results.release(db)  # ffmpeg runs for minutes: the makers read only `source`'s columns, kept by the job's session
     made = MAKERS[kind](source, key)
     if found is not None:
         # The row is there but its file was deleted (a cleared cache): the same request, made again at the same path.

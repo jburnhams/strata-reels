@@ -610,15 +610,19 @@ export const knownPeople = [
   { id: 4, name: 'Uncle Pete', faces: 12 },
 ]
 
+/** A face's crop link as the server signs it (`people.crop_link`); the mock's signature is only a stand-in. */
+export const cropLink = (face: number | null, source = 5): string | null =>
+  face === null ? null : `/api/files/sig${face}/face-crops/${source}/${face}`
+
 /** `GET /api/sources/5/people` once everyone is answered: three named, a few tracks skipped or too small to ask about. */
 export const tapePeople: People = {
   waiting: null,
   done: true,
   groups: [],
   people: [
-    { id: 2, name: 'Tom', tracks: 38, seconds: 2410.6, face: 21 },
-    { id: 3, name: 'Ella', tracks: 31, seconds: 1980.2, face: 31 },
-    { id: 1, name: 'Grandma Rose', tracks: 12, seconds: 1498.8, face: 11 },
+    { id: 2, name: 'Tom', tracks: 38, seconds: 2410.6, face: 21, crop: cropLink(21) },
+    { id: 3, name: 'Ella', tracks: 31, seconds: 1980.2, face: 31, crop: cropLink(31) },
+    { id: 1, name: 'Grandma Rose', tracks: 12, seconds: 1498.8, face: 11, crop: cropLink(11) },
   ],
   open: 0,
   named: 81,
@@ -633,7 +637,7 @@ export const groupOf = (
   suggested: FaceGroup['suggested'] = null,
 ): FaceGroup => ({
   tracks: members.map(m => m[0]),
-  members: members.map(([track, face, seconds, start]) => ({ track, face, seconds, start })),
+  members: members.map(([track, face, seconds, start]) => ({ track, face, crop: cropLink(face), seconds, start })),
   seconds: Math.round(members.reduce((n, m) => n + m[2], 0) * 10) / 10,
   first: Math.min(...members.map(m => m[3])),
   suggested,

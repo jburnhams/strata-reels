@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-28
 
+**Face crops with no database, and no transaction held across slow work (branch `claude/project-thread-bs7oaa`)**
+The People tab ran the shared Postgres out of connections. Jonathan asked for pictures on disk to be served without Postgres, by a path with a secret hash so they cannot be enumerated, and, once the server ends a session idle in a transaction for 2 min, for jobs to give their connections back instead of holding one through a long stage. Built on PR #29 (crops kept on disk) and strata-python PR #97 (bounded pools, `links`), taken from its commit until it is released.
+- `src/app/people.py`: `Member.crop` and `Person.crop`, a signed link (`crop_link`, `links()`: strata-python's `Links` under the app's home) written into the People answer, which already read the tape's faces; `fill_crop` fetches a crop the disk does not have from the face store with no database, reading a copy #29 kept under its type's extension first. Crops are now kept as `face-crops/<source>/<face>` (typed by their first bytes). The store stage releases its transaction before its calls to the face store. Replaces `crop`.
+- `src/app/server/app.py`: `GET /api/sources/{id}/faces/{face}/crop` is gone; `web.add_files` serves the links at `/api/files/...`.
+- `src/app/results.py`: `release(db)`, a commit before slow work; called before every strata-models job (`shots`, `scenes`, `describe`, `people`, `speech`, `chapters`), ffmpeg (`derived`, the keyframes in `shots`) and the render (`renders`), so a stage holds no connection while it waits.
+- `pyproject.toml`, `uv.lock`: strata-python from PR #97's commit (`[tool.uv.sources]`), until its release.
+- `web/src/screens/TapePeople.tsx`: shows `crop` (the base path in front); `web/src/mocks/handlers.ts`, `web/src/mocks/tape.ts`: the links and their route; `web/openapi.json`, `web/src/api.generated.ts` regenerated.
+- `tests/unit/test_people.py`: a crop served with no database and only for the faces named; `fill_crop`; no stage holds a connection while strata-models works. `web/tests/integration/TapePeople.test.tsx`: `crop` in its sample.
+
 **People tab: an answer still in its Undo window is sent when the page goes (branch `people-tab-speed`)**
 Found while looking at answers that seemed not to stick: `useUndoable` commits a pending removal when its owner unmounts, but a reload or a closed tab never unmounts, so an answer given less than 8 seconds before a reload was dropped. (The answers Jonathan saw come back were the tag read fixed above; this is a second way to lose one.)
 - `web/src/screens/TapePeople.tsx`: `pagehide` flushes the pending answer, and the answer's request is `keepalive`, so the browser finishes it after the page has gone.
