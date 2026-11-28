@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-28
 
+**People tab: an answer still in its Undo window is sent when the page goes (branch `people-tab-speed`)**
+Found while looking at answers that seemed not to stick: `useUndoable` commits a pending removal when its owner unmounts, but a reload or a closed tab never unmounts, so an answer given less than 8 seconds before a reload was dropped. (The answers Jonathan saw come back were the tag read fixed above; this is a second way to lose one.)
+- `web/src/screens/TapePeople.tsx`: `pagehide` flushes the pending answer, and the answer's request is `keepalive`, so the browser finishes it after the page has gone.
+- `web/tests/integration/TapePeople.test.tsx`: the answer sent on `pagehide`, and its failure shown with the group back.
+
 **People tab: answers are read back (branch `people-tab-speed`)**
 Jonathan: "Add to Hannah Riches", reload, and the same faces are there as if never added. Every answer reached the face store (batches 370-416 on 2026-11-28 are this tape's), but reels read its decisions back by the tape's tag, and the face store lists an opt-in tag's pictures (the app tag `strata-reels`) only to a caller who names it: the read answered nothing, so every track stayed open. The stand-in face store does not hide opt-in tags, so the tests did not see it.
 - `src/app/people.py`: `decisions` reads by the app tag (naming it asks for it) and keeps the tape's pictures.

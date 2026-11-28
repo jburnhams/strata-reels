@@ -22,7 +22,7 @@
 // - The people named on the tape are listed under it, longest on screen first, each with a face to recognise them by.
 import { useQueryClient } from '@tanstack/react-query'
 import { Play } from 'lucide-react'
-import { type FormEvent, useMemo, useState } from 'react'
+import { type FormEvent, useEffect, useMemo, useState } from 'react'
 import {
   AsyncButton,
   Button,
@@ -159,6 +159,14 @@ function PeopleBoard({
 }) {
   const queryClient = useQueryClient()
   const undoable = useUndoable()
+  // A reload or a closed tab inside the Undo window is not Undo either (the hook commits on unmount, which a page that
+  // goes away never reaches): send the waiting answer as the page goes, `keepalive` so the browser finishes the request.
+  const { flush } = undoable
+  useEffect(() => {
+    const send = () => void flush().catch(() => undefined)
+    window.addEventListener('pagehide', send)
+    return () => window.removeEventListener('pagehide', send)
+  }, [flush])
   const naming = run.status === 'ready' ? namingOf(run.data) : null
   // `tracks` is the whole group, or the part of it the person chose; each track is removed on its own, so the rest of
   // a split group stays on screen while the answer waits out its Undo window.
@@ -172,6 +180,7 @@ function PeopleBoard({
         api
           .post('/api/sources/{source_id}/people', {
             path: { source_id: id },
+            keepalive: true,
             json: {
               tracks,
               answer: said.answer,

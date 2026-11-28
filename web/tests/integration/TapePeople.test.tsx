@@ -134,6 +134,25 @@ describe('the people on a tape', () => {
     await user.click(screen.getByRole('button', { name: 'Undo' }))
   })
 
+  it('sends an answer still in its Undo window when the page goes away', async () => {
+    startNaming()
+    const { user } = openApp('/sources/5?view=people')
+    await user.click(within(await group()).getByRole('button', { name: 'This is Uncle Pete' }))
+    expect(mock.people[5].groups).toHaveLength(3) // waiting out its window
+    window.dispatchEvent(new Event('pagehide'))
+    await waitFor(() => expect(mock.people[5].people.map(p => p.name)).toContain('Uncle Pete'))
+  })
+
+  it('says so when the answer sent as the page goes fails, and the group is back', async () => {
+    startNaming()
+    server.use(http.post('*/api/sources/:id/people', () => new HttpResponse(null, { status: 503 })))
+    const { user } = openApp('/sources/5?view=people')
+    await user.click(within(await group()).getByRole('button', { name: 'This is Uncle Pete' }))
+    window.dispatchEvent(new Event('pagehide'))
+    expect(await screen.findByText(/^The group is back: the answer did not go through\./)).toBeInTheDocument()
+    expect(within(await group()).getByText('3 groups left')).toBeInTheDocument()
+  })
+
   it('skips the rest, which lets the scenes be described', async () => {
     startNaming()
     const { user } = openApp('/sources/5?view=people')
