@@ -151,6 +151,7 @@ def test_a_tapes_chapters_are_grouped_once_and_each_named_from_its_scenes(engine
         assert told_first["speech"] == "Say hello to Grandma!"
         assert told_first["summary"].startswith("frames ")  # the scene's own description
         assert told_first["guesses"] == ["a birthday"]
+        assert "who" in told_first  # who does what, by the family's names, for the namer to use
         assert chapters.name(s, src) == [(first, False), (second, False)]  # stored: not asked again
         assert chapters.current_names(s, src) == {"0": first, "10": second}
 

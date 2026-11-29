@@ -21,7 +21,7 @@ confidence, its level (`chapter` at one half or more, else `scene`) and its reas
 
 The grouping (`group`) is a pure function, stored as a result of kind `chapters` with role `reels-chapters`, keyed on
 the scenes, the vectors and the descriptions it read. Then each chapter is **named** by strata-models (role
-`chapter-name`, preset `chapter-name-v1`, text only: the prompt lives there) from its scenes' descriptions and speech:
+`chapter-name`, preset `chapter-name-v2`, text only: the prompt lives there) from its scenes' descriptions and speech:
 a title, a summary, guesses with their evidence (spec S4), tags, and whether the scenes look like more than one
 occasion (`mixed`, shown as a doubt on the page). One result of kind `chapter` per chapter, its span the chapter's,
 recorded one by one so a job that stops part way keeps the names it has.
@@ -59,7 +59,7 @@ PARAMETERS: dict[str, Any] = {
     "setting": 0.5,  # log-odds added by indoors next to outdoors
 }
 NAME_ROLE = "chapter-name"
-NAME_PRESET = "chapter-name-v1"
+NAME_PRESET = "chapter-name-v2"  # v1 named nobody; v2 uses the names in each scene's `who` (the family's)
 NAMED_SCENES = 24  # scenes of one chapter shown to the namer at most (spread through it), for a 9B model's context
 SAID_CHARS = 400  # speech of each scene shown to the namer
 NAME_VERSION = (
@@ -455,6 +455,7 @@ def context_of(
                 "guesses": [g["guess"] for g in d.get("inferred", [])],
                 "people": d.get("people"),
                 "children": d.get("children"),
+                "who": d.get("who", []),  # who does what, by the names the family gave: the namer may use only those
                 "speech": heard if len(heard) <= SAID_CHARS else heard[: SAID_CHARS - 2].rstrip() + " …",
             }
         )

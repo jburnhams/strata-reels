@@ -1,6 +1,6 @@
 """What each scene shows, and how many people are in it (R1 step 3, spec S4).
 
-- **A description per scene** from strata-models (role `scene-describe`, preset `scene-describe-v3`: a vision-language
+- **A description per scene** from strata-models (role `scene-describe`, preset `scene-describe-v4`: a vision-language
   model, Qwen3.5-9B today). It is given up to `FRAMES` of the scene's keyframes, spread through it, and its length,
   shot count and speech (`speech.said_in`), and the people the family named who are seen in those frames and where
   (`people.for_describer`, from the tape's cast), so it can say who does what (`who`). The preset keeps what is seen
@@ -27,7 +27,7 @@ from app import derived, people, results, scenes, shots, speech
 from app.models import Result, Source
 
 ROLE = "scene-describe"
-PRESET = "scene-describe-v3"  # v2 with the people the family named, and who does what (people.py)
+PRESET = "scene-describe-v4"  # v3 (the people the family named, who does what) with "who" written first and the summary by name
 FACES_ROLE = "faces"
 FRAMES = 6  # keyframes shown to the describer: enough to see a long shot move on, few enough for a 9B model's context
 FACE_FIELDS = ["bbox", "det_score"]  # never the embedding: recognition waits for consent (R2)

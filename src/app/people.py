@@ -24,7 +24,7 @@ does what.
   person approves it to skip the rest. A track whose stills are all under the face store's bar (tiny or doubtful) is
   the store's to hide and never waits for a name.
 - **Cast** (stage `cast`): who is in each scene, from the tracks the person named, and where each named face is on
-  each keyframe, which the describer is given (`describe`, preset `scene-describe-v3`)."""
+  each keyframe, which the describer is given (`describe`, preset `scene-describe-v4`)."""
 
 import dataclasses
 import json
