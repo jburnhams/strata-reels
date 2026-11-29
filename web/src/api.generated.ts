@@ -755,7 +755,7 @@ export interface components {
         };
         /**
          * ChapterName
-         * @description strata-models' name for a chapter (preset `chapter-name-v1`): what its scenes show kept apart from what is
+         * @description strata-models' name for a chapter (preset `chapter-name-v2`): what its scenes show kept apart from what is
          *     guessed, and whether they look like more than one occasion.
          */
         ChapterName: {

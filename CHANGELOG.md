@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-11-29
+
+**Scene summaries and chapters name the people the family named (branch `names-in-summaries`)**
+Jonathan, after naming a tape's people: a chapter still called them "a woman" and "four children"; surely it knows the names? The describer named them only in `who`, its summary written before it, and the chapters' namer was never told `who` (and its preset forbade names). Needs strata-models' presets `scene-describe-v4` and `chapter-name-v2`.
+- `src/app/describe.py`: preset `scene-describe-v4`. A changed preset is a new request, so a tape's scenes are described again when its job next runs, and its chapters named again.
+- `src/app/chapters.py`: each scene told to the namer carries its `who`; preset `chapter-name-v2`. The person's own chapter titles and marks stay laid over.
+- `src/app/people.py`, `src/app/browse.py`, `docs/overview.md`, `web/openapi.json`, `web/src/api.generated.ts`: the preset names. `tests/unit/test_describe.py`, `tests/unit/test_chapters.py`: v4, and `who` told to the namer.
+- Tried on a real tape through the live service (nothing stored): five of six scene summaries name the people in them (none with v3), and the chapters whose scenes name people say who does what.
+- Also: an earlier entry quoted a person's full name from the tape; replaced (this repo is public: names stay out of it).
+
 ## 2026-11-28
 
 **strata-python 0.2.28 from PyPI (branch `claude/project-thread-bs7oaa`)**
@@ -29,7 +39,7 @@ Found while looking at answers that seemed not to stick: `useUndoable` commits a
 - `web/tests/integration/TapePeople.test.tsx`: the answer sent on `pagehide`, and its failure shown with the group back.
 
 **People tab: answers are read back (branch `people-tab-speed`)**
-Jonathan: "Add to Hannah Riches", reload, and the same faces are there as if never added. Every answer reached the face store (batches 370-416 on 2026-11-28 are this tape's), but reels read its decisions back by the tape's tag, and the face store lists an opt-in tag's pictures (the app tag `strata-reels`) only to a caller who names it: the read answered nothing, so every track stayed open. The stand-in face store does not hide opt-in tags, so the tests did not see it.
+Jonathan: add a group to someone named before, reload, and the same faces are there as if never added. Every answer reached the face store (batches 370-416 on 2026-11-28 are this tape's), but reels read its decisions back by the tape's tag, and the face store lists an opt-in tag's pictures (the app tag `strata-reels`) only to a caller who names it: the read answered nothing, so every track stayed open. The stand-in face store does not hide opt-in tags, so the tests did not see it.
 - `src/app/people.py`: `decisions` reads by the app tag (naming it asks for it) and keeps the tape's pictures.
 - `tests/unit/test_people.py`: an answer read back through a face store that hides opt-in tags as the service does.
 
