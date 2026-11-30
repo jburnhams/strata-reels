@@ -51,6 +51,10 @@
 //   chapters that changed; meanwhile the page says it is regrouping and follows the job. Each mark shows
 //   on its scene with Undo mark, which hands the boundary back to the grouping. A title is laid over the
 //   namer's at once, and the namer's stays in sight under it.
+// - Each scene lists its shots (the runs between the camcorder's cuts) under "The shots of scene 3": each with its
+//   keyframe, start and length, a play button, and the person's word on its cut: "Start a new scene at shot 2" inside
+//   a scene, "Keep with scene 2" at a scene's first shot. A mark groups the scenes again (and so the descriptions and
+//   chapters of what changed), shown the same way as a chapter mark (Jonathan, 2026-11-30).
 // - Who is in each scene comes from the People tab (TapePeople.tsx): the person names the tape's faces a group at a
 //   time, and the descriptions wait for that (the pipeline's `name_people` gate), so they can say who does what. A
 //   scene shows the people named in it in place of its face count, and its detail lists who does what; until the
@@ -87,6 +91,7 @@ import {
   Status,
   Tabs,
   TextLink,
+  Thumbnail,
   type TranscriptGroup,
   TranscriptView,
   useAsyncAction,
@@ -128,6 +133,13 @@ export const chapterName = (c: Pick<Chapter, 'index' | 'name' | 'title'>) => {
 }
 
 /** What the person's mark on a scene says, or null for none. */
+/** The person's word on a shot's cut, for its row in the scene's shots. */
+export function describeCutMark(mark: boolean | null): string | null {
+  if (mark === true) return 'You started a scene here'
+  if (mark === false) return 'You kept this with the scene before'
+  return null
+}
+
 export function describeMark(mark: boolean | null | undefined): string | null {
   if (mark === true) return 'You started a chapter here'
   if (mark === false) return 'You kept this with the chapter before'
@@ -160,6 +172,7 @@ export function describeScenes(d: Scenes): string {
   if (d.analysis.transcript === false) parts.push('speech still to come')
   if (!d.analysis.cast && d.scenes.some(s => s.description === null)) parts.push('people to name in the People tab first')
   if (d.chapters === null) parts.push('chapters still to come')
+  else if (d.resplitting) parts.push('grouping the scenes again by your marks')
   else if (d.regrouping) parts.push('grouping the chapters again by your marks')
   else if (d.chapters.some(c => c.name === null)) parts.push('chapter names still to come')
   return `${parts.join('; ')}.`
@@ -390,6 +403,8 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
         api
           .put('/api/sources/{source_id}/scenes/{scene}/chapter-mark', { path: { source_id: source.id, scene }, json: { start } })
           .then(shown),
+      split: (shot, start) =>
+        api.put('/api/sources/{source_id}/shots/{shot}/scene-mark', { path: { source_id: source.id, shot }, json: { start } }).then(shown),
       rename: (scene, title) =>
         api
           .put('/api/sources/{source_id}/scenes/{scene}/chapter-title', { path: { source_id: source.id, scene }, json: { title } })
@@ -518,6 +533,7 @@ function SceneList({
           onSeek={onSeek}
           // A scene inside a chapter can start one; the first of a chapter is joined from the chapter's header.
           onMark={marking && s.index > 0 && (i > 0 || s.mark !== null) ? corrections.mark : undefined}
+          onSplit={corrections.split}
         />
       ))}
     </ol>
@@ -538,6 +554,9 @@ function SceneList({
 type Corrections = {
   /** A chapter starts at the scene (true), it stays with the chapter before (false), or the grouping decides (null). */
   mark: (scene: number, start: boolean | null) => Promise<void>
+  /** A scene starts at the shot (an index among all the tape's shots: true), it stays with the scene before (false),
+   *  or the grouping decides (null). */
+  split: (shot: number, start: boolean | null) => Promise<void>
   /** The person's title for the chapter that starts at scene `scene` (not its place in the list, which a regroup
    *  renumbers), or null for the namer's. */
   rename: (scene: number, title: string | null) => Promise<void>
@@ -717,6 +736,7 @@ const SceneItem = memo(function SceneItem({
   onOpenChange,
   onSeek,
   onMark,
+  onSplit,
 }: {
   scene: Scene
   time: number | undefined
@@ -725,7 +745,10 @@ const SceneItem = memo(function SceneItem({
   onSeek: (t: number, play?: boolean) => void
   /** Where the person may mark a chapter's start at this scene (stable: the page's one `corrections.mark`). */
   onMark?: Corrections['mark']
+  /** The person's word on a cut inside or at the start of this scene (stable: the page's one `corrections.split`). */
+  onSplit: Corrections['split']
 }) {
+  const [shotsOpen, setShotsOpen] = useState(false)
   const name = sceneName(scene)
   const marked = describeMark(scene.mark)
   const d = scene.description
@@ -775,12 +798,68 @@ const SceneItem = memo(function SceneItem({
       {scene.speech ? (
         <blockquote className="border-l-2 border-border pl-3 type-body-sm text-muted-foreground">“{scene.speech}”</blockquote>
       ) : null}
+      <Disclosure summary={`The shots of ${name.toLowerCase()}`} open={shotsOpen} onOpenChange={setShotsOpen}>
+        <SceneShots scene={scene} onSeek={onSeek} onSplit={onSplit} />
+      </Disclosure>
       <Disclosure summary={`What ${name.toLowerCase()} shows, and why`} open={open} onOpenChange={onOpenChange}>
         <SceneDetail scene={scene} />
       </Disclosure>
     </li>
   )
 })
+
+/** A scene's shots, each with its picture, a play button and the person's word on the cut before it: inside the scene
+ *  a new scene can start at it; at the scene's start (not the tape's first) it can be kept with the scene before. */
+function SceneShots({
+  scene,
+  onSeek,
+  onSplit,
+}: {
+  scene: Scene
+  onSeek: (t: number, play?: boolean) => void
+  onSplit: Corrections['split']
+}) {
+  return (
+    <ol aria-label={`Shots of ${sceneName(scene).toLowerCase()}`} className="grid gap-3">
+      {scene.cuts.map((c, i) => {
+        const label = `Shot ${i + 1}`
+        const marked = describeCutMark(c.mark)
+        const first = i === 0
+        return (
+          <li key={c.shot} className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Thumbnail
+              src={c.frame ? api.url(c.frame.url) : null}
+              alt={`${label} of ${sceneName(scene).toLowerCase()}`}
+              className="w-24"
+              missing="No picture"
+            />
+            <span className="type-body-sm tabular-nums">
+              {label}, from {format.runningTime(c.start)}, {format.runningTime(c.end - c.start)} long
+            </span>
+            <Button size="sm" variant="outline" onClick={() => onSeek(c.start, true)}>
+              <Play aria-hidden />
+              Play {label.toLowerCase()}
+            </Button>
+            {marked && <Status tone="info">{marked}</Status>}
+            {/* keyed by what each does, so a mark's "Saved" does not carry over to the button that replaces it */}
+            {first && scene.index === 0 ? null : c.mark !== null ? (
+              <MarkButton key="undo" variant="ghost" label={`Undo your mark on ${label.toLowerCase()}`} run={() => onSplit(c.shot, null)} />
+            ) : first ? (
+              <MarkButton key="keep" variant="ghost" label={`Keep with scene ${scene.index}`} run={() => onSplit(c.shot, false)} />
+            ) : (
+              <MarkButton
+                key="start"
+                variant="ghost"
+                label={`Start a new scene at ${label.toLowerCase()}`}
+                run={() => onSplit(c.shot, true)}
+              />
+            )}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
 
 function SceneDetail({ scene }: { scene: Scene }) {
   const d = scene.description

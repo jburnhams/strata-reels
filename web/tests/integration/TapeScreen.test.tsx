@@ -321,6 +321,44 @@ describe('a tape', () => {
       expect(mock.marks).toEqual({})
     })
 
+    it('lists the shots of a scene, plays one, and starts or joins a scene at a cut', async () => {
+      const { user } = openApp('/sources/5')
+      const list = await screen.findByRole('list', { name: 'Chapters' })
+      const first = within(list).getByRole('listitem', { name: 'Scene 1' })
+      await user.click(within(first).getByRole('button', { name: 'The shots of scene 1' }))
+      const shots = within(first).getByRole('list', { name: 'Shots of scene 1' })
+      expect(within(shots).getAllByRole('listitem')).toHaveLength(6)
+      expect(within(shots).getByRole('img', { name: 'Shot 2 of scene 1' })).toBeInTheDocument()
+      // the tape's first shot has no cut before it to correct
+      expect(
+        within(within(shots).getAllByRole('listitem')[0])
+          .getAllByRole('button')
+          .map(b => b.textContent),
+      ).toEqual(['Play shot 1'])
+      await user.click(within(shots).getByRole('button', { name: 'Play shot 2' }))
+      await user.click(within(shots).getByRole('button', { name: 'Start a new scene at shot 2' }))
+      expect(await within(shots).findByText('You started a scene here')).toBeInTheDocument()
+      expect(mock.cutMarks).toEqual({ 1: true })
+      expect(screen.getByText(/; grouping the scenes again by your marks\.$/)).toBeInTheDocument()
+      await user.click(within(shots).getByRole('button', { name: 'Undo your mark on shot 2' }))
+      await waitFor(() => expect(mock.cutMarks).toEqual({}))
+      // a later scene's first shot can be kept with the scene before
+      const second = within(list).getByRole('listitem', { name: 'Scene 2' })
+      await user.click(within(second).getByRole('button', { name: 'The shots of scene 2' }))
+      await user.click(within(second).getByRole('button', { name: 'Keep with scene 1' }))
+      expect(await within(second).findByText('You kept this with the scene before')).toBeInTheDocument()
+      expect(mock.cutMarks).toEqual({ 6: false })
+    })
+
+    it('lists the shots before their pictures are made', async () => {
+      server.use(scenesPartWay)
+      const { user } = openApp('/sources/5')
+      const first = await screen.findByRole('listitem', { name: 'Scene 1' })
+      await user.click(within(first).getByRole('button', { name: 'The shots of scene 1' }))
+      const shots = within(first).getByRole('list', { name: 'Shots of scene 1' })
+      expect(within(shots).getAllByText('No picture')).toHaveLength(6)
+    })
+
     it('joins a chapter to the one before', async () => {
       const { user } = openApp('/sources/5')
       const list = await screen.findByRole('list', { name: 'Chapters' })

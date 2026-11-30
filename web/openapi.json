@@ -473,6 +473,56 @@
     "title": "ConstraintOut",
     "type": "object"
    },
+   "Cut": {
+    "description": "One shot of a scene (a run between two cuts of the camcorder): where it is, its keyframe, and the person's word\non whether a scene starts at it.",
+    "properties": {
+     "end": {
+      "title": "End",
+      "type": "number"
+     },
+     "frame": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Frame"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "its keyframe; None before the keyframes are made"
+     },
+     "mark": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the person's word: True starts a scene at it, False keeps it with the scene before, None leaves it to the grouping",
+      "title": "Mark"
+     },
+     "shot": {
+      "description": "from 0, among all the tape's shots: what a mark names",
+      "title": "Shot",
+      "type": "integer"
+     },
+     "start": {
+      "title": "Start",
+      "type": "number"
+     }
+    },
+    "required": [
+     "shot",
+     "start",
+     "end",
+     "frame",
+     "mark"
+    ],
+    "title": "Cut",
+    "type": "object"
+   },
    "Described": {
     "description": "A source as the API and the CLI show it.",
     "properties": {
@@ -1768,6 +1818,14 @@
       "description": "that the cut before it starts a scene; None for the first",
       "title": "Confidence"
      },
+     "cuts": {
+      "description": "its shots, in time order",
+      "items": {
+       "$ref": "#/components/schemas/Cut"
+      },
+      "title": "Cuts",
+      "type": "array"
+     },
      "description": {
       "anyOf": [
        {
@@ -1867,6 +1925,7 @@
      "start",
      "end",
      "shots",
+     "cuts",
      "confidence",
      "reasons",
      "frames",
@@ -1905,6 +1964,11 @@
       "title": "Regrouping",
       "type": "boolean"
      },
+     "resplitting": {
+      "description": "the person's marks on the cuts are newer than the scenes shown: they are being grouped again",
+      "title": "Resplitting",
+      "type": "boolean"
+     },
      "scenes": {
       "items": {
        "$ref": "#/components/schemas/Scene"
@@ -1933,7 +1997,8 @@
      "waiting",
      "scenes",
      "chapters",
-     "regrouping"
+     "regrouping",
+     "resplitting"
     ],
     "title": "Scenes",
     "type": "object"
@@ -4154,6 +4219,64 @@
      }
     },
     "summary": "Put Chapter Title"
+   }
+  },
+  "/api/sources/{source_id}/shots/{shot}/scene-mark": {
+   "put": {
+    "operationId": "put_scene_mark_api_sources__source_id__shots__shot__scene_mark_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "shot",
+      "required": true,
+      "schema": {
+       "title": "Shot",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MarkIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Scenes"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Scene Mark"
    }
   },
   "/api/sources/{source_id}/thumbnails/{name}": {

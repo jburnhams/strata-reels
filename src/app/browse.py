@@ -40,6 +40,20 @@ class Frame(ApiModel):
     url: str
 
 
+class Cut(ApiModel):
+    """One shot of a scene (a run between two cuts of the camcorder): where it is, its keyframe, and the person's word
+    on whether a scene starts at it."""
+
+    shot: int = Field(description="from 0, among all the tape's shots: what a mark names")
+    start: float
+    end: float
+    frame: Frame | None = Field(description="its keyframe; None before the keyframes are made")
+    mark: bool | None = Field(
+        description="the person's word: True starts a scene at it, False keeps it with the scene before, None leaves "
+        "it to the grouping"
+    )
+
+
 class Guess(ApiModel):
     guess: str
     because: str
@@ -88,6 +102,7 @@ class Scene(ApiModel):
     start: float
     end: float
     shots: int
+    cuts: list[Cut] = Field(description="its shots, in time order")
     confidence: float | None = Field(description="that the cut before it starts a scene; None for the first")
     reasons: list[str] = Field(description="why the cut before it is a boundary, in words")
     frames: list[Frame]
@@ -155,6 +170,9 @@ class Scenes(ApiModel):
     chapters: list[Chapter] | None = Field(description="None before the scenes are grouped into chapters")
     regrouping: bool = Field(
         description="the person's marks are newer than the chapters shown: they are being grouped again"
+    )
+    resplitting: bool = Field(
+        description="the person's marks on the cuts are newer than the scenes shown: they are being grouped again"
     )
 
 
@@ -258,6 +276,7 @@ def scenes_of(db: Session, source: Source) -> Scenes:
             scenes=[],
             chapters=None,
             regrouping=False,
+            resplitting=False,
         )
     thumb_times = (
         []
@@ -269,6 +288,23 @@ def scenes_of(db: Session, source: Source) -> Scenes:
     )
     rate = mediatime.Rate.parse(grouped.payload["rate"])
     starts = {b["shot"]: b for b in grouped.payload["boundaries"]}
+    cut_marks = scenes.marks(db, source)
+    taken = sorted(key_names)
+    every_shot: list[dict[str, Any]] = cut.payload["shots"]
+
+    def cut_of(i: int) -> Cut:
+        shot = every_shot[i]
+        keyed = shots.frames_in(shot, taken)
+        return Cut(
+            shot=i,
+            start=_seconds(shot["start"]),
+            end=_seconds(shot["end"]),
+            frame=Frame(time=float(rate.time_of(keyed[0])), url=f"{base}/keyframes/{key_names[keyed[0]]}")
+            if keyed
+            else None,
+            mark=cut_marks.get(str(shot["start"])),
+        )
+
     out: list[Scene] = []
     for i, sc in enumerate(grouped.payload["scenes"]):
         start, end = _seconds(sc["start"]), _seconds(sc["end"])
@@ -285,6 +321,7 @@ def scenes_of(db: Session, source: Source) -> Scenes:
                 start=start,
                 end=end,
                 shots=len(sc["shots"]),
+                cuts=[cut_of(j) for j in sc["shots"]],
                 confidence=sc["confidence"],
                 reasons=[] if boundary is None else list(boundary["reasons"]),
                 frames=frames,
@@ -304,6 +341,7 @@ def scenes_of(db: Session, source: Source) -> Scenes:
         scenes=out,
         chapters=None if grouped_chapters is None else _chapters(grouped_chapters, names, chapters.titles(db, source)),
         regrouping=grouped_chapters is not None and not chapters.follows_marks(db, source, grouped_chapters),
+        resplitting=not scenes.follows_marks(db, source, grouped),
     )
 
 

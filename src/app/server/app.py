@@ -13,6 +13,7 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
     GET /api/sources/{id}/scenes      its scenes with their pictures, speech, descriptions and faces, as far as the
                                       jobs have got (`browse.Scenes`; `waiting` says what for while there are none)
     PUT /api/sources/{id}/scenes/{n}/chapter-mark {start}   the person's word on whether a chapter starts at scene n
+    PUT /api/sources/{id}/shots/{n}/scene-mark {start}      the person's word on whether a scene starts at shot n
                                       (true, false, or null to take it back); queues the tape's job, which groups the
                                       chapters again; answers the scenes as they are now (`regrouping` true meanwhile)
     PUT /api/sources/{id}/scenes/{n}/chapter-title {title}  the person's title for the chapter that starts at scene n
@@ -89,7 +90,21 @@ from strata_python.tasks.web import add_jobs
 from strata_python.workflow.store import DbStore
 from strata_python.workflow.web import add_workflow
 
-from app import __version__, browse, chapters, db, jobs, people, planner, reels, renders, settings, sources, system
+from app import (
+    __version__,
+    browse,
+    chapters,
+    db,
+    jobs,
+    people,
+    planner,
+    reels,
+    renders,
+    scenes,
+    settings,
+    sources,
+    system,
+)
 
 # A thumbnail or keyframe URL carries its result's key (`?v=`, browse.py), so a new recipe is a new URL and the browser
 # may keep the old one for good. The proxy's URL is the tape's, whichever proxy is current, so it is checked each time.
@@ -222,6 +237,15 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         # An override, and one of the tape's inputs: queueing the tape's job groups its chapters again by it.
         source = one(s, source_id)
         chapters.mark(s, source, scene, b.start, author=WHO)
+        jobs.ingest_later(jobs.queue(records.engine()), source, by=WHO)
+        return browse.scenes_of(s, source)
+
+    @app.put("/api/sources/{source_id}/shots/{shot}/scene-mark")
+    def put_scene_mark(source_id: int, shot: int, b: MarkIn, s: DbSession) -> browse.Scenes:
+        # An override, and one of the tape's inputs: queueing the tape's job groups its scenes again by it (and so
+        # describes and groups into chapters what changed).
+        source = one(s, source_id)
+        scenes.mark(s, source, shot, b.start, author=WHO)
         jobs.ingest_later(jobs.queue(records.engine()), source, by=WHO)
         return browse.scenes_of(s, source)
 

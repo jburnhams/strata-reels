@@ -329,6 +329,28 @@ def test_the_page_marks_and_renames_chapters_and_the_tape_is_grouped_again(clien
     assert client.put(f"{base}/scenes/0/chapter-title", json={"title": None}).json()["chapters"][0]["title"] is None
 
 
+def test_the_page_shows_each_scenes_shots_and_a_mark_splits_a_scene(client, engine, tmp_path, tape_models):
+    source = described(engine, tmp_path)
+    base = f"/api/sources/{source.id}"
+    shown = client.get(f"{base}/scenes").json()
+    first = shown["scenes"][0]
+    assert [(c["shot"], c["start"], c["end"], c["mark"]) for c in first["cuts"]] == [
+        (0, 0.0, 4.0, None),
+        (1, 4.0, 10.0, None),
+    ]
+    assert first["cuts"][1]["frame"]["url"].startswith(f"{base}/keyframes/")
+    assert shown["resplitting"] is False
+    marked = client.put(f"{base}/shots/1/scene-mark", json={"start": True}).json()
+    assert (marked["scenes"][0]["cuts"][1]["mark"], marked["resplitting"]) == (True, True)  # the job is queued
+    jobs.work(jobs.queue(engine))
+    after = client.get(f"{base}/scenes").json()
+    assert (after["resplitting"], [len(sc["cuts"]) for sc in after["scenes"]]) == (False, [1, 1, 1])
+    assert after["scenes"][1]["reasons"][-1] == "you started a scene here"
+    refused = client.put(f"{base}/shots/0/scene-mark", json={"start": True})
+    assert (refused.status_code, refused.json()["detail"]) == (400, "a scene can start at shots 2 to 3, not shot 1")
+    assert client.put("/api/sources/99/shots/1/scene-mark", json={"start": True}).status_code == 404
+
+
 def test_the_fit_command_learns_from_marks_and_checked_tapes(capsys, engine, tmp_path, tape_models):
     assert cli.main(["fit-chapters"]) == 1
     assert "nothing to learn from yet" in capsys.readouterr().out

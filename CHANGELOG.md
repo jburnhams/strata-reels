@@ -2,6 +2,17 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-11-30
+
+**A scene's shots, and the person's word on each cut (branch `scene-marks`)**
+Jonathan, on a chapter of one scene that held several cuts: it was not clear whether they were found as shots, as there was no way to see them, or whether they should be scenes. They were three shots that look alike, grouped as one scene; the page showed only a count, and a chapter mark can start a chapter only at a scene.
+- `src/app/scenes.py`: `SCENE_MARK` (`scene-start`, an override on the tape keyed by a shot's start): `mark`, `marks`, `marks_key`, `follows_marks`. `group` lays the marks over the cuts (a new scene starts at a shot, or the shot stays with the scene before), keeping the cut's own confidence and reasons with the person's word added; `find_scenes` puts the marks in the grouping's parameters (only when there are any, so an unmarked tape keeps its grouping).
+- `src/app/jobs.py`: the marks are an input of the `scenes` stage (`scene_marks`), so a mark groups the scenes again, and the stages after it describe and group into chapters what changed.
+- `src/app/browse.py`: `Scene.cuts` (**new** `Cut`: each shot's index, start, end, keyframe and mark); `Scenes.resplitting` while a mark is newer than the scenes shown.
+- `src/app/server/app.py`: `PUT /api/sources/{id}/shots/{n}/scene-mark {start}`.
+- `web/src/screens/TapeScreen.tsx`: "The shots of scene N" under each scene: each shot's keyframe, start and length, "Play shot k", and "Start a new scene at shot k" inside a scene or "Keep with scene N" at a scene's first shot, with Undo; the finding says when the scenes are being grouped again. `web/src/mocks/`: shots on the sample tape's scenes and the route. `web/openapi.json`, `web/src/api.generated.ts`.
+- `tests/unit/test_scenes.py`, `tests/unit/test_chapters.py`, `web/tests/integration/TapeScreen.test.tsx`: split and join by marks, the route, the shots list.
+
 ## 2026-11-29
 
 **Scene summaries and chapters name the people the family named (branch `names-in-summaries`)**

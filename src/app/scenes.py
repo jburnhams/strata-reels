@@ -18,6 +18,11 @@ with its confidence that it also starts a scene, its level (`scene` when that is
 reasons in words. The planner and the chapters screen read the levels; a person's correction is an override on the
 result (step 4), never an edit of it.
 
+The person can overrule a cut (`SCENE_MARK`, an override on the tape keyed by the shot's start): a new scene starts at
+that shot, or the shot stays with the scene before. The marks are one of the `scenes` stage's inputs and the grouping's
+parameters, so a mark groups the scenes again; the cut keeps its own confidence and reasons, with the person's word
+added (Jonathan, 2026-11-30: a chapter of one scene held three shots he wanted to see and split).
+
 The confidence from similarity is a logistic around `similar` (cosine where a boundary is as likely as not), `spread`
 wide. Both are fitted to one real family tape (2026-11-24, CLIP ViT-B/32): 36 of its 47 boundaries marked by eye as a
 new scene or not, the rest left out as arguable. They put 31 of the 36 on the right side, as does any cosine from 0.66
@@ -35,8 +40,8 @@ from sqlalchemy.orm import Session
 from strata_python import files, mediatime
 from strata_python.clients import models as sm
 
-from app import derived, results, settings, shots
-from app.models import Result, Source
+from app import derived, overrides, results, settings, shots
+from app.models import Override, Result, Source
 
 EMBED_ROLE = "image-embed"
 PRODUCER = results.Provenance(role="reels-scenes")
@@ -47,6 +52,9 @@ PARAMETERS: dict[str, Any] = {
     "black": 0.9,  # the confidence of a boundary with black at it
     "black_near_s": "1",  # a black stretch this close before or after a cut is at it
 }
+
+
+SCENE_MARK = "scene-start"  # an override on the tape: {"at": a shot's start, "start": whether a scene starts there}
 
 
 def cosine(a: Sequence[float], b: Sequence[float]) -> float:
@@ -63,10 +71,15 @@ def alike(a: Sequence[Sequence[float]], b: Sequence[Sequence[float]]) -> float |
 
 
 def group(
-    found: dict[str, Any], vectors: Mapping[int, Sequence[float]], parameters: dict[str, Any] | None = None
+    found: dict[str, Any],
+    vectors: Mapping[int, Sequence[float]],
+    parameters: dict[str, Any] | None = None,
+    marks: Mapping[str, bool] | None = None,
 ) -> dict[str, Any]:
-    """Scenes from a shots payload (`shots.payload_of`) and the keyframes' vectors by the keyframe's frame number.
-    Pure: the same arguments give the same answer. Black shots are in no scene: they are the gaps between them."""
+    """Scenes from a shots payload (`shots.payload_of`) and the keyframes' vectors by the keyframe's frame number, with
+    the person's `marks` (a shot's start, `mediatime.text`: whether a scene starts there) laid over the cuts. Pure: the
+    same arguments give the same answer. Black shots are in no scene: they are the gaps between them."""
+    said = dict(marks or {})
     p = {**PARAMETERS, **(parameters or {})}
     rate = mediatime.Rate.parse(found["rate"])
     near = rate.frame_at(mediatime.rational(p["black_near_s"]))
@@ -102,6 +115,10 @@ def group(
                 confidence = max(confidence, float(p["black"]))
                 reasons.append("black between" if gap else "black at the cut")
             level = "scene" if confidence >= 0.5 else "shot"
+            word = said.get(str(shot["start"]))
+            if word is not None:
+                level = "scene" if word else "shot"
+                reasons.append("you started a scene here" if word else "you kept it with the scene before")
             boundaries.append(
                 {
                     "frame": at,
@@ -192,11 +209,14 @@ def find_scenes(db: Session, source: Source, *, job_id: int | None = None) -> tu
     if found is None or keys is None:
         raise KeyError(f"{source.name} has no keyframes yet: its scenes wait for the keyframes job")
     vectors, _ = embed(db, source, keys, job_id=job_id)
+    said = marks(db, source)
     params = {**PARAMETERS, "version": VERSION, "shots": found.cache_key, "embeddings": vectors.cache_key}
+    if said:  # only when there are any, so a tape nobody marked keeps the grouping it has
+        params["marks"] = marks_key(said)
     stored = results.find(db, results.cache_key("scenes", [source.sha256], PRODUCER, params))
     if stored is not None:
         return stored, False
-    grouped = group(found.payload, _vectors_file(vectors))
+    grouped = group(found.payload, _vectors_file(vectors), marks=said)
     return results.record(
         db, source, "scenes", PRODUCER, inputs=[source.sha256], parameters=params, payload=grouped, job_id=job_id
     )
@@ -205,3 +225,48 @@ def find_scenes(db: Session, source: Source, *, job_id: int | None = None) -> tu
 def current(db: Session, source: Source) -> Result | None:
     """The source's scenes now, or None before they are grouped."""
     return next((r for r in results.current(db, source, "scenes") if r.span_start is None), None)
+
+
+# --- the person's word on the cuts -----------------------------------------------------------------------------------
+
+
+def _said(db: Session, source: Source) -> dict[str, Override]:
+    return {str(o.value["at"]): o for o in overrides.active(db, "tape", source.id) if o.kind == SCENE_MARK}
+
+
+def marks(db: Session, source: Source) -> dict[str, bool]:
+    """The person's marks on the cuts: a shot's start (`mediatime.text`), and whether a scene starts there."""
+    return {at: bool(o.value["start"]) for at, o in _said(db, source).items()}
+
+
+def marks_key(m: Mapping[str, bool]) -> list[list[Any]]:
+    """The marks as the `scenes` stage's input and the grouping's parameter: in time order, plain JSON."""
+    return [[at, start] for at, start in sorted(m.items(), key=lambda kv: mediatime.rational(kv[0]))]
+
+
+def follows_marks(db: Session, source: Source, grouped: Result) -> bool:
+    """Whether `grouped` follows the person's marks now: False between a mark and the grouping that obeys it."""
+    return grouped.parameters.get("marks", []) == marks_key(marks(db, source))
+
+
+def mark(db: Session, source: Source, shot: int, start: bool | None, *, author: str) -> None:
+    """Say a scene starts at shot `shot` (True, an index into the shots), that the shot stays with the scene before
+    (False), or leave it to the grouping again (None). Saying the same again changes nothing. KeyError before the shots
+    are found; ValueError for the first shot, a black one or one there is not."""
+    found = shots.current(db, source)
+    if found is None:
+        raise KeyError(f"{source.name} has no shots yet")
+    cut = found.payload["shots"]
+    if not 0 < shot < len(cut):
+        raise ValueError(f"a scene can start at shots 2 to {len(cut)}, not shot {shot + 1}")
+    if cut[shot]["black"]:
+        raise ValueError(f"shot {shot + 1} is black: it is a gap between scenes, not one")
+    at = str(cut[shot]["start"])
+    old = _said(db, source).get(at)
+    if start is None:
+        if old is not None:
+            overrides.withdraw(db, old)
+    elif old is None:
+        overrides.add(db, "tape", source.id, SCENE_MARK, {"at": at, "start": start}, author=author)
+    elif old.value != {"at": at, "start": start}:
+        overrides.change(db, old, {"at": at, "start": start}, author=author)
