@@ -237,6 +237,7 @@ export const tapeScenes: Scenes = {
   },
   waiting: null,
   regrouping: false,
+  resplitting: false,
   chapters: [
     {
       index: 0,
@@ -294,11 +295,26 @@ export const tapeScenes: Scenes = {
     const frames = []
     for (let t = Math.ceil(p.start / THUMB_STEP) * THUMB_STEP; t < p.end; t += THUMB_STEP)
       frames.push({ time: t, url: `/api/sources/${tapeId}/thumbnails/${thumbName(t)}` })
+    // its shots: equal parts of the scene, numbered on from the scenes before (as the tape's shots are)
+    const first = plan.slice(0, index).reduce((n, q) => n + q.shots, 0)
+    const long = (p.end - p.start) / p.shots
+    const cuts = Array.from({ length: p.shots }, (_, k) => {
+      const start = Math.round((p.start + k * long) * 10) / 10
+      const at = Math.ceil(start / THUMB_STEP) * THUMB_STEP
+      return {
+        shot: first + k,
+        start,
+        end: Math.round((p.start + (k + 1) * long) * 10) / 10,
+        frame: frames.length ? { time: at, url: `/api/sources/${tapeId}/thumbnails/${thumbName(at)}` } : null,
+        mark: null,
+      }
+    })
     return {
       index,
       start: p.start,
       end: p.end,
       shots: p.shots,
+      cuts,
       confidence: p.confidence,
       reasons: p.reasons,
       frames,
@@ -326,7 +342,14 @@ export const tapeScenesPartWay: Scenes = {
     named: 0,
   },
   chapters: null,
-  scenes: tapeScenes.scenes.map(s => ({ ...s, frames: [], description: null, speech: null, people: null })),
+  scenes: tapeScenes.scenes.map(s => ({
+    ...s,
+    frames: [],
+    cuts: s.cuts.map(c => ({ ...c, frame: null })),
+    description: null,
+    speech: null,
+    people: null,
+  })),
 }
 
 /** Another source before its scenes are grouped. */
@@ -348,6 +371,7 @@ export const waitingScenes = (id: number): Scenes => ({
   scenes: [],
   chapters: null,
   regrouping: false,
+  resplitting: false,
 })
 
 /** `GET /api/sources/5/transcript`: what is said, phrase by phrase, with one doubtful stretch of hiss. */

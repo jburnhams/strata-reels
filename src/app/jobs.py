@@ -103,7 +103,8 @@ def inputs_of(subject: str) -> dict[str, Any]:
 
 
 def inputs_in(engine: Engine, subject: str) -> dict[str, Any]:
-    """`inputs_of` on a given database (the server's, which it opened itself). The person's chapter marks are an input
+    """`inputs_of` on a given database (the server's, which it opened itself). The person's marks on the cuts are an
+    input of the `scenes` stage, so a mark groups the scenes again; their chapter marks are an input
     of the `chapters` stage, so a new mark groups the chapters again (and names those that changed); their answers
     about the tape's faces (`people.said_key`) are the `cast` stage's, so a name given after the gate reaches the scenes."""
     source_id = source_id_of(subject)
@@ -113,6 +114,7 @@ def inputs_in(engine: Engine, subject: str) -> dict[str, Any]:
             raise KeyError(f"there is no source {source_id}")
         return {
             "fingerprint": source.fingerprint,
+            "scene_marks": scenes.marks_key(scenes.marks(s, source)),
             "chapter_marks": chapters.marks_key(chapters.marks(s, source)),
             "face_said": people.said_key(s, source),
         }
@@ -270,7 +272,7 @@ TAPE = Pipeline(
         step("peaks", _asset("peaks"), needs=("hash",), version=_recipe("peaks"), resources=("disk",), label="Draw the sound"),
         step("shots", _shots, needs=("hash",), version=_version(shots.ASK, str(shots.BLACK_SHARE)), label="Find the shots"),
         step("keyframes", _keyframes, needs=("shots",), version=_version(shots.KEYFRAMES), resources=("disk",), label="Take pictures of each shot"),
-        step("scenes", _scenes, needs=("shots", "keyframes"), version=scenes.VERSION, label="Group the shots into scenes"),
+        step("scenes", _scenes, needs=("shots", "keyframes"), keys=("scene_marks",), version=scenes.VERSION, label="Group the shots into scenes"),
         step("faces", _faces, needs=("keyframes",), version=_version(describe.FACE_FIELDS), label="Find the faces"),
         step("face_tracks", _face_tracks, needs=("shots",), version=_version(people.ASK), resources=("disk",), label="Follow the faces"),
         step("store_faces", _store_faces, needs=("face_tracks",), version=_version(people.TAG), label="Keep the faces"),

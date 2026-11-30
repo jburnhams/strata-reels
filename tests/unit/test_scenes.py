@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from strata_python import mediatime
 from strata_python.clients import models as sm
 
-from app import cli, derived, jobs, results, scenes, shots, sources
+from app import cli, derived, jobs, overrides, results, scenes, shots, sources
 from app.models import Source
 
 
@@ -169,6 +169,40 @@ def test_scenes_group_alike_shots_and_split_at_black(engine, tmp_path, tape_mode
         assert scenes.find_scenes(s, src) == (r, False)
         assert scenes.current(s, src) == r
         assert [j["role"] for j in tape_models.jobs] == ["shot-boundaries", "image-embed"]
+
+
+def test_the_persons_marks_split_and_join_scenes(engine, tmp_path, tape_models):
+    source = hashed(engine, tmp_path)
+    with Session(engine) as s:
+        src = s.get(Source, source.id)
+        assert src is not None
+        with pytest.raises(KeyError, match="no shots yet"):
+            scenes.mark(s, src, 1, True, author="Ada")
+        shots.detect(s, src)
+        shots.keyframes(s, src)
+        before, _ = scenes.find_scenes(s, src)
+        assert "marks" not in before.parameters  # a tape nobody marked keeps the grouping it has
+        assert scenes.follows_marks(s, src, before)
+        scenes.mark(s, src, 1, True, author="Ada")  # the second shot starts a scene, though it looks like the first
+        scenes.mark(s, src, 1, True, author="Ada")  # saying it again changes nothing
+        assert scenes.marks(s, src) == {"4": True}
+        assert not scenes.follows_marks(s, src, before)
+        split, new = scenes.find_scenes(s, src)
+        assert new
+        assert [sc["shots"] for sc in split.payload["scenes"]] == [[0], [1], [2]]
+        first = split.payload["boundaries"][0]
+        assert (first["level"], first["reasons"]) == ("scene", ["pictures alike (1.00)", "you started a scene here"])
+        assert split.payload["scenes"][1]["confidence"] == first["confidence"]  # its own confidence is kept
+        scenes.mark(s, src, 2, False, author="Ada")  # and the third stays with the second, black or not
+        scenes.mark(s, src, 1, None, author="Ada")  # the first mark taken back
+        assert scenes.marks_key(scenes.marks(s, src)) == [["10", False]]
+        joined, _ = scenes.find_scenes(s, src)
+        assert [sc["shots"] for sc in joined.payload["scenes"]] == [[0, 1, 2]]
+        assert joined.payload["boundaries"][1]["reasons"][-1] == "you kept it with the scene before"
+        assert len(overrides.active(s, "tape", src.id)) == 1
+        for shot, why in ((0, "shots 2 to 3"), (3, "shots 2 to 3")):
+            with pytest.raises(ValueError, match=why):
+                scenes.mark(s, src, shot, True, author="Ada")
 
 
 def test_vectors_are_checked_against_the_keyframes(engine, tmp_path, tape_models):

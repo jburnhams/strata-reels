@@ -500,6 +500,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/shots/{shot}/scene-mark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Scene Mark */
+        put: operations["put_scene_mark_api_sources__source_id__shots__shot__scene_mark_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/thumbnails/{name}": {
         parameters: {
             query?: never;
@@ -870,6 +887,29 @@ export interface components {
             kind: "pin" | "ban" | "lock";
             /** Start Seconds */
             start_seconds: number;
+        };
+        /**
+         * Cut
+         * @description One shot of a scene (a run between two cuts of the camcorder): where it is, its keyframe, and the person's word
+         *     on whether a scene starts at it.
+         */
+        Cut: {
+            /** End */
+            end: number;
+            /** @description its keyframe; None before the keyframes are made */
+            frame: components["schemas"]["Frame"] | null;
+            /**
+             * Mark
+             * @description the person's word: True starts a scene at it, False keeps it with the scene before, None leaves it to the grouping
+             */
+            mark: boolean | null;
+            /**
+             * Shot
+             * @description from 0, among all the tape's shots: what a mark names
+             */
+            shot: number;
+            /** Start */
+            start: number;
         };
         /**
          * Described
@@ -1381,6 +1421,11 @@ export interface components {
              * @description that the cut before it starts a scene; None for the first
              */
             confidence: number | null;
+            /**
+             * Cuts
+             * @description its shots, in time order
+             */
+            cuts: components["schemas"]["Cut"][];
             description: components["schemas"]["Description"] | null;
             /** End */
             end: number;
@@ -1438,6 +1483,11 @@ export interface components {
              * @description the person's marks are newer than the chapters shown: they are being grouped again
              */
             regrouping: boolean;
+            /**
+             * Resplitting
+             * @description the person's marks on the cuts are newer than the scenes shown: they are being grouped again
+             */
+            resplitting: boolean;
             /** Scenes */
             scenes: components["schemas"]["Scene"][];
             source: components["schemas"]["Described"];
@@ -2707,6 +2757,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["TitleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_scene_mark_api_sources__source_id__shots__shot__scene_mark_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                shot: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkIn"];
             };
         };
         responses: {

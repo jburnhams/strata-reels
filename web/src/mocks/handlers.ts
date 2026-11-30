@@ -45,6 +45,7 @@ export const mock = {
   /** The person's chapter marks on the tape, by scene index, and titles, by the index of the chapter's first scene. */
   marks: {} as Record<number, boolean>,
   titles: {} as Record<number, string>,
+  cutMarks: {} as Record<number, boolean>,
   reels: structuredClone(initialReels) as ReelDetail[],
   renders: structuredClone(initialRenders) as Render[],
   /** Each tape's faces, where a test has put them (or answered a group); otherwise the tape (5) is all named. */
@@ -64,6 +65,7 @@ export function resetMock() {
   mock.jobs = structuredClone(jobsPage.items)
   mock.runs = {}
   mock.marks = {}
+  mock.cutMarks = {}
   mock.titles = {}
   mock.reels = structuredClone(initialReels)
   mock.renders = structuredClone(initialRenders)
@@ -114,7 +116,13 @@ export function correctedScenes(marks = mock.marks, titles = mock.titles): Scene
   return {
     ...tapeScenes,
     analysis: { ...tapeScenes.analysis, named: chapters.filter(c => c.name).length },
-    scenes: tapeScenes.scenes.map(s => ({ ...s, mark: marks[s.index] ?? null })),
+    // the person's word on the cuts: shown on each shot; the mock does not regroup, so it says the scenes are being grouped
+    scenes: tapeScenes.scenes.map(s => ({
+      ...s,
+      mark: marks[s.index] ?? null,
+      cuts: s.cuts.map(c => ({ ...c, mark: mock.cutMarks[c.shot] ?? null })),
+    })),
+    resplitting: Object.keys(mock.cutMarks).length > 0,
     chapters,
   }
 }
@@ -157,6 +165,7 @@ export const paths = {
   cancel: '/api/jobs/:id/cancel',
   retry: '/api/jobs/:id/retry',
   chapterMark: '/api/sources/:id/scenes/:scene/chapter-mark',
+  sceneMark: '/api/sources/:id/shots/:shot/scene-mark',
   chapterTitle: '/api/sources/:id/scenes/:scene/chapter-title',
   people: '/api/sources/:id/people',
   faceCrop: '/api/files/:signature/face-crops/:id/:face',
@@ -225,6 +234,17 @@ export const handlers = [
     else mock.marks[scene] = start
     // a changed check: the chapters regrouped, so the person is asked again
     mock.runs[tapeId] = tapeRunDone
+    return HttpResponse.json(correctedScenes())
+  }),
+  // As scenes.mark: refused for the first shot or one there is not, else answered with the scenes after.
+  http.put(at(paths.sceneMark), async ({ params, request }) => {
+    if (Number(params.id) !== tapeId) return notFound(`${String(params.id)} has no shots yet`)
+    const shot = Number(params.shot)
+    const n = tapeScenes.scenes.reduce((k, s) => k + s.cuts.length, 0)
+    if (!(shot > 0 && shot < n)) return refused(`a scene can start at shots 2 to ${n}, not shot ${shot + 1}`)
+    const { start } = (await request.json()) as { start: boolean | null }
+    if (start === null) delete mock.cutMarks[shot]
+    else mock.cutMarks[shot] = start
     return HttpResponse.json(correctedScenes())
   }),
   http.put(at(paths.chapterTitle), async ({ params, request }) => {
