@@ -283,6 +283,53 @@
     "title": "CaptureDateIn",
     "type": "object"
    },
+   "CastAges": {
+    "description": "Computed ages for named cast members across video, chapters and scenes, plus everyone missing a DOB.",
+    "properties": {
+     "by_chapter": {
+      "additionalProperties": {
+       "items": {
+        "$ref": "#/components/schemas/PersonAgeAt"
+       },
+       "type": "array"
+      },
+      "title": "By Chapter",
+      "type": "object"
+     },
+     "by_scene": {
+      "additionalProperties": {
+       "items": {
+        "$ref": "#/components/schemas/PersonAgeAt"
+       },
+       "type": "array"
+      },
+      "title": "By Scene",
+      "type": "object"
+     },
+     "missing_dob": {
+      "items": {
+       "$ref": "#/components/schemas/MissingDob"
+      },
+      "title": "Missing Dob",
+      "type": "array"
+     },
+     "people": {
+      "items": {
+       "$ref": "#/components/schemas/PersonAgeSummary"
+      },
+      "title": "People",
+      "type": "array"
+     }
+    },
+    "required": [
+     "missing_dob",
+     "people",
+     "by_chapter",
+     "by_scene"
+    ],
+    "title": "CastAges",
+    "type": "object"
+   },
    "CastPersonReferences": {
     "description": "One named cast member's consent state and ranked reference bundle from strata-models.",
     "properties": {
@@ -444,6 +491,17 @@
    "Chapter": {
     "description": "A run of neighbouring scenes of one occasion (`chapters.group`): its place on the tape, its scenes, how sure the\nboundary that starts it is and why, and its name (`None` before the name step has run for it).",
     "properties": {
+     "capture_date": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EffectiveDate"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "date override set on this chapter, if any"
+     },
      "confidence": {
       "anyOf": [
        {
@@ -455,6 +513,17 @@
       ],
       "description": "that the boundary before it starts a chapter; None for the first",
       "title": "Confidence"
+     },
+     "effective_capture_date": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EffectiveDate"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "resolved date for this chapter (chapter -> video)"
      },
      "end": {
       "title": "End",
@@ -516,7 +585,9 @@
      "confidence",
      "reasons",
      "name",
-     "title"
+     "title",
+     "capture_date",
+     "effective_capture_date"
     ],
     "title": "Chapter",
     "type": "object"
@@ -782,6 +853,28 @@
    "Cut": {
     "description": "One shot of a scene (a run between two cuts of the camcorder): where it is, its keyframe, and the person's word\non whether a scene starts at it.",
     "properties": {
+     "capture_date": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EffectiveDate"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "date override set on this cut, if any"
+     },
+     "effective_capture_date": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EffectiveDate"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "resolved date for this cut (cut -> scene -> chapter -> video)"
+     },
      "end": {
       "title": "End",
       "type": "number"
@@ -824,7 +917,9 @@
      "start",
      "end",
      "frame",
-     "mark"
+     "mark",
+     "capture_date",
+     "effective_capture_date"
     ],
     "title": "Cut",
     "type": "object"
@@ -969,6 +1064,42 @@
      "model"
     ],
     "title": "Description",
+    "type": "object"
+   },
+   "EffectiveDate": {
+    "description": "A capture date at one level of a tape, with which level it came from.",
+    "properties": {
+     "date": {
+      "title": "Date",
+      "type": "string"
+     },
+     "inherited_from": {
+      "enum": [
+       "video",
+       "chapter",
+       "scene",
+       "cut"
+      ],
+      "title": "Inherited From",
+      "type": "string"
+     },
+     "precision": {
+      "title": "Precision",
+      "type": "string"
+     },
+     "source": {
+      "default": "human",
+      "title": "Source",
+      "type": "string"
+     }
+    },
+    "required": [
+     "date",
+     "precision",
+     "source",
+     "inherited_from"
+    ],
+    "title": "EffectiveDate",
     "type": "object"
    },
    "Folder": {
@@ -1316,6 +1447,32 @@
     "title": "Member",
     "type": "object"
    },
+   "MissingDob": {
+    "description": "A named cast member on this tape who does not yet have a birth date recorded in strata-models.",
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     }
+    },
+    "required": [
+     "id",
+     "name"
+    ],
+    "title": "MissingDob",
+    "type": "object"
+   },
    "Page_Task_": {
     "properties": {
      "items": {
@@ -1555,6 +1712,153 @@
      "crop"
     ],
     "title": "Person",
+    "type": "object"
+   },
+   "PersonAgeAt": {
+    "description": "A cast member's computed age at one chapter or scene of the tape.",
+    "properties": {
+     "age_band": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Age Band"
+     },
+     "age_years": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Age Years"
+     },
+     "effective_date": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EffectiveDate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "missing_dob": {
+      "default": false,
+      "title": "Missing Dob",
+      "type": "boolean"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "age_years",
+     "age_band",
+     "missing_dob",
+     "effective_date"
+    ],
+    "title": "PersonAgeAt",
+    "type": "object"
+   },
+   "PersonAgeSummary": {
+    "description": "A cast member's DOB status and age range across all dated levels of the tape.",
+    "properties": {
+     "age_band": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Age Band"
+     },
+     "birth_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Birth Date"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "max_age_years": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Age Years"
+     },
+     "min_age_years": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Min Age Years"
+     },
+     "missing_dob": {
+      "default": false,
+      "title": "Missing Dob",
+      "type": "boolean"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "birth_date",
+     "missing_dob",
+     "min_age_years",
+     "max_age_years",
+     "age_band"
+    ],
+    "title": "PersonAgeSummary",
     "type": "object"
    },
    "Picture": {
@@ -2174,6 +2478,17 @@
    "Scene": {
     "description": "One scene: its place on the tape, how sure the cut that starts it is, and what step 3 found about it (`None`\nwhere that job has not run yet).",
     "properties": {
+     "capture_date": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EffectiveDate"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "date override set on this scene, if any"
+     },
      "confidence": {
       "anyOf": [
        {
@@ -2203,6 +2518,17 @@
         "type": "null"
        }
       ]
+     },
+     "effective_capture_date": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EffectiveDate"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "resolved date for this scene (scene -> chapter -> video)"
      },
      "end": {
       "title": "End",
@@ -2301,7 +2627,9 @@
      "faces",
      "people",
      "speech",
-     "mark"
+     "mark",
+     "capture_date",
+     "effective_capture_date"
     ],
     "title": "Scene",
     "type": "object"
@@ -2311,6 +2639,17 @@
     "properties": {
      "analysis": {
       "$ref": "#/components/schemas/Analysis"
+     },
+     "capture_date": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EffectiveDate"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "video-level capture date override, if any"
      },
      "chapters": {
       "anyOf": [
@@ -2366,7 +2705,8 @@
      "scenes",
      "chapters",
      "regrouping",
-     "resplitting"
+     "resplitting",
+     "capture_date"
     ],
     "title": "Scenes",
     "type": "object"
@@ -4470,6 +4810,45 @@
     "summary": "Put Capture Date"
    }
   },
+  "/api/sources/{source_id}/cast-ages": {
+   "get": {
+    "operationId": "get_cast_ages_api_sources__source_id__cast_ages_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CastAges"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Cast Ages"
+   }
+  },
   "/api/sources/{source_id}/cast-references": {
    "get": {
     "operationId": "get_cast_references_api_sources__source_id__cast_references_get",
@@ -4809,6 +5188,122 @@
     "summary": "Get Scenes"
    }
   },
+  "/api/sources/{source_id}/scenes/{scene}/capture-date": {
+   "put": {
+    "operationId": "put_scene_capture_date_api_sources__source_id__scenes__scene__capture_date_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "scene",
+      "required": true,
+      "schema": {
+       "title": "Scene",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CaptureDateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Scenes"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Scene Capture Date"
+   }
+  },
+  "/api/sources/{source_id}/scenes/{scene}/chapter-capture-date": {
+   "put": {
+    "operationId": "put_chapter_capture_date_api_sources__source_id__scenes__scene__chapter_capture_date_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "scene",
+      "required": true,
+      "schema": {
+       "title": "Scene",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CaptureDateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Scenes"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Chapter Capture Date"
+   }
+  },
   "/api/sources/{source_id}/scenes/{scene}/chapter-mark": {
    "put": {
     "operationId": "put_chapter_mark_api_sources__source_id__scenes__scene__chapter_mark_put",
@@ -4964,6 +5459,64 @@
      }
     },
     "summary": "Get Scene Clip"
+   }
+  },
+  "/api/sources/{source_id}/shots/{shot}/capture-date": {
+   "put": {
+    "operationId": "put_cut_capture_date_api_sources__source_id__shots__shot__capture_date_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "shot",
+      "required": true,
+      "schema": {
+       "title": "Shot",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CaptureDateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Scenes"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Cut Capture Date"
    }
   },
   "/api/sources/{source_id}/shots/{shot}/clip": {

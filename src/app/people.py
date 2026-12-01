@@ -46,7 +46,8 @@ from strata_python.clients import models as sm
 from strata_python.contracts import ApiModel
 from strata_python.links import Links
 
-from app import derived, overrides, results, scenes, settings, shots
+from app import dates, derived, overrides, results, scenes, settings, shots
+from app.dates import EffectiveDate
 from app.models import Override, Result, Source
 
 ROLE = "face-tracks"
@@ -191,12 +192,17 @@ def store(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
     results.release(db)  # a call to the face store per still, hundreds of them: no transaction held across them
     fs.set_tag(TAG, opt_in=True)
     cd = capture_date_of(db, source)
-    taken_at = capture_timestamp(cd)
+    fallback_taken_at = capture_timestamp(cd)
+    shot_dates = dates.effective_by_shot(db, source)
     w, h = still_size(got.width, got.height)
     kx, ky = w / got.width if got.width else 1.0, h / got.height if got.height else 1.0
     folder = os.path.join(derived.path_of(tracked), "stills")
     by_track: dict[str, list[int]] = {}
     for t in got.tracks:
+        eff_cd = shot_dates.get(t.shot) if t.shot is not None else None
+        t_taken_at = dates.to_timestamp(eff_cd.date) if eff_cd is not None else fallback_taken_at
+        t_prec = eff_cd.precision if eff_cd is not None else (cd.precision if cd is not None else None)
+        t_source = eff_cd.source if eff_cd is not None else (cd.source if cd is not None else None)
         faces: list[int] = []
         for st in t.stills:
             if not st.image or not st.embedding or len(st.bbox) != 4:
@@ -219,10 +225,10 @@ def store(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
                 model=model,
                 width=w,
                 height=h,
-                taken_at=taken_at,
+                taken_at=t_taken_at,
                 capture_type="vhs_frame",
-                taken_precision=cd.precision if cd is not None else None,
-                taken_source=cd.source if cd is not None else None,
+                taken_precision=t_prec,
+                taken_source=t_source,
             )
             faces += [f.id for f in img.faces[:1]]
         if faces:
@@ -933,3 +939,172 @@ def cast_references(
             )
         )
     return CastReferences(capture_date=cd, people=out_people)
+
+
+class MissingDob(ApiModel):
+    """A named cast member on this tape who does not yet have a birth date recorded in strata-models."""
+
+    id: int
+    name: str | None
+
+
+class PersonAgeAt(ApiModel):
+    """A cast member's computed age at one chapter or scene of the tape."""
+
+    id: int
+    name: str | None
+    age_years: float | None = None
+    age_band: str | None = None
+    missing_dob: bool = False
+    effective_date: EffectiveDate | None = None
+
+
+class PersonAgeSummary(ApiModel):
+    """A cast member's DOB status and age range across all dated levels of the tape."""
+
+    id: int
+    name: str | None
+    birth_date: str | None = None
+    missing_dob: bool = False
+    min_age_years: float | None = None
+    max_age_years: float | None = None
+    age_band: str | None = None
+
+
+class CastAges(ApiModel):
+    """Computed ages for named cast members across video, chapters and scenes, plus everyone missing a DOB."""
+
+    missing_dob: list[MissingDob]
+    people: list[PersonAgeSummary]
+    by_chapter: dict[str, list[PersonAgeAt]]
+    by_scene: dict[str, list[PersonAgeAt]]
+
+
+def _age_at_effective(birth_date: str | None, eff: EffectiveDate | None) -> tuple[float | None, str | None]:
+    if not birth_date or eff is None:
+        return None, None
+    ts = dates.to_timestamp(eff.date)
+    years = fs.age_at(birth_date, ts)
+    if years is None:
+        return None, None
+    return round(years, 1), fs.age_band(years)
+
+
+def cast_ages(db: Session, source: Source) -> CastAges:
+    """Compute ages for every named cast member across video, chapters and scenes, flagging anyone without a DOB."""
+    kept = current_store(db, source)
+    if kept is None:
+        return CastAges(missing_dob=[], people=[], by_chapter={}, by_scene={})
+    faces: dict[str, list[int]] = kept.payload["faces"]
+    state = decide(faces, decisions(faces, kept.payload["tag"]), skipped(db, source, kept))
+    ident_ids = sorted(set(state.person.values()))
+    if not ident_ids:
+        return CastAges(missing_dob=[], people=[], by_chapter={}, by_scene={})
+
+    dob_by_id: dict[int, str | None] = {}
+    name_by_id: dict[int, str | None] = {}
+    for pid in ident_ids:
+        ident = fs.identity(pid, app=APP)
+        name_by_id[pid] = ident.name
+        raw_dob = ident.fields.get("birth_date")
+        dob_by_id[pid] = str(raw_dob).strip() if isinstance(raw_dob, str) and raw_dob.strip() else None
+
+    vdate = dates.video_date(db, source)
+    c_dates = dates.level_dates(db, source, "chapter")
+    s_dates = dates.level_dates(db, source, "scene")
+    grouped_scenes = scenes.current(db, source)
+    from app import chapters
+
+    grouped_chapters = chapters.current(db, source)
+    cast_res = current_cast(db, source)
+
+    chapter_date_for_scene: dict[int, EffectiveDate | None] = {}
+    by_chapter: dict[str, list[PersonAgeAt]] = {}
+    by_scene: dict[str, list[PersonAgeAt]] = {}
+    ages_seen: dict[int, list[float]] = {pid: [] for pid in ident_ids}
+
+    if grouped_chapters is not None:
+        for ch in grouped_chapters.payload["chapters"]:
+            c_cd = c_dates.get(str(ch["start"]))
+            for si in ch["scenes"]:
+                chapter_date_for_scene[int(si)] = c_cd
+
+    # Per-scene ages
+    scene_people_ids: dict[int, list[int]] = {}
+    if grouped_scenes is not None and cast_res is not None:
+        for si, sc in enumerate(grouped_scenes.payload["scenes"]):
+            eff_sc = dates.resolve(vdate, chapter_date_for_scene.get(si), s_dates.get(str(sc["start"])))
+            in_sc = in_scene(cast_res.payload, sc["start"])
+            pids = [int(p["id"]) for p in in_sc if int(p["id"]) in name_by_id]
+            scene_people_ids[si] = pids
+            entries: list[PersonAgeAt] = []
+            for pid in pids:
+                dob = dob_by_id[pid]
+                years, band = _age_at_effective(dob, eff_sc)
+                if years is not None:
+                    ages_seen[pid].append(years)
+                entries.append(
+                    PersonAgeAt(
+                        id=pid,
+                        name=name_by_id[pid],
+                        age_years=years,
+                        age_band=band,
+                        missing_dob=dob is None,
+                        effective_date=eff_sc,
+                    )
+                )
+            by_scene[str(si)] = entries
+
+    # Per-chapter ages (union of people seen in that chapter's scenes)
+    if grouped_chapters is not None:
+        for ci, ch in enumerate(grouped_chapters.payload["chapters"]):
+            eff_ch = dates.resolve(vdate, c_dates.get(str(ch["start"])))
+            seen_ch: list[int] = []
+            for si in ch["scenes"]:
+                for pid in scene_people_ids.get(int(si), []):
+                    if pid not in seen_ch:
+                        seen_ch.append(pid)
+            entries_ch: list[PersonAgeAt] = []
+            for pid in seen_ch:
+                dob = dob_by_id[pid]
+                years, band = _age_at_effective(dob, eff_ch)
+                if years is not None:
+                    ages_seen[pid].append(years)
+                entries_ch.append(
+                    PersonAgeAt(
+                        id=pid,
+                        name=name_by_id[pid],
+                        age_years=years,
+                        age_band=band,
+                        missing_dob=dob is None,
+                        effective_date=eff_ch,
+                    )
+                )
+            by_chapter[str(ci)] = entries_ch
+
+    # Tape-level summary + missing DOB list
+    missing: list[MissingDob] = []
+    summaries: list[PersonAgeSummary] = []
+    for pid in ident_ids:
+        dob = dob_by_id[pid]
+        if dob is None:
+            missing.append(MissingDob(id=pid, name=name_by_id[pid]))
+        vals = ages_seen[pid]
+        if not vals and vdate is not None:
+            y, _ = _age_at_effective(dob, vdate)
+            if y is not None:
+                vals = [y]
+        min_a = min(vals) if vals else None
+        max_a = max(vals) if vals else None
+        summaries.append(
+            PersonAgeSummary(
+                id=pid,
+                name=name_by_id[pid],
+                birth_date=dob,
+                missing_dob=dob is None,
+                min_age_years=min_a,
+                max_age_years=max_a,
+                age_band=fs.age_band(min_a) if min_a is not None else None,
+            )
+        )
+    return CastAges(missing_dob=missing, people=summaries, by_chapter=by_chapter, by_scene=by_scene)
