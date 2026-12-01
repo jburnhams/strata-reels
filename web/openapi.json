@@ -3856,6 +3856,47 @@
     "summary": "Get Source"
    }
   },
+  "/api/sources/{source_id}/chapters/{chapter}/clip": {
+   "get": {
+    "operationId": "get_chapter_clip_api_sources__source_id__chapters__chapter__clip_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "chapter",
+      "required": true,
+      "schema": {
+       "title": "Chapter",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Chapter Clip"
+   }
+  },
   "/api/sources/{source_id}/keyframes/{name}": {
    "get": {
     "operationId": "get_keyframe_api_sources__source_id__keyframes__name__get",
@@ -4219,6 +4260,88 @@
      }
     },
     "summary": "Put Chapter Title"
+   }
+  },
+  "/api/sources/{source_id}/scenes/{scene}/clip": {
+   "get": {
+    "operationId": "get_scene_clip_api_sources__source_id__scenes__scene__clip_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "scene",
+      "required": true,
+      "schema": {
+       "title": "Scene",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Scene Clip"
+   }
+  },
+  "/api/sources/{source_id}/shots/{shot}/clip": {
+   "get": {
+    "operationId": "get_shot_clip_api_sources__source_id__shots__shot__clip_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "shot",
+      "required": true,
+      "schema": {
+       "title": "Shot",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Shot Clip"
    }
   },
   "/api/sources/{source_id}/shots/{shot}/scene-mark": {

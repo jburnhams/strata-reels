@@ -2,6 +2,17 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-01
+
+**Streamed direct clip downloads at chapter, scene and shot level**
+Jonathan asked for a download button at every level of a tape (chapter, scene and shot) that crops straight from the source file with as little re-encoding as possible without breaking A/V sync, ideally streamed directly, with common code placed in `strata-python` and `strata-react`.
+- `src/app/clips.py` (**new**): resolves a chapter, scene or shot span from stored results, checks the source file is intact, names the download (using the chapter title when present), and delegates container selection (fragmented MP4 vs Matroska) and ffmpeg `-c copy` streaming to `strata_python.render.stream_container` and `strata_python.render.stream_copy`.
+- `src/app/server/app.py`: `GET /api/sources/{id}/chapters/{n}/clip`, `GET /api/sources/{id}/scenes/{n}/clip` and `GET /api/sources/{id}/shots/{n}/clip`, releasing the DB session before streaming via `strata_python.web.stream_download`.
+- `pyproject.toml`, `uv.lock`: pinned `strata-python` to PR #113 (`147f19de`) via `[tool.uv.sources]` until released to PyPI.
+- `web/src/screens/TapeScreen.tsx`: `Download chapter N`, `Download scene N` and `Download shot N` outline `ButtonLink` downloads (`icon={Download}`, `download` attribute over `api.url(...)`) beside each level's Play button. `web/src/mocks/handlers.ts`: MSW handlers for the clip routes. `web/openapi.json`, `web/src/api.generated.ts` regenerated.
+- `tests/unit/test_clips.py` (**new**), `tests/integration/test_server_api.py`, `web/tests/integration/TapeScreen.test.tsx`: unit tests for span lookup, naming, error cases and delegation; real `ffmpeg`/`ffprobe` HTTP streaming integration test; web integration test for all three download links.
+- `AGENTS.md`: added `clips.py` to the module layout.
+
 ## 2026-11-30
 
 **A scene's shots, and the person's word on each cut (branch `scene-marks`)**

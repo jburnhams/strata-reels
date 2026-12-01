@@ -427,5 +427,22 @@ describe('a tape', () => {
       expect(await screen.findByText('Grouping the chapters again by your marks')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Confirm the chapters' })).toBeNull()
     })
+
+    it('offers a direct download link at chapter, scene and shot level', async () => {
+      const { user } = openApp('/sources/5')
+      const list = await screen.findByRole('list', { name: 'Chapters' })
+      const chapterLink = within(list).getByRole('link', { name: 'Download chapter 1' })
+      expect(chapterLink).toHaveAttribute('href', expect.stringContaining('/api/sources/5/chapters/0/clip'))
+      expect(chapterLink).toHaveAttribute('download')
+      const sceneLink = within(list).getByRole('link', { name: 'Download scene 1' })
+      expect(sceneLink).toHaveAttribute('href', expect.stringContaining('/api/sources/5/scenes/0/clip'))
+      expect(sceneLink).toHaveAttribute('download')
+      // Open scene 1's shots and check shot download links
+      await user.click(within(list).getByRole('button', { name: 'The shots of scene 1' }))
+      const shots = within(list).getByRole('list', { name: 'Shots of scene 1' })
+      const shotLink = within(shots).getByRole('link', { name: 'Download shot 1' })
+      expect(shotLink).toHaveAttribute('href', expect.stringContaining('/api/sources/5/shots/0/clip'))
+      expect(shotLink).toHaveAttribute('download')
+    })
   })
 })

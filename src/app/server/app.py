@@ -28,6 +28,8 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
     GET /api/sources/{id}/peaks?buckets=4000   its waveform, reduced to that many slices (404 before it is made)
     GET /api/sources/{id}/proxy       the browser copy, with range requests so the player can seek
     GET /api/sources/{id}/thumbnails/{name}, .../keyframes/{name}   a picture named in its result
+    GET /api/sources/{id}/chapters/{n}/clip, .../scenes/{n}/clip, .../shots/{n}/clip   streamed stream-copy download of
+                                      that chapter, scene or shot straight from the source file
 
 Reels (`reels`, plan step 5): a tape's highlight reel as immutable revisions, proposed by the planner (`planner`)
 and accepted by the person; pins, bans and locks are overrides on the reel that every plan keeps:
@@ -78,7 +80,7 @@ from collections.abc import AsyncGenerator, Sequence
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from strata_python import web
@@ -94,12 +96,14 @@ from app import (
     __version__,
     browse,
     chapters,
+    clips,
     db,
     jobs,
     people,
     planner,
     reels,
     renders,
+    results,
     scenes,
     settings,
     sources,
@@ -314,6 +318,27 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     def get_keyframe(source_id: int, name: str, s: DbSession) -> FileResponse:
         path = browse.file_of(s, one(s, source_id), "keyframes", name)
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": IMMUTABLE})
+
+    def _stream_clip(s: Session, source_id: int, level: clips.Level, index: int) -> StreamingResponse:
+        clip = clips.resolve(s, one(s, source_id), level, index)
+        results.release(s)  # do not hold a database transaction open while streaming video
+        return web.stream_download(
+            clips.open_stream(clip),
+            media_type=clip.container.media_type,
+            filename=clip.filename,
+        )
+
+    @app.get("/api/sources/{source_id}/chapters/{chapter}/clip", response_class=StreamingResponse)
+    def get_chapter_clip(source_id: int, chapter: int, s: DbSession) -> StreamingResponse:
+        return _stream_clip(s, source_id, "chapter", chapter)
+
+    @app.get("/api/sources/{source_id}/scenes/{scene}/clip", response_class=StreamingResponse)
+    def get_scene_clip(source_id: int, scene: int, s: DbSession) -> StreamingResponse:
+        return _stream_clip(s, source_id, "scene", scene)
+
+    @app.get("/api/sources/{source_id}/shots/{shot}/clip", response_class=StreamingResponse)
+    def get_shot_clip(source_id: int, shot: int, s: DbSession) -> StreamingResponse:
+        return _stream_clip(s, source_id, "shot", shot)
 
     # Reels (plan step 5, `reels`): planning is a pure function of stored results, quick enough to answer in the request.
     @app.get("/api/reels")
