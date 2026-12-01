@@ -96,15 +96,17 @@ describe('who speaks when on a tape', () => {
     expect(screen.getByRole('link', { name: 'Label track' })).toBeInTheDocument()
   })
 
-  it('asks the models that have not answered', async () => {
+  it('asks the models that have not answered, and reads again until they have', async () => {
     speakersOne()
     const { user } = openApp('/sources/5?view=speakers')
     expect(rowsOf(await answersTable())).toHaveLength(1)
     expectOneFilledButton() // asking the other models
     await user.click(screen.getByRole('button', { name: 'Ask the other models' }))
-    await waitFor(async () => expect(rowsOf(await answersTable())).toHaveLength(3))
-    expect(screen.queryByRole('button', { name: 'Ask the other models' })).toBeNull()
-  })
+    // the answer says the models are being asked, which starts the reads again; the next one brings their answers
+    expect(await screen.findByText(/; 2\smodels still listening\.$/)).toBeInTheDocument()
+    await waitFor(async () => expect(rowsOf(await answersTable())).toHaveLength(3), { timeout: 8000 })
+    expect(screen.queryByRole('button', { name: /^Ask the other models|^Asking/ })).toBeNull()
+  }, 12_000)
 
   it('offers the checked marks as a label track and each answer voice to hear alone', async () => {
     speakersMarked()
@@ -128,8 +130,7 @@ describe('who speaks when on a tape', () => {
   it('gives a turn to a voice from the keys, and saves it', async () => {
     const { user } = openApp('/sources/5?view=speakers')
     await answersTable()
-    const turn = document.querySelector<HTMLElement>('[data-item="m3"]')! // S3's turn at 0:21
-    await user.click(turn)
+    await user.click(screen.getByRole('button', { name: /^S3, / })) // S3's turn at 0:21
     await user.keyboard('u')
     await waitFor(() => expect(mock.speakers[5]?.marks.map(t => t.speaker)).toEqual(['S1', 'S2', 'S1', '?']), { timeout: 4000 })
     expect(screen.getByRole('button', { name: /^Undo marked turn unclear/ })).toBeEnabled()

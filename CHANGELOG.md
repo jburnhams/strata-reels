@@ -13,6 +13,7 @@ Jonathan asked for diarization evals with the three candidate models on the VHS 
 - `web/package.json`, `web/package-lock.json`: strata-react ^2.1.17 (from ^1.x; the Speakers tab needs `SpeakerTimeline`, in the release after #449 merges). `pyproject.toml`, `uv.lock`: strata-python from PR #106's commit until it is released.
 - `tests/unit/test_speakers.py` (**new**), `tests/unit/conftest.py`, `tests/utils/probes.py` (`diarize_into`: the role's answer with real track files), `tests/unit/test_jobs.py`, `tests/unit/test_derived.py`: the new stage in the expected lists. `web/tests/integration/TapeSpeakers.test.tsx` (**new**), `web/tests/unit/logic.test.ts`.
 - `AGENTS.md`, `README.md`, `docs/implementation-plan.md`, `docs/progress.md`: the stage, the tab and the temporary strata-python pin.
+- Review fixes (Codex on #36): an answer's blind name is its model's place among every candidate model (`speakers.letters`), so it no longer moves when another model answers and a save's "drafted from" keeps meaning the same model; a save or "Ask the other models" writes its answer into the tab's read, so `comparing` starts the reads again until the models have answered (the mock now queues and answers on the next read, as the server does).
 
 ## 2026-11-30
 

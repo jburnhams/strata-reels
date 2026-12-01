@@ -270,6 +270,13 @@ class Speakers(ApiModel):
     waiting: str | None  # why there is nothing yet
 
 
+def letters(source: Source, found: Sequence[Result]) -> dict[int, str]:
+    """Each answer's blind name, by its model's place among every candidate model and every model that has answered,
+    so a name never moves when another model answers later (a save names the answer its marks started from)."""
+    models = sorted({*MODELS, *(r.model or r.kind for r in found)}, key=lambda m: _blind_rank(source, m))
+    return {r.id: _letter(models.index(r.model or r.kind)) for r in found}
+
+
 def _letter(i: int) -> str:
     return chr(ord("A") + i) if i < 26 else f"A{i}"
 
@@ -283,7 +290,7 @@ def view(db: Session, source: Source, *, reveal: bool = False, comparing: int = 
     from app import speech
 
     found = answers(db, source)
-    name = {r.id: _letter(i) for i, r in enumerate(found)}
+    name = letters(source, found)
     marks = marks_of(db, source)
     draft = next((r for r in found if r.kind == KIND), found[0] if found else None)
     if marks is not None:
@@ -333,8 +340,8 @@ def view(db: Session, source: Source, *, reveal: bool = False, comparing: int = 
 def model_of(db: Session, source: Source, letter: str) -> str | None:
     """The model behind a blind name, for a save that says which answer the marks were drafted from."""
     found = answers(db, source)
-    for i, r in enumerate(found):
-        if _letter(i) == letter:
+    for r in found:
+        if letters(source, found)[r.id] == letter:
             return r.model
     raise KeyError(f"there is no answer {letter}")
 

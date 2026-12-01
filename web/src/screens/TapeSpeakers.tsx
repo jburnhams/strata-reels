@@ -16,9 +16,9 @@
 //   track once marks are saved (what the work is for).
 // - "Ask the other models" queues the `speakers` job for the candidates that have not answered; the tab reads again
 //   while it runs. The label track downloads as Audacity's, for strata-models' eval or a check by ear there.
-import { keepPreviousData } from '@tanstack/react-query'
+import { keepPreviousData, useQueryClient } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   AsyncButton,
   Button,
@@ -91,8 +91,13 @@ export function TapeSpeakers({
   onSeek: (t: number, play?: boolean) => void
 }) {
   const [reveal, setReveal] = useState(false)
+  const key = [...keys.speakers(id), reveal]
+  // A save or a compare answers the tab as it is now: written into the read, so its `comparing` starts the reads again
+  // while models are asked, and the scores show without another request.
+  const queryClient = useQueryClient()
+  const shown = useCallback((fresh: Speakers) => queryClient.setQueryData([...keys.speakers(id), reveal], fresh), [queryClient, id, reveal])
   const load = useLoad({
-    queryKey: [...keys.speakers(id), reveal],
+    queryKey: key,
     queryFn: () => api.get('/api/sources/{source_id}/speakers', { path: { source_id: id }, query: { reveal } }),
     refetchInterval: q => followWhileComparing(q.state.data),
     // Revealing the names is another read; the editor stays as it is (and keeps its unsaved steps) while it comes.
@@ -116,7 +121,7 @@ export function TapeSpeakers({
         </EmptyState>
       }
     >
-      {d => <SpeakersEditor id={id} data={d} reveal={reveal} onReveal={setReveal} time={time} onSeek={onSeek} />}
+      {d => <SpeakersEditor id={id} data={d} reveal={reveal} onReveal={setReveal} onFresh={shown} time={time} onSeek={onSeek} />}
     </DataView>
   )
 }
@@ -126,6 +131,7 @@ function SpeakersEditor({
   data,
   reveal,
   onReveal,
+  onFresh,
   time,
   onSeek,
 }: {
@@ -133,14 +139,13 @@ function SpeakersEditor({
   data: Speakers
   reveal: boolean
   onReveal: (on: boolean) => void
+  onFresh: (fresh: Speakers) => void
   time: number
   onSeek: (t: number, play?: boolean) => void
 }) {
   // The marks are the person's from here on: the server's copy is read once, and every later read only brings scores.
   const [marks, setMarks] = useState<Marks>(() => ({ turns: toTurns(data), drafted: data.drafted_from, checked: data.checked }))
-  // A save answers the scores against what was saved: shown without another read; a later read (models answering) wins.
-  const [scores, setScores] = useState(data)
-  useEffect(() => setScores(data), [data])
+  const scores = data
   const history = useHistory()
   // The marks as of the last step, so a step and its undo are worked out when it is taken (two keys pressed before React
   // renders still make two steps, each undoing to the one before).
@@ -173,7 +178,7 @@ function SpeakersEditor({
             checked: m.checked,
           },
         })
-        .then(fresh => setScores(fresh)),
+        .then(onFresh),
   })
   useLeaveGuard(save.state.status !== 'saved')
   const onChange = useCallback((edit: NonNullable<TurnEdit>) => change(edit.step, m => ({ ...m, turns: edit.turns })), [change])
@@ -184,7 +189,7 @@ function SpeakersEditor({
   const [zoom, setZoom] = useState(ZOOM)
   const duration = data.duration ?? Math.max(0, ...marks.turns.map(t => t.end), ...scores.answers.flatMap(a => a.turns.map(t => t.end)))
   const compare = useAsyncAction(() =>
-    api.post('/api/sources/{source_id}/speakers/compare', { path: { source_id: id }, query: { reveal } }).then(setScores),
+    api.post('/api/sources/{source_id}/speakers/compare', { path: { source_id: id }, query: { reveal } }).then(onFresh),
   )
   // The checked stretch grows from the playhead: its start or end moves there, and one that would end before it starts
   // is refused (the button is off), so a stretch always has a length.

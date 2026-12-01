@@ -88,7 +88,7 @@ def test_marks_are_an_override_that_is_scored_over_the_checked_stretch(engine, t
         speakers.diarize(s, src)
         draft = speakers.view(s, src)
         assert not draft.saved
-        assert draft.drafted_from == "A"  # the pipeline's answer, before the person has saved
+        assert draft.drafted_from == draft.answers[0].id  # the pipeline's answer, before the person has saved
         assert [(t.start, t.speaker) for t in draft.marks] == [(0.5, "S1"), (1.8, "S2"), (4.4, "S1")]
         assert draft.answers[0].der is None  # nothing to score against yet
         assert draft.missing == 2  # two candidates not asked
@@ -97,7 +97,7 @@ def test_marks_are_an_override_that_is_scored_over_the_checked_stretch(engine, t
         speakers.save_marks(s, src, mine, drafted_from="pyannote-community-1", checked=None, author="ada")
         got = speakers.view(s, src)
         assert got.saved
-        assert got.drafted_from == "A"
+        assert got.drafted_from == draft.drafted_from
         a = got.answers[0]
         # S1 is mapped onto Tom (1.6 s together beats Mum's 1.5), so Mum's 1.5 s of the 5.3 s marked is the wrong voice;
         # the unclear second is not scored
@@ -197,3 +197,17 @@ def test_the_routes_show_save_compare_and_hand_out_the_label_track(engine, tmp_p
     assert labels.text == "0.500\t2.000\tMum\n1.800\t4.000\tDad\n"
     assert labels.headers["content-disposition"] == 'attachment; filename="tape-speakers.txt"'
     assert client.get("/api/sources/999/speakers").status_code == 404
+
+
+def test_an_answer_keeps_its_blind_name_when_other_models_answer(engine, tmp_path, tape_models):
+    src = added(engine, tmp_path)
+    with Session(engine) as s:
+        speakers.diarize(s, src)
+        (first,) = speakers.view(s, src, reveal=True).answers
+        speakers.save_marks(s, src, SAMPLE, drafted_from=first.model, checked=None, author="ada")
+        speakers.compare_all(s, src)
+        after = {a.model: a.id for a in speakers.view(s, src, reveal=True).answers}
+        assert after[first.model] == first.id  # the pipeline's answer is still called what it was
+        assert sorted(after.values()) == ["A", "B", "C"]
+        assert speakers.model_of(s, src, first.id) == first.model  # a save naming it still means that model
+        assert speakers.view(s, src).drafted_from == first.id

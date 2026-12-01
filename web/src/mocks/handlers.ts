@@ -54,6 +54,8 @@ export const mock = {
   known: structuredClone(knownPeople),
   /** Each tape's speakers, where a test has put them (or saved marks); otherwise the tape (5) has a draft from A. */
   speakers: {} as Record<number, Speakers>,
+  /** Tapes whose models were asked: they have answered by the next read, as the `speakers` job does a while later. */
+  asked: new Set<number>(),
 }
 
 /** Puts the tape where its people wait to be named: three groups to answer, the describe step waiting for them. */
@@ -75,6 +77,7 @@ export function resetMock() {
   mock.people = {}
   mock.known = structuredClone(knownPeople)
   mock.speakers = {}
+  mock.asked = new Set()
 }
 
 /** A reel's numbers again after a change, as `reels.detail` counts them. */
@@ -336,7 +339,7 @@ export const handlers = [
     return HttpResponse.json(mock.known.filter(k => !q || k.name.toLowerCase().includes(q)))
   }),
   // src/app/speakers.py as the routes answer it: a save keeps the marks and scores every answer (here, the scores of
-  // `tapeSpeakersMarked`); asking the other models answers at once; the label track is the saved marks.
+  // `tapeSpeakersMarked`); asking the other models queues them, and they have answered by the next read; the label track is the saved marks.
   http.get(at(paths.speakerLabels), ({ params }) => {
     const found = sourceOf(params.id)
     if (!found) return notFound(`there is no source ${String(params.id)}`)
@@ -349,7 +352,13 @@ export const handlers = [
   http.get(at(paths.speakerTrack), () => new HttpResponse(proxyWebm, { headers: { 'Content-Type': 'audio/webm' } })),
   http.get(at(paths.speakers), ({ params, request }) => {
     const found = sourceOf(params.id)
-    return found ? HttpResponse.json(shown(speakersOf(found.id), revealed(request))) : notFound(`there is no source ${String(params.id)}`)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    if (mock.asked.delete(found.id)) {
+      const now = speakersOf(found.id)
+      const all = now.saved ? tapeSpeakersMarked.answers : tapeSpeakersDraft.answers
+      mock.speakers[found.id] = { ...now, answers: structuredClone(all), missing: 0, comparing: 0 }
+    }
+    return HttpResponse.json(shown(speakersOf(found.id), revealed(request)))
   }),
   http.put(at(paths.speakerMarks), async ({ params, request }) => {
     const found = sourceOf(params.id)
@@ -375,9 +384,10 @@ export const handlers = [
   http.post(at(paths.speakerCompare), ({ params, request }) => {
     const found = sourceOf(params.id)
     if (!found) return notFound(`there is no source ${String(params.id)}`)
+    // Queued, as the server answers it: the models still to answer are being asked, and answer by the next read.
     const now = speakersOf(found.id)
-    const all = now.saved ? tapeSpeakersMarked.answers : tapeSpeakersDraft.answers
-    mock.speakers[found.id] = { ...now, answers: structuredClone(all), missing: 0 }
+    mock.speakers[found.id] = { ...now, comparing: now.missing }
+    mock.asked.add(found.id)
     return HttpResponse.json(shown(mock.speakers[found.id], revealed(request)), { status: 202 })
   }),
   http.get(at(paths.transcript), ({ params }) =>
