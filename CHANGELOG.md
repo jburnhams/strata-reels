@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-01
 
+**Fix clip download links behind reverse proxy (`strata-react` 2.1.22, branch `bump-strata-react-2-1-22`)**
+Jonathan reported that clicking a clip download button downloaded a small `.htm` file instead of the video. Behind Caddy at `/reels/`, `strata-react`'s `ButtonLink` wrapped plain `href` links in React Router's `RouterProvider`/`useHref`, which doubled the `/reels` prefix on `api.url(...)` (`/reels/reels/api/...`), hitting the SPA HTML fallback instead of the clip endpoint. Fixed in `strata-react` PR #456 (`2.1.22`).
+- `web/package.json`, `web/package-lock.json`: `strata-react` `^2.1.22`.
+
 **Streamed direct clip downloads at chapter, scene and shot level (branch `clip-downloads`)**
 Jonathan asked for a download button at every level of a tape (chapter, scene and shot) that crops straight from the source file with as little re-encoding as possible without breaking A/V sync, ideally streamed directly, with common code placed in `strata-python` and `strata-react`.
 - `src/app/clips.py` (**new**): resolves a chapter, scene or shot span from stored results, checks the source file is intact, names the download (using the chapter title when present), and delegates container selection (fragmented MP4 vs Matroska) and ffmpeg `-c copy` streaming to `strata_python.render.stream_container` and `strata_python.render.stream_copy`.
