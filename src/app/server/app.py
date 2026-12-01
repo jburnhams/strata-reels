@@ -164,6 +164,13 @@ class Known(BaseModel):
     faces: int
 
 
+class CaptureDateIn(BaseModel):
+    """When a tape was recorded (partial ISO `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`, or `None` to clear)."""
+
+    date: str | None = None
+    precision: str | None = None
+
+
 class ReelIn(BaseModel):
     """A new reel of a tape: its length in seconds, and a name (else the tape's and the length)."""
 
@@ -297,6 +304,18 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         people.answer(s, source, b.tracks, b.answer, author=WHO, name=b.name, person=b.person)
         jobs.ingest_later(jobs.queue(records.engine()), source, by=WHO)
         return people.people_of(s, source, done=named(source))
+
+    @app.get("/api/sources/{source_id}/capture-date")
+    def get_capture_date(source_id: int, s: DbSession) -> people.CaptureDate | None:
+        return people.capture_date_of(s, one(s, source_id))
+
+    @app.put("/api/sources/{source_id}/capture-date")
+    def put_capture_date(source_id: int, b: CaptureDateIn, s: DbSession) -> people.CaptureDate | None:
+        return people.set_capture_date(s, one(s, source_id), date=b.date, precision=b.precision, author=WHO)
+
+    @app.get("/api/sources/{source_id}/cast-references")
+    def get_cast_references(source_id: int, s: DbSession, k: int = 5) -> people.CastReferences:
+        return people.cast_references(s, one(s, source_id), k=max(1, min(int(k), 20)))
 
     # Face crops by the signed links the People answer gives (`people.crop_link`): from disk, no database.
     web.add_files(app, people.links(), fill=people.fill_crop)

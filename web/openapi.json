@@ -229,6 +229,218 @@
     "title": "Approval",
     "type": "object"
    },
+   "CaptureDate": {
+    "description": "When a tape was recorded (partial ISO `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`, with precision).",
+    "properties": {
+     "date": {
+      "title": "Date",
+      "type": "string"
+     },
+     "precision": {
+      "title": "Precision",
+      "type": "string"
+     },
+     "source": {
+      "default": "human",
+      "title": "Source",
+      "type": "string"
+     }
+    },
+    "required": [
+     "date",
+     "precision",
+     "source"
+    ],
+    "title": "CaptureDate",
+    "type": "object"
+   },
+   "CaptureDateIn": {
+    "description": "When a tape was recorded (partial ISO `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`, or `None` to clear).",
+    "properties": {
+     "date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Date"
+     },
+     "precision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Precision"
+     }
+    },
+    "title": "CaptureDateIn",
+    "type": "object"
+   },
+   "CastPersonReferences": {
+    "description": "One named cast member's consent state and ranked reference bundle from strata-models.",
+    "properties": {
+     "allowed": {
+      "default": true,
+      "title": "Allowed",
+      "type": "boolean"
+     },
+     "identity_id": {
+      "title": "Identity Id",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     },
+     "references": {
+      "items": {
+       "$ref": "#/components/schemas/CastReference"
+      },
+      "title": "References",
+      "type": "array"
+     }
+    },
+    "required": [
+     "identity_id",
+     "name",
+     "allowed",
+     "reason",
+     "references"
+    ],
+    "title": "CastPersonReferences",
+    "type": "object"
+   },
+   "CastReference": {
+    "description": "One selected reference face for restoring a cast member on this tape.",
+    "properties": {
+     "age_gap_years": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Age Gap Years"
+     },
+     "crop": {
+      "title": "Crop",
+      "type": "string"
+     },
+     "face_id": {
+      "title": "Face Id",
+      "type": "integer"
+     },
+     "image_id": {
+      "title": "Image Id",
+      "type": "integer"
+     },
+     "iod_px": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Iod Px"
+     },
+     "norm": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Norm"
+     },
+     "taken_at": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Taken At"
+     },
+     "weight": {
+      "default": 1.0,
+      "title": "Weight",
+      "type": "number"
+     }
+    },
+    "required": [
+     "face_id",
+     "image_id",
+     "crop",
+     "taken_at",
+     "age_gap_years",
+     "iod_px",
+     "norm",
+     "weight"
+    ],
+    "title": "CastReference",
+    "type": "object"
+   },
+   "CastReferences": {
+    "description": "Restoration reference bundles for every named person on the tape, targeted to the tape's capture date.",
+    "properties": {
+     "capture_date": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CaptureDate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "people": {
+      "items": {
+       "$ref": "#/components/schemas/CastPersonReferences"
+      },
+      "title": "People",
+      "type": "array"
+     }
+    },
+    "required": [
+     "capture_date",
+     "people"
+    ],
+    "title": "CastReferences",
+    "type": "object"
+   },
    "Chapter": {
     "description": "A run of neighbouring scenes of one occasion (`chapters.group`): its place on the tape, its scenes, how sure the\nboundary that starts it is and why, and its name (`None` before the name step has run for it).",
     "properties": {
@@ -4154,6 +4366,157 @@
      }
     },
     "summary": "Get Source"
+   }
+  },
+  "/api/sources/{source_id}/capture-date": {
+   "get": {
+    "operationId": "get_capture_date_api_sources__source_id__capture_date_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/CaptureDate"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "title": "Response Get Capture Date Api Sources  Source Id  Capture Date Get"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Capture Date"
+   },
+   "put": {
+    "operationId": "put_capture_date_api_sources__source_id__capture_date_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CaptureDateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/CaptureDate"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "title": "Response Put Capture Date Api Sources  Source Id  Capture Date Put"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Capture Date"
+   }
+  },
+  "/api/sources/{source_id}/cast-references": {
+   "get": {
+    "operationId": "get_cast_references_api_sources__source_id__cast_references_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "k",
+      "required": false,
+      "schema": {
+       "default": 5,
+       "title": "K",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CastReferences"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Cast References"
    }
   },
   "/api/sources/{source_id}/chapters/{chapter}/clip": {

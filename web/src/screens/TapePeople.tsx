@@ -27,12 +27,17 @@ import {
   AsyncButton,
   Button,
   DataView,
+  Disclosure,
   EmptyState,
   Field,
   format,
+  formatPartialDate,
   Input,
   type Job,
   NativeSelect,
+  PartialDateField,
+  type PartialDatePrecision,
+  type PartialDateValue,
   SelectableGrid,
   Skeleton,
   Status,
@@ -43,7 +48,18 @@ import {
   useSelection,
   useUndoable,
 } from 'strata-react'
-import { api, type FaceGroup, type FaceMember, type Known, keys, type People, type Person, subjectOf, type WorkflowRun } from '../api'
+import {
+  api,
+  type CaptureDate,
+  type FaceGroup,
+  type FaceMember,
+  type Known,
+  keys,
+  type People,
+  type Person,
+  subjectOf,
+  type WorkflowRun,
+} from '../api'
 
 /** How often the faces are read again while the tape's job runs (its stages fill them in). */
 const FOLLOW = 5000
@@ -239,8 +255,75 @@ function PeopleBoard({
         </div>
       ) : null}
       <UndoBar undoable={undoable} />
-      {people.people.length > 0 && <Named people={people.people} />}
+      <TapeCaptureDate id={id} />
+      {people.people.length > 0 && <Named id={id} people={people.people} />}
     </div>
+  )
+}
+
+function toPartialDate(cd: CaptureDate | null): PartialDateValue {
+  if (!cd) return null
+  return { date: cd.date, precision: cd.precision as PartialDatePrecision }
+}
+
+function TapeCaptureDate({ id }: { id: number }) {
+  const queryClient = useQueryClient()
+  const load = useLoad({
+    queryKey: keys.captureDate(id),
+    queryFn: () => api.get('/api/sources/{source_id}/capture-date', { path: { source_id: id } }),
+  })
+  const loaded = load.status === 'ready' ? toPartialDate(load.data) : null
+  const [draft, setDraft] = useState<PartialDateValue>(null)
+  const [dirty, setDirty] = useState(false)
+  const value = dirty ? draft : loaded
+  const save = useAsyncAction(async () => {
+    const next = await api.put('/api/sources/{source_id}/capture-date', {
+      path: { source_id: id },
+      json: { date: value?.date ?? null, precision: value?.precision ?? null },
+    })
+    queryClient.setQueryData(keys.captureDate(id), next)
+    setDirty(false)
+    void queryClient.invalidateQueries({ queryKey: keys.castReferences(id) })
+  })
+  return (
+    <section aria-labelledby="capture-date-heading" className="grid max-w-2xl gap-3">
+      <h3 id="capture-date-heading" className="type-heading">
+        When this tape was recorded
+      </h3>
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={e => {
+          e.preventDefault()
+          void save.run()
+        }}
+      >
+        <Field
+          label="Capture date"
+          hint={
+            loaded
+              ? `Recorded ${formatPartialDate(loaded)}. Used to match face restoration references by age.`
+              : 'Year, month or exact day (e.g. 1989-12-25 or 19891225). Used to match face restoration references by age.'
+          }
+          error={save.error}
+        >
+          <PartialDateField
+            value={value}
+            onChange={next => {
+              setDraft(next)
+              setDirty(true)
+            }}
+          />
+        </Field>
+        <AsyncButton
+          type="submit"
+          variant="outline"
+          disabled={!dirty}
+          phase={save.phase === 'done' && dirty ? 'idle' : save.phase}
+          error={save.error}
+          labels={{ idle: 'Save date', pending: 'Saving…', done: 'Saved', error: 'Try again' }}
+        />
+      </form>
+    </section>
   )
 }
 
@@ -417,9 +500,15 @@ function KnownChoice({ others, disabled, onAnswer }: { others: Known[]; disabled
   )
 }
 
-function Named({ people }: { people: Person[] }) {
+function Named({ id, people }: { id: number; people: Person[] }) {
+  const [showRefs, setShowRefs] = useState(false)
+  const refs = useLoad({
+    queryKey: keys.castReferences(id),
+    queryFn: () => api.get('/api/sources/{source_id}/cast-references', { path: { source_id: id } }),
+    enabled: showRefs,
+  })
   return (
-    <section aria-labelledby="named-heading" className="grid max-w-2xl gap-3">
+    <section aria-labelledby="named-heading" className="grid max-w-2xl gap-4">
       <h3 id="named-heading" className="type-heading">
         Named on this tape
       </h3>
@@ -436,6 +525,38 @@ function Named({ people }: { people: Person[] }) {
           </li>
         ))}
       </ul>
+      <Disclosure summary="Restoration references" open={showRefs} onOpenChange={setShowRefs}>
+        <DataView
+          state={refs}
+          isEmpty={r => r.people.length === 0}
+          skeleton={<Skeleton className="h-16 w-full" />}
+          empty={<p className="type-body-sm text-muted-foreground">No named cast members have references yet.</p>}
+        >
+          {r => (
+            <ul className="grid gap-4 pt-2">
+              {r.people.map(cp => (
+                <li key={cp.identity_id} className="grid gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="type-label">{cp.name ?? `Person ${cp.identity_id}`}</span>
+                    {!cp.allowed ? (
+                      <Status tone="warning">{cp.reason ?? 'Not allowed'}</Status>
+                    ) : (
+                      <span className="type-body-sm text-muted-foreground">{format.count(cp.references.length, 'reference')}</span>
+                    )}
+                  </div>
+                  {cp.allowed && cp.references.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {cp.references.map(ref => (
+                        <Thumbnail key={ref.face_id} src={cropUrl(ref.crop)} alt="" className="w-12 rounded-control" missing="No picture" />
+                      ))}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </DataView>
+      </Disclosure>
     </section>
   )
 }

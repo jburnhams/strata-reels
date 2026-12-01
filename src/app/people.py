@@ -27,6 +27,7 @@ does what.
   each keyframe, which the describer is given (`describe`, preset `scene-describe-v4`)."""
 
 import dataclasses
+import datetime
 import json
 import os
 import time
@@ -55,7 +56,7 @@ ASK: dict[str, Any] = {"stills": 3}  # fps and tracker are the role's (eval face
 MAX_SIDE = 1600  # face-tracks decodes stills at most this many pixels across (its default)
 STORE = results.Provenance(role="face-store")
 FOLDER = results.Provenance(role=ROLE)
-SKIP, SAID = "face-skip", "face-said"
+SKIP, SAID, CAPTURE_DATE = "face-skip", "face-said", "capture-date"
 VERSION = 1  # raise when `cast_of` changes what it gives for the same inputs
 
 Status = Literal["named", "not-face", "skipped", "hidden", "open"]
@@ -189,6 +190,8 @@ def store(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
         return stored, False
     results.release(db)  # a call to the face store per still, hundreds of them: no transaction held across them
     fs.set_tag(TAG, opt_in=True)
+    cd = capture_date_of(db, source)
+    taken_at = capture_timestamp(cd)
     w, h = still_size(got.width, got.height)
     kx, ky = w / got.width if got.width else 1.0, h / got.height if got.height else 1.0
     folder = os.path.join(derived.path_of(tracked), "stills")
@@ -216,6 +219,10 @@ def store(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
                 model=model,
                 width=w,
                 height=h,
+                taken_at=taken_at,
+                capture_type="vhs_frame",
+                taken_precision=cd.precision if cd is not None else None,
+                taken_source=cd.source if cd is not None else None,
             )
             faces += [f.id for f in img.faces[:1]]
         if faces:
@@ -752,3 +759,147 @@ def for_describer(cast_payload: Mapping[str, Any] | None, frames: Sequence[int])
         for p in cast_payload["frames"].get(str(f), []):
             seen[int(p["id"])].append({"frame": i, "where": p["where"]})
     return [{"name": names.get(str(who)) or "someone named", "seen": s} for who, s in sorted(seen.items())]
+
+
+# --- capture date & restoration references (visual-research D12, D17) ------------------------------------------------
+
+
+class CaptureDate(ApiModel):
+    """When a tape was recorded (partial ISO `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`, with precision)."""
+
+    date: str
+    precision: str
+    source: str = "human"
+
+
+class CastReference(ApiModel):
+    """One selected reference face for restoring a cast member on this tape."""
+
+    face_id: int
+    image_id: int
+    crop: str
+    taken_at: float | None = None
+    age_gap_years: float | None = None
+    iod_px: float | None = None
+    norm: float | None = None
+    weight: float = 1.0
+
+
+class CastPersonReferences(ApiModel):
+    """One named cast member's consent state and ranked reference bundle from strata-models."""
+
+    identity_id: int
+    name: str | None = None
+    allowed: bool = True
+    reason: str | None = None
+    references: list[CastReference] = Field(default_factory=lambda: [])
+
+
+class CastReferences(ApiModel):
+    """Restoration reference bundles for every named person on the tape, targeted to the tape's capture date."""
+
+    capture_date: CaptureDate | None = None
+    people: list[CastPersonReferences] = Field(default_factory=lambda: [])
+
+
+def capture_date_of(db: Session, source: Source) -> CaptureDate | None:
+    """The tape's active capture date override, or None if not entered yet."""
+    active = [o for o in overrides.active(db, "tape", source.id) if o.kind == CAPTURE_DATE]
+    if not active:
+        return None
+    raw = active[-1].value
+    if not isinstance(raw, dict):
+        return None
+    v: dict[str, Any] = raw  # pyright: ignore[reportUnknownVariableType]
+    if not isinstance(v.get("date"), str):
+        return None
+    return CaptureDate(
+        date=str(v["date"]),
+        precision=str(v.get("precision") or "year"),
+        source=str(v.get("source") or "human"),
+    )
+
+
+def set_capture_date(
+    db: Session,
+    source: Source,
+    *,
+    date: str | None,
+    precision: str | None = None,
+    author: str,
+) -> CaptureDate | None:
+    """Set, supersede, or clear (when `date is None`) the tape's capture date override."""
+    existing = [o for o in overrides.active(db, "tape", source.id) if o.kind == CAPTURE_DATE]
+    if date is None or not str(date).strip():
+        for o in existing:
+            overrides.withdraw(db, o)
+        return None
+    clean_date, clean_prec = fs.validate_partial_date(str(date), precision)
+    val = {"date": clean_date, "precision": clean_prec, "source": "human"}
+    if existing:
+        overrides.change(db, existing[-1], val, author=author)
+        for o in existing[:-1]:
+            overrides.withdraw(db, o)
+    else:
+        overrides.add(db, "tape", source.id, CAPTURE_DATE, val, author=author)
+    return CaptureDate(date=clean_date, precision=clean_prec, source="human")
+
+
+def capture_timestamp(cd: CaptureDate | None) -> float | None:
+    """Convert a partial `CaptureDate` into a UTC Unix timestamp (mid-year for `YYYY`, mid-month for `YYYY-MM`)."""
+    if cd is None:
+        return None
+    parts = [int(x) for x in cd.date.split("-")]
+    year = parts[0]
+    month = parts[1] if len(parts) > 1 else 7
+    day = parts[2] if len(parts) > 2 else (15 if len(parts) > 1 else 1)
+    return datetime.datetime(year, month, day, tzinfo=datetime.UTC).timestamp()
+
+
+def cast_references(
+    db: Session,
+    source: Source,
+    *,
+    k: int = 5,
+) -> CastReferences:
+    """Fetch C4 reference bundles from strata-models for every named person on `source`, targeted to its capture date."""
+    cd = capture_date_of(db, source)
+    target_ts = capture_timestamp(cd)
+    kept = current_store(db, source)
+    if kept is None:
+        return CastReferences(capture_date=cd, people=[])
+    faces: dict[str, list[int]] = kept.payload["faces"]
+    state = decide(faces, decisions(faces, kept.payload["tag"]), skipped(db, source, kept))
+    ident_ids = sorted(set(state.person.values()))
+    out_people: list[CastPersonReferences] = []
+    for pid in ident_ids:
+        ident = fs.identity(pid, app=APP)
+        bundle = fs.select_references(
+            pid,
+            target_taken_at=target_ts,
+            k=k,
+            exclude_day_window_s=86400.0 if target_ts is not None else None,
+        )
+        refs = [
+            CastReference(
+                face_id=r.face_id,
+                image_id=r.image_id,
+                crop=crop_link(source, r.face_id) or "",
+                taken_at=r.taken_at,
+                age_gap_years=r.age_gap_years,
+                iod_px=r.iod_px,
+                norm=r.norm,
+                weight=r.weight,
+            )
+            for r in bundle.references
+        ]
+        out_people.append(
+            CastPersonReferences(
+                identity_id=pid,
+                name=ident.name,
+                allowed=bundle.allowed,
+                reason=bundle.reason,
+                references=refs,
+            )
+        )
+    return CastReferences(capture_date=cd, people=out_people)

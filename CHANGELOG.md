@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-01
 
+**Tape capture date override and C4 cast restoration references (branch `tape-date-and-cast-refs`)**
+Phase 3 of longitudinal face composition: lets a person record when a tape was filmed (`PartialDateField` with compact `YYYYMMDD` / `YYYYMM` / approximate support), propagates `taken_at` + `capture_type="vhs_frame"` when indexing face stills, and exposes each named cast member's consent-checked C4 restoration reference bundle targeted to that capture date.
+- `src/app/people.py`, `src/app/server/app.py`: `capture-date` tape override (`capture_date_of`, `set_capture_date`, `capture_timestamp`), `cast_references()`, and `GET`/`PUT /api/sources/{id}/capture-date` + `GET /api/sources/{id}/cast-references`.
+- `web/src/screens/TapePeople.tsx`, `web/src/api.ts`, `web/openapi.json`, `web/src/api.generated.ts`: `When this tape was recorded` (`PartialDateField`) and collapsible `Restoration references` panel.
+- `pyproject.toml`, `uv.lock`, `web/package.json`, `web/package-lock.json`: `strata-python>=0.2.39,<0.3`, `strata-react@^2.1.23`.
+- `tests/unit/test_capture_date.py` **new**, `web/tests/integration/TapePeople.test.tsx`.
+
 **Fix clip download links behind reverse proxy (`strata-react` 2.1.22, branch `bump-strata-react-2-1-22`)**
 Jonathan reported that clicking a clip download button downloaded a small `.htm` file instead of the video. Behind Caddy at `/reels/`, `strata-react`'s `ButtonLink` wrapped plain `href` links in React Router's `RouterProvider`/`useHref`, which doubled the `/reels` prefix on `api.url(...)` (`/reels/reels/api/...`), hitting the SPA HTML fallback instead of the clip endpoint. Fixed in `strata-react` PR #456 (`2.1.22`).
 - `web/package.json`, `web/package-lock.json`: `strata-react` `^2.1.22`.

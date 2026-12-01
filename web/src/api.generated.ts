@@ -380,6 +380,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/capture-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Capture Date */
+        get: operations["get_capture_date_api_sources__source_id__capture_date_get"];
+        /** Put Capture Date */
+        put: operations["put_capture_date_api_sources__source_id__capture_date_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/cast-references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cast References */
+        get: operations["get_cast_references_api_sources__source_id__cast_references_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/chapters/{chapter}/clip": {
         parameters: {
             query?: never;
@@ -889,6 +924,84 @@ export interface components {
         Approval: {
             /** Value */
             value?: unknown;
+        };
+        /**
+         * CaptureDate
+         * @description When a tape was recorded (partial ISO `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`, with precision).
+         */
+        CaptureDate: {
+            /** Date */
+            date: string;
+            /** Precision */
+            precision: string;
+            /**
+             * Source
+             * @default human
+             */
+            source: string;
+        };
+        /**
+         * CaptureDateIn
+         * @description When a tape was recorded (partial ISO `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`, or `None` to clear).
+         */
+        CaptureDateIn: {
+            /** Date */
+            date?: string | null;
+            /** Precision */
+            precision?: string | null;
+        };
+        /**
+         * CastPersonReferences
+         * @description One named cast member's consent state and ranked reference bundle from strata-models.
+         */
+        CastPersonReferences: {
+            /**
+             * Allowed
+             * @default true
+             */
+            allowed: boolean;
+            /** Identity Id */
+            identity_id: number;
+            /** Name */
+            name: string | null;
+            /** Reason */
+            reason: string | null;
+            /** References */
+            references: components["schemas"]["CastReference"][];
+        };
+        /**
+         * CastReference
+         * @description One selected reference face for restoring a cast member on this tape.
+         */
+        CastReference: {
+            /** Age Gap Years */
+            age_gap_years: number | null;
+            /** Crop */
+            crop: string;
+            /** Face Id */
+            face_id: number;
+            /** Image Id */
+            image_id: number;
+            /** Iod Px */
+            iod_px: number | null;
+            /** Norm */
+            norm: number | null;
+            /** Taken At */
+            taken_at: number | null;
+            /**
+             * Weight
+             * @default 1
+             */
+            weight: number;
+        };
+        /**
+         * CastReferences
+         * @description Restoration reference bundles for every named person on the tape, targeted to the tape's capture date.
+         */
+        CastReferences: {
+            capture_date: components["schemas"]["CaptureDate"] | null;
+            /** People */
+            people: components["schemas"]["CastPersonReferences"][];
         };
         /**
          * Chapter
@@ -2729,6 +2842,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Described"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_capture_date_api_sources__source_id__capture_date_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureDate"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_capture_date_api_sources__source_id__capture_date_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureDateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureDate"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cast_references_api_sources__source_id__cast_references_get: {
+        parameters: {
+            query?: {
+                k?: number;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CastReferences"];
                 };
             };
             /** @description Validation Error */
