@@ -24,7 +24,8 @@ from sqlalchemy.orm import Session
 from strata_python import mediatime
 from strata_python.contracts import ApiModel
 
-from app import chapters, derived, describe, people, results, scenes, shots, speech
+from app import chapters, dates, derived, describe, people, results, scenes, shots, speech
+from app.dates import EffectiveDate
 from app.models import Result, Source
 from app.sources import Described
 
@@ -51,6 +52,10 @@ class Cut(ApiModel):
     mark: bool | None = Field(
         description="the person's word: True starts a scene at it, False keeps it with the scene before, None leaves "
         "it to the grouping"
+    )
+    capture_date: EffectiveDate | None = Field(default=None, description="date override set on this cut, if any")
+    effective_capture_date: EffectiveDate | None = Field(
+        default=None, description="resolved date for this cut (cut -> scene -> chapter -> video)"
     )
 
 
@@ -116,6 +121,10 @@ class Scene(ApiModel):
         description="the person's word on whether a chapter starts at it: True starts one, False keeps it with the "
         "chapter before, None leaves it to the grouping"
     )
+    capture_date: EffectiveDate | None = Field(default=None, description="date override set on this scene, if any")
+    effective_capture_date: EffectiveDate | None = Field(
+        default=None, description="resolved date for this scene (scene -> chapter -> video)"
+    )
 
 
 class ChapterName(ApiModel):
@@ -142,6 +151,10 @@ class Chapter(ApiModel):
     reasons: list[str] = Field(description="why the boundary before it is one, in words")
     name: ChapterName | None
     title: str | None = Field(description="the person's title for it, which wins over the name's; None for none")
+    capture_date: EffectiveDate | None = Field(default=None, description="date override set on this chapter, if any")
+    effective_capture_date: EffectiveDate | None = Field(
+        default=None, description="resolved date for this chapter (chapter -> video)"
+    )
 
 
 class Analysis(ApiModel):
@@ -174,6 +187,7 @@ class Scenes(ApiModel):
     resplitting: bool = Field(
         description="the person's marks on the cuts are newer than the scenes shown: they are being grouped again"
     )
+    capture_date: EffectiveDate | None = Field(default=None, description="video-level capture date override, if any")
 
 
 class Word(ApiModel):
@@ -268,6 +282,7 @@ def scenes_of(db: Session, source: Source) -> Scenes:
         chapters=grouped_chapters is not None,
         named=len(names),
     )
+    video_cd = dates.video_date(db, source)
     if grouped is None or cut is None:
         return Scenes(
             source=Described.of(source),
@@ -277,7 +292,18 @@ def scenes_of(db: Session, source: Source) -> Scenes:
             chapters=None,
             regrouping=False,
             resplitting=False,
+            capture_date=video_cd,
         )
+    chapter_cds = dates.level_dates(db, source, "chapter")
+    scene_cds = dates.level_dates(db, source, "scene")
+    cut_cds = dates.level_dates(db, source, "cut")
+    chapter_date_for_scene: dict[int, EffectiveDate | None] = {}
+    if grouped_chapters is not None:
+        for ch in grouped_chapters.payload["chapters"]:
+            c_cd = chapter_cds.get(str(ch["start"]))
+            for si in ch["scenes"]:
+                chapter_date_for_scene[int(si)] = c_cd
+
     thumb_times = (
         []
         if thumbs is None
@@ -292,9 +318,10 @@ def scenes_of(db: Session, source: Source) -> Scenes:
     taken = sorted(key_names)
     every_shot: list[dict[str, Any]] = cut.payload["shots"]
 
-    def cut_of(i: int) -> Cut:
+    def cut_of(i: int, ch_cd: EffectiveDate | None, sc_cd: EffectiveDate | None) -> Cut:
         shot = every_shot[i]
         keyed = shots.frames_in(shot, taken)
+        k_cd = cut_cds.get(str(shot["start"]))
         return Cut(
             shot=i,
             start=_seconds(shot["start"]),
@@ -303,6 +330,8 @@ def scenes_of(db: Session, source: Source) -> Scenes:
             if keyed
             else None,
             mark=cut_marks.get(str(shot["start"])),
+            capture_date=k_cd,
+            effective_capture_date=dates.resolve(video_cd, ch_cd, sc_cd, k_cd),
         )
 
     out: list[Scene] = []
@@ -315,13 +344,15 @@ def scenes_of(db: Session, source: Source) -> Scenes:
                 for f in describe.scene_frames(cut.payload, sc, set(key_names))
             ]
         boundary = starts.get(sc["shots"][0])
+        ch_cd = chapter_date_for_scene.get(i)
+        sc_cd = scene_cds.get(str(sc["start"]))
         out.append(
             Scene(
                 index=i,
                 start=start,
                 end=end,
                 shots=len(sc["shots"]),
-                cuts=[cut_of(j) for j in sc["shots"]],
+                cuts=[cut_of(j, ch_cd, sc_cd) for j in sc["shots"]],
                 confidence=sc["confidence"],
                 reasons=[] if boundary is None else list(boundary["reasons"]),
                 frames=frames,
@@ -332,6 +363,8 @@ def scenes_of(db: Session, source: Source) -> Scenes:
                 else [InScene.model_validate(p) for p in people.in_scene(cast.payload, sc["start"])],
                 speech=speech.said_in(said.payload, start, end) if said is not None else ("" if not sound else None),
                 mark=marks.get(sc["start"]) if i else None,
+                capture_date=sc_cd,
+                effective_capture_date=dates.resolve(video_cd, ch_cd, sc_cd),
             )
         )
     return Scenes(
@@ -339,18 +372,28 @@ def scenes_of(db: Session, source: Source) -> Scenes:
         analysis=analysis,
         waiting=None,
         scenes=out,
-        chapters=None if grouped_chapters is None else _chapters(grouped_chapters, names, chapters.titles(db, source)),
+        chapters=None
+        if grouped_chapters is None
+        else _chapters(grouped_chapters, names, chapters.titles(db, source), video_cd, chapter_cds),
         regrouping=grouped_chapters is not None and not chapters.follows_marks(db, source, grouped_chapters),
         resplitting=not scenes.follows_marks(db, source, grouped),
+        capture_date=video_cd,
     )
 
 
-def _chapters(grouped: Result, names: dict[str, Result], titles: dict[str, str]) -> list[Chapter]:
+def _chapters(
+    grouped: Result,
+    names: dict[str, Result],
+    titles: dict[str, str],
+    video_cd: EffectiveDate | None,
+    chapter_cds: dict[str, EffectiveDate],
+) -> list[Chapter]:
     starts = {b["scene"]: b for b in grouped.payload["boundaries"]}
     out: list[Chapter] = []
     for i, ch in enumerate(grouped.payload["chapters"]):
         boundary = starts.get(ch["scenes"][0])
         named = names.get(ch["start"])
+        c_cd = chapter_cds.get(str(ch["start"]))
         out.append(
             Chapter(
                 index=i,
@@ -363,6 +406,8 @@ def _chapters(grouped: Result, names: dict[str, Result], titles: dict[str, str])
                 if named is None
                 else ChapterName.model_validate({**named.payload["name"], "model": named.model}),
                 title=titles.get(ch["start"]),
+                capture_date=c_cd,
+                effective_capture_date=dates.resolve(video_cd, c_cd),
             )
         )
     return out

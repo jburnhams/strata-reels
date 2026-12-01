@@ -257,4 +257,34 @@ describe('the people on a tape', () => {
     expect(screen.getByText('Not allowed')).toBeInTheDocument()
     expect(screen.getByText('allow_compose is false')).toBeInTheDocument()
   })
+
+  it('shows computed ages and flags cast members without a birth date', async () => {
+    server.use(
+      http.get('*/api/sources/:id/cast-ages', () =>
+        HttpResponse.json({
+          missing_dob: [{ id: 2, name: 'Ella' }],
+          people: [
+            { id: 1, name: 'Tom', birth_date: '1983-12-25', missing_dob: false, min_age_years: 6, max_age_years: 8, age_band: '6-12' },
+            { id: 2, name: 'Ella', birth_date: null, missing_dob: true, min_age_years: null, max_age_years: null, age_band: null },
+            {
+              id: 3,
+              name: 'Grandma Rose',
+              birth_date: '1925-04-01',
+              missing_dob: false,
+              min_age_years: 64,
+              max_age_years: 64,
+              age_band: '60+',
+            },
+          ],
+          by_chapter: {},
+          by_scene: {},
+        }),
+      ),
+    )
+    openApp('/sources/5?view=people')
+    expect(await screen.findByText('Missing birth date: Ella')).toBeInTheDocument()
+    expect(screen.getByText('Ages 6–8')).toBeInTheDocument()
+    expect(screen.getByText('No DOB')).toBeInTheDocument()
+    expect(screen.getByText('Age 64')).toBeInTheDocument()
+  })
 })

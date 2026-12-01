@@ -104,6 +104,7 @@ from app import (
     browse,
     chapters,
     clips,
+    dates,
     db,
     jobs,
     people,
@@ -285,6 +286,24 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         chapters.rename(s, source, scene, b.title, author=WHO)
         return browse.scenes_of(s, source)
 
+    @app.put("/api/sources/{source_id}/scenes/{scene}/chapter-capture-date")
+    def put_chapter_capture_date(source_id: int, scene: int, b: CaptureDateIn, s: DbSession) -> browse.Scenes:
+        source = one(s, source_id)
+        dates.set_chapter_date(s, source, scene, b.date, b.precision, author=WHO)
+        return browse.scenes_of(s, source)
+
+    @app.put("/api/sources/{source_id}/scenes/{scene}/capture-date")
+    def put_scene_capture_date(source_id: int, scene: int, b: CaptureDateIn, s: DbSession) -> browse.Scenes:
+        source = one(s, source_id)
+        dates.set_scene_date(s, source, scene, b.date, b.precision, author=WHO)
+        return browse.scenes_of(s, source)
+
+    @app.put("/api/sources/{source_id}/shots/{shot}/capture-date")
+    def put_cut_capture_date(source_id: int, shot: int, b: CaptureDateIn, s: DbSession) -> browse.Scenes:
+        source = one(s, source_id)
+        dates.set_cut_date(s, source, shot, b.date, b.precision, author=WHO)
+        return browse.scenes_of(s, source)
+
     def named(source: sources.Source) -> bool:
         subject = jobs.subject_of(source)
         store = DbStore(records.engine(), jobs.STAGES, jobs.TAPE)
@@ -316,6 +335,10 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.get("/api/sources/{source_id}/cast-references")
     def get_cast_references(source_id: int, s: DbSession, k: int = 5) -> people.CastReferences:
         return people.cast_references(s, one(s, source_id), k=max(1, min(int(k), 20)))
+
+    @app.get("/api/sources/{source_id}/cast-ages")
+    def get_cast_ages(source_id: int, s: DbSession) -> people.CastAges:
+        return people.cast_ages(s, one(s, source_id))
 
     # Face crops by the signed links the People answer gives (`people.crop_link`): from disk, no database.
     web.add_files(app, people.links(), fill=people.fill_crop)

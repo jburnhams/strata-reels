@@ -284,6 +284,8 @@ function TapeCaptureDate({ id }: { id: number }) {
     queryClient.setQueryData(keys.captureDate(id), next)
     setDirty(false)
     void queryClient.invalidateQueries({ queryKey: keys.castReferences(id) })
+    void queryClient.invalidateQueries({ queryKey: keys.castAges(id) })
+    void queryClient.invalidateQueries({ queryKey: keys.scenes(id) })
   })
   return (
     <section aria-labelledby="capture-date-heading" className="grid max-w-2xl gap-3">
@@ -500,6 +502,13 @@ function KnownChoice({ others, disabled, onAnswer }: { others: Known[]; disabled
   )
 }
 
+function formatAgeRange(minAge: number | null | undefined, maxAge: number | null | undefined): string | null {
+  if (minAge == null || maxAge == null) return null
+  const lo = Math.round(minAge)
+  const hi = Math.round(maxAge)
+  return lo === hi ? `Age ${lo}` : `Ages ${lo}–${hi}`
+}
+
 function Named({ id, people }: { id: number; people: Person[] }) {
   const [showRefs, setShowRefs] = useState(false)
   const refs = useLoad({
@@ -507,23 +516,46 @@ function Named({ id, people }: { id: number; people: Person[] }) {
     queryFn: () => api.get('/api/sources/{source_id}/cast-references', { path: { source_id: id } }),
     enabled: showRefs,
   })
+  const agesLoad = useLoad({
+    queryKey: keys.castAges(id),
+    queryFn: () => api.get('/api/sources/{source_id}/cast-ages', { path: { source_id: id } }),
+  })
+  const ages = agesLoad.status === 'ready' ? agesLoad.data : null
+  const ageById = new Map((ages?.people ?? []).map(a => [a.id, a]))
+  const missingNames = (ages?.missing_dob ?? []).map(m => personName(m))
   return (
     <section aria-labelledby="named-heading" className="grid max-w-2xl gap-4">
       <h3 id="named-heading" className="type-heading">
         Named on this tape
       </h3>
+      {missingNames.length > 0 && (
+        <div>
+          <Status tone="warning">{`Missing birth date: ${missingNames.join(', ')}`}</Status>
+        </div>
+      )}
       <ul className="grid gap-3">
-        {people.map(p => (
-          <li key={p.id} className="flex items-center gap-3">
-            <Thumbnail src={cropUrl(p.crop)} alt="" className="w-10 rounded-pill" missing="No picture" />
-            <div className="min-w-0">
-              <p className="type-body">{personName(p)}</p>
-              <p className="type-body-sm tabular-nums text-muted-foreground">
-                {format.runningTime(p.seconds)} on screen, seen {p.tracks === 1 ? 'once' : `${p.tracks} times`}
-              </p>
-            </div>
-          </li>
-        ))}
+        {people.map(p => {
+          const info = ageById.get(p.id)
+          const range = formatAgeRange(info?.min_age_years, info?.max_age_years)
+          return (
+            <li key={p.id} className="flex items-center gap-3">
+              <Thumbnail src={cropUrl(p.crop)} alt="" className="w-10 rounded-pill" missing="No picture" />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="type-body">{personName(p)}</p>
+                  {info?.missing_dob ? (
+                    <Status tone="warning">No DOB</Status>
+                  ) : range ? (
+                    <span className="type-body-sm text-muted-foreground">{range}</span>
+                  ) : null}
+                </div>
+                <p className="type-body-sm tabular-nums text-muted-foreground">
+                  {format.runningTime(p.seconds)} on screen, seen {p.tracks === 1 ? 'once' : `${p.tracks} times`}
+                </p>
+              </div>
+            </li>
+          )
+        })}
       </ul>
       <Disclosure summary="Restoration references" open={showRefs} onOpenChange={setShowRefs}>
         <DataView
