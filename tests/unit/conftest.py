@@ -6,7 +6,17 @@ from fractions import Fraction
 
 import pytest
 from hypothesis import HealthCheck, settings
-from probes import FACES, NO_TRACKS, SHOTS, SPEECH, describe_scene, embeddings, face_tracks, name_chapter
+from probes import (
+    FACES,
+    NO_TRACKS,
+    SHOTS,
+    SPEECH,
+    describe_scene,
+    diarize_into,
+    embeddings,
+    face_tracks,
+    name_chapter,
+)
 from strata_python import derive, files, media, mediatime, render
 
 settings.register_profile(
@@ -110,9 +120,9 @@ PROXY_PROBE = {
 
 
 @pytest.fixture
-def tape_models(fake_models):
+def tape_models(fake_models, tmp_path_factory):
     """strata-models, stood in for over real HTTP (strata-python's `fake_models`), answering shots, vectors, speech,
-    faces and descriptions for the tape. Its settings are set, so each result's provenance has a model and a settings
+    faces, descriptions and who speaks when (with voice tracks as real files) for the tape. Its settings are set, so each result's provenance has a model and a settings
     hash."""
     fake_models.results.update(
         {
@@ -123,6 +133,7 @@ def tape_models(fake_models):
             "face-tracks": NO_TRACKS,  # nobody to name: the people gate lets the tape through (`tape_faces` has some)
             "scene-describe": describe_scene,
             "chapter-name": name_chapter,
+            "diarize": diarize_into(str(tmp_path_factory.mktemp("models-out"))),
         }
     )
     fake_models.models.update(
@@ -134,6 +145,7 @@ def tape_models(fake_models):
             "face-tracks": "buffalo_l-tracks",
             "scene-describe": "qwen3.5-9b-vl",
             "chapter-name": "qwen3.5-9b-vl",
+            "diarize": "pyannote-community-1",
         }
     )
     fake_models.options.update({"shot-boundaries": {"threshold": 0.3}, "image-embed": {"half": True}})

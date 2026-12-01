@@ -168,3 +168,22 @@ def face_tracks(params):
         tracks.append({"id": tid, "shot": shot, "start": start, "end": end, "faces": len(boxes), "quality": 0.6,
                        "embedding": who, "boxes": boxes, "stills": stills})  # fmt: skip
     return {**NO_TRACKS, "tracks": tracks, "together": [[2, 3]], "cuts": params.get("cuts")}
+
+
+def diarize_into(folder):
+    """strata-models' `diarize` answer (strata-python's sample) with its voice tracks written as files in `folder`, as
+    the service writes them beside the tape: the speakers stage copies them into the app's home."""
+    from strata_python.testing import MODELS_RESULTS
+
+    def answer(params):
+        out = dict(MODELS_RESULTS["diarize"])
+        tracks = []
+        for t in out["tracks"]:
+            path = os.path.join(folder, f"tape-{t['speaker']}.flac")
+            with open(path, "wb") as f:
+                f.write(f"fLaC {t['speaker']}".encode())
+            tracks.append({"speaker": t["speaker"], "path": path})
+        out["tracks"] = tracks
+        return out
+
+    return answer

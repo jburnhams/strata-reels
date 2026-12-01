@@ -35,6 +35,9 @@ Stages (each finds its result stored, and makes nothing, when the same request r
   in each scene. The person's answers about faces are the `cast` stage's input (`face_said`), so a later name reaches
   the scenes; the descriptions wait for the cast, so they can say who does what.
 - `transcript`: the whole source's speech from strata-models' `transcribe`, for a source with sound.
+- `speakers`: who speaks when, from strata-models' `diarize` with one sound file per voice, for a source with sound
+  (`speakers`). Nothing reads it yet but the speakers screen; the descriptions will, once a voice is matched to a face.
+  The other candidate models are asked only when the person asks to compare them (the `speakers` job, not a stage).
 - `describe`: a description of each scene, which needs the scenes, the transcript and the cast, so every description
   has its speech and its named people.
 - `chapters`: the scenes grouped by occasion (`chapters.group`, this app's own code over the scenes' pictures and
@@ -63,7 +66,7 @@ from strata_python.tasks.queue import Handler, Job, Queue, Worker
 from strata_python.workflow import Context, Pipeline, gate, request_key, step
 from strata_python.workflow.store import DbStore, enqueue
 
-from app import chapters, db, derived, describe, people, scenes, shots, speech
+from app import chapters, db, derived, describe, people, scenes, shots, speakers, speech
 from app.models import JOBS, STAGES, Result, Source
 
 log = logging.getLogger(__name__)
@@ -229,6 +232,16 @@ def _transcript(ctx: Context) -> dict[str, Any]:
         return _found(ctx, r, new, segments=len(r.payload["segments"]))
 
 
+def _speakers(ctx: Context) -> dict[str, Any]:
+    with Session(_records(), expire_on_commit=False) as s:
+        source = _source(s, ctx)
+        if not speech.has_sound(source):
+            return {"result": None, "skipped": "no sound"}
+        _same_footage(source.path, source.fingerprint)
+        r, new = speakers.diarize(s, source, job_id=ctx.app.job_id)
+        return _found(ctx, r, new, voices=r.payload["voices"])
+
+
 def _describe(ctx: Context) -> dict[str, Any]:
     with Session(_records(), expire_on_commit=False) as s:
         made = describe.describe(s, _source(s, ctx), job_id=ctx.app.job_id)
@@ -279,6 +292,7 @@ TAPE = Pipeline(
         gate("name_people", needs=("store_faces",), auto=_all_named, label="Name the people"),
         step("cast", _cast, needs=("name_people", "scenes", "keyframes"), keys=("face_said",), version=people.VERSION, label="Find who is in each scene"),
         step("transcript", _transcript, needs=("hash",), version=_version(speech.PARAMETERS), label="Write down what is said"),
+        step("speakers", _speakers, needs=("hash",), version=_version(speakers.PARAMETERS), label="Tell the voices apart"),
         step("describe", _describe, needs=("scenes", "transcript", "cast"), version=_version(describe.PRESET, describe.FRAMES, speech.SAID_CHARS), label="Describe the scenes"),
         step("chapters", _chapters, needs=("scenes", "describe"), keys=("chapter_marks",), version=_version(chapters.VERSION, chapters.PARAMETERS), label="Group the scenes into chapters"),
         step("name_chapters", _name_chapters, needs=("chapters",), version=_version(chapters.NAME_PRESET, chapters.NAME_VERSION, chapters.NAMED_SCENES, chapters.SAID_CHARS), label="Name the chapters"),
@@ -294,7 +308,15 @@ def store() -> DbStore:
 
 # The stages that stand on what is outside the pipeline's keys: a file in the app's home (which can be deleted) or
 # strata-models' model and settings (which can change). Each checks those against its stored result when it runs.
-RECHECKED = ("proxy", "thumbnails", "peaks", "shots", "transcript", "cast")  # cast: a person renamed elsewhere
+RECHECKED = (
+    "proxy",
+    "thumbnails",
+    "peaks",
+    "shots",
+    "transcript",
+    "speakers",
+    "cast",
+)  # cast: a person renamed elsewhere
 
 
 def ingest_later(q: Queue, source: Source | int, *, again: bool = False, by: str | None = None) -> int:
@@ -368,7 +390,31 @@ def render_reel(job: Job) -> dict[str, Any]:
     return renders.run(job)
 
 
-HANDLERS: dict[str, Handler] = {TAPE.kind: advance_tape, "render": render_reel}
+COMPARE = "speakers"  # the job that asks the other candidate models who speaks when, for the speakers screen
+
+
+def compare_speakers(job: Job) -> dict[str, Any]:
+    """The `speakers` job: ask each candidate model that has not answered about one tape (`speakers.compare_all`)."""
+    with Session(_records(), expire_on_commit=False) as s:
+        source = s.get(Source, int(job.options["source"]))
+        if source is None:
+            raise KeyError(f"there is no source {job.options['source']}")
+        return {"results": [r.id for r in speakers.compare_all(s, source, job_id=job.id)]}
+
+
+def compare_later(q: Queue, source: Source | int) -> int:
+    """Queue the `speakers` job for a tape; its id (the one already queued or running, if there is one)."""
+    sid = source if isinstance(source, int) else source.id
+    return q.enqueue(COMPARE, {"source": sid}, domain=f"speakers:{sid}", dedupe=True)
+
+
+def comparing(q: Queue, source: Source | int) -> bool:
+    """Whether a `speakers` job for the tape is queued or running."""
+    sid = source if isinstance(source, int) else source.id
+    return bool(q.page(state=("queued", "running"), kind=COMPARE, domain=f"speakers:{sid}", limit=1).items)
+
+
+HANDLERS: dict[str, Handler] = {TAPE.kind: advance_tape, "render": render_reel, COMPARE: compare_speakers}
 
 
 def stages_of(job: Job) -> dict[str, str]:

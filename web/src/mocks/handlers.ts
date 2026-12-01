@@ -7,9 +7,10 @@
 // state: `server.use(sourcesError)` in a test, `msw.use(sourcesError)` in a story's beforeEach,
 // `states: { error: [sourcesError] }` in the visual config.
 import { delay, HttpResponse, http } from 'msw'
-import type { Chapter, People, ReelDetail, Render, Revision, Scenes, Source, WorkflowRun } from '../api'
+import type { Chapter, People, ReelDetail, Render, Revision, Scenes, Source, Speakers, WorkflowRun } from '../api'
 import { initialSources, systemModelsDown as modelsDown, systemNearlyFull as nearlyFull, readSource, systemStatus } from './fixtures'
 import { clipsOf, initialReels, initialRenders, listed, renderOf, revisionOf } from './reels'
+import { shown, speakersWaiting, tapeSpeakersDraft, tapeSpeakersMarked, tapeSpeakersOne } from './speakers'
 import {
   faceSvg,
   fresh,
@@ -51,6 +52,8 @@ export const mock = {
   /** Each tape's faces, where a test has put them (or answered a group); otherwise the tape (5) is all named. */
   people: {} as Record<number, People>,
   known: structuredClone(knownPeople),
+  /** Each tape's speakers, where a test has put them (or saved marks); otherwise the tape (5) has a draft from A. */
+  speakers: {} as Record<number, Speakers>,
 }
 
 /** Puts the tape where its people wait to be named: three groups to answer, the describe step waiting for them. */
@@ -71,6 +74,7 @@ export function resetMock() {
   mock.renders = structuredClone(initialRenders)
   mock.people = {}
   mock.known = structuredClone(knownPeople)
+  mock.speakers = {}
 }
 
 /** A reel's numbers again after a change, as `reels.detail` counts them. */
@@ -170,6 +174,11 @@ export const paths = {
   people: '/api/sources/:id/people',
   faceCrop: '/api/files/:signature/face-crops/:id/:face',
   known: '/api/people',
+  speakers: '/api/sources/:id/speakers',
+  speakerMarks: '/api/sources/:id/speakers/marks',
+  speakerCompare: '/api/sources/:id/speakers/compare',
+  speakerLabels: '/api/sources/:id/speakers/labels',
+  speakerTrack: '/api/sources/:id/speakers/:answer/tracks/:speaker',
   runs: '/api/workflows/tape/subjects',
   run: '/api/workflows/tape/subjects/:subject',
   runAgain: '/api/workflows/tape/subjects/:subject/run',
@@ -196,6 +205,9 @@ const versionOf = (r: ReelDetail, rev: unknown): Revision | undefined =>
   [r.current, ...r.open].find(v => v?.id === Number(rev)) ?? undefined
 /** A source's faces as the server would answer them now. */
 const peopleOf = (id: number): People => mock.people[id] ?? (id === tapeId ? structuredClone(tapePeople) : peopleWaiting())
+/** A source's speakers as the server would answer them now. */
+const speakersOf = (id: number): Speakers => mock.speakers[id] ?? (id === tapeId ? structuredClone(tapeSpeakersDraft) : speakersWaiting())
+const revealed = (request: Request) => new URL(request.url).searchParams.get('reveal') === 'true'
 const subjectId = (subject: unknown) => Number(/^source:(\d+)$/.exec(decodeURIComponent(String(subject)))?.[1] ?? Number.NaN)
 
 export const handlers = [
@@ -322,6 +334,51 @@ export const handlers = [
   http.get(at(paths.known), ({ request }) => {
     const q = new URL(request.url).searchParams.get('q')?.toLowerCase()
     return HttpResponse.json(mock.known.filter(k => !q || k.name.toLowerCase().includes(q)))
+  }),
+  // src/app/speakers.py as the routes answer it: a save keeps the marks and scores every answer (here, the scores of
+  // `tapeSpeakersMarked`); asking the other models answers at once; the label track is the saved marks.
+  http.get(at(paths.speakerLabels), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    const s = speakersOf(found.id)
+    if (!s.saved) return notFound(`${found.name} has no speaker marks yet`)
+    return new HttpResponse(s.marks.map(t => `${t.start.toFixed(3)}\t${t.end.toFixed(3)}\t${t.speaker}\n`).join(''), {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    })
+  }),
+  http.get(at(paths.speakerTrack), () => new HttpResponse(proxyWebm, { headers: { 'Content-Type': 'audio/webm' } })),
+  http.get(at(paths.speakers), ({ params, request }) => {
+    const found = sourceOf(params.id)
+    return found ? HttpResponse.json(shown(speakersOf(found.id), revealed(request))) : notFound(`there is no source ${String(params.id)}`)
+  }),
+  http.put(at(paths.speakerMarks), async ({ params, request }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    const body = (await request.json()) as {
+      turns: [number, number, string][]
+      drafted_from: string | null
+      checked: [number, number] | null
+    }
+    const bad = body.turns.find(([a, b]) => b <= a)
+    if (bad) return refused(`a turn of ${bad[2]} at ${bad[0]} s ends before it starts`)
+    const now: Speakers = {
+      ...speakersOf(found.id),
+      marks: body.turns.map(([start, end, speaker], i) => ({ id: `m${i}`, start, end, speaker })),
+      saved: true,
+      drafted_from: body.drafted_from,
+      checked: body.checked,
+    }
+    now.answers = now.answers.map(a => tapeSpeakersMarked.answers.find(m => m.id === a.id) ?? a)
+    mock.speakers[found.id] = now
+    return HttpResponse.json(shown(now, revealed(request)))
+  }),
+  http.post(at(paths.speakerCompare), ({ params, request }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    const now = speakersOf(found.id)
+    const all = now.saved ? tapeSpeakersMarked.answers : tapeSpeakersDraft.answers
+    mock.speakers[found.id] = { ...now, answers: structuredClone(all), missing: 0 }
+    return HttpResponse.json(shown(mock.speakers[found.id], revealed(request)), { status: 202 })
   }),
   http.get(at(paths.transcript), ({ params }) =>
     Number(params.id) === tapeId
@@ -480,6 +537,24 @@ export const handlers = [
 // States. A request that never answers is "loading"; 503 is a server that is down. The app's query
 // client retries once, so an error shows after about a second (tests turn retries off).
 
+/** Only the pipeline's answer about the tape: the other models not asked yet. */
+export function speakersOne() {
+  mock.speakers[tapeId] = structuredClone(tapeSpeakersOne)
+}
+/** The marks saved while the other two models are still being asked (the `speakers` job running). */
+export function speakersComparing() {
+  mock.speakers[tapeId] = {
+    ...structuredClone(tapeSpeakersMarked),
+    answers: structuredClone(tapeSpeakersMarked.answers.slice(0, 1)),
+    missing: 2,
+    comparing: 2,
+  }
+}
+/** The person's marks saved and checked, every answer scored. */
+export function speakersMarked() {
+  mock.speakers[tapeId] = structuredClone(tapeSpeakersMarked)
+}
+
 export const sourcesLoading = http.get(at(paths.sources), () => delay('infinite'))
 export const sourcesEmpty = http.get(at(paths.sources), () => HttpResponse.json([]))
 export const sourcesError = http.get(at(paths.sources), down)
@@ -533,6 +608,15 @@ export const peopleNaming = [
     }),
   ),
 ]
+/** The speakers' states for stories and screenshots, as handlers (tests use `speakersOne`/`speakersMarked`). */
+export const speakersMarkedState = http.get(at(paths.speakers), ({ request }) =>
+  HttpResponse.json(shown(tapeSpeakersMarked, revealed(request))),
+)
+export const speakersOneState = http.get(at(paths.speakers), ({ request }) => HttpResponse.json(shown(tapeSpeakersOne, revealed(request))))
+export const speakersLoading = http.get(at(paths.speakers), () => delay('infinite'))
+export const speakerMarksFailing = http.put(at(paths.speakerMarks), () =>
+  HttpResponse.json({ detail: 'the database is not answering' }, { status: 503 }),
+)
 export const peopleLoading = http.get(at(paths.people), () => delay('infinite'))
 export const transcriptWaiting = http.get(at(paths.transcript), () =>
   HttpResponse.json({ language: null, model: null, waiting: 'Listening for speech (the transcript step).', segments: [] }),

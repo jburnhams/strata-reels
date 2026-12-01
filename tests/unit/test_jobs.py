@@ -32,6 +32,7 @@ STAGES = [
     "name_people",
     "cast",
     "transcript",
+    "speakers",
     "describe",
     "chapters",
     "name_chapters",
@@ -121,7 +122,7 @@ def test_a_cleared_stage_runs_again_and_finds_its_result_stored(engine: Engine, 
     (job,) = jobs.work(q)
     assert job.state == "done"
     # the shots and what follows them ran again, each finding the same request stored; the rest were not touched
-    assert made(source) == {"hash": None, "proxy": True, "thumbnails": True, "peaks": True, "transcript": True} | {
+    assert made(source) == {"hash": None, "proxy": True, "thumbnails": True, "peaks": True, "transcript": True, "speakers": True} | {
         "shots": False, "keyframes": False, "scenes": False, "faces": False, "describe": 0,
         "chapters": False, "name_chapters": 0, "face_tracks": False, "store_faces": False, "name_people": None,
         "cast": False,
@@ -250,7 +251,7 @@ def test_a_tape_added_again_checks_each_step_against_what_is_stored(engine: Engi
     (job,) = jobs.work(q)
     assert job.state == "done"
     assert made(source) == {"hash": None, "proxy": True, "thumbnails": False, "peaks": False, "shots": True} | {
-        "transcript": False, "keyframes": True, "scenes": True, "faces": True, "describe": 2,
+        "transcript": False, "speakers": False, "keyframes": True, "scenes": True, "faces": True, "describe": 2,
         "chapters": True, "name_chapters": 2, "face_tracks": True, "store_faces": True, "name_people": None,
         "cast": True,
     }  # fmt: skip

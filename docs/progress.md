@@ -1,5 +1,14 @@
 # Progress log
 
+## 2026-12-01: who speaks when
+
+- Asked for: diarization evals with the three candidate models on the VHS tape's sound, audio tracks split by speaker whatever the eval says, and a way to judge and correct the answers on the tape. Jonathan chose a review page with the video, in reels, with the shared parts in strata-react and strata-python.
+- **A stage, and the other models on demand.** The `speakers` stage asks the role's own model (one request for the whole tape, with `tracks`); the Speakers tab's "Ask the other models" queues the `speakers` job, which asks each candidate that has not answered. Each answer is a result (`speakers` or `speakers:<model>`), its voice tracks copied from strata-models' disk into the result's folder, so they outlive the service's own generated folder.
+- **Blind, then revealed.** The answers are named A, B, C in an order fixed per tape (a hash of the tape and the model), so the person judges without knowing which model is which; "Show the models" names them.
+- **The person's marks are an override** (`speaker-marks` on the tape), superseding the last save; nothing runs again, and each answer's error rate (strata-python `speakers.compare`: DER with the Hungarian mapping, overlap scored, no collar) is worked out on read over the checked stretch, leaving out what was marked unclear.
+- **The label track** is the marks inside the checked stretch in Audacity's format, which strata-models' eval reads as the reference.
+- Not done yet: the active speaker and matching voices to the face tracks; a real tape through it (the next step, on the GPU machine).
+
 ## 2026-11-27: the people on a tape
 
 - Asked for: use strata-models' new face tracking and recognition, with a stage after ingest that waits until every face is named or skipped, so the descriptions can say who does what; and to consider what other tracking the spec needs.
