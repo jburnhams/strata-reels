@@ -40,7 +40,7 @@
 //   them (a long tape has a hundred scenes); the time is kept to a quarter second for the same reason.
 // - Tape sound is quiet (a camcorder peaks near a tenth of full scale), so the waveform is drawn
 //   normalised and says by how much (strata-react's Waveform `normalise`).
-// - The tab (scenes, people, transcript or steps) and the open scene details are in the URL, so a link opens them.
+// - The tab (scenes, people, speakers, transcript or steps) and the open scene details are in the URL, so a link opens them.
 // - Copy keeps what the describer saw apart from what it guessed, as its output does (spec S4), and
 //   says how sure the cut before a scene is when it is unsure, since that is where a person corrects
 //   it.
@@ -57,6 +57,7 @@
 //   so the descriptions and chapters of what changed), shown the same way as a chapter mark (Jonathan, 2026-11-30).
 // - Every chapter, scene and shot has a Download link (`ButtonLink` with `download` over `api.url`) that streams a
 //   direct stream-copy crop straight from the source file (`src/app/clips.py`).
+// - Who speaks when is the Speakers tab (TapeSpeakers.tsx): the person corrects the models' answers against the picture.
 // - Who is in each scene comes from the People tab (TapePeople.tsx): the person names the tape's faces a group at a
 //   time, and the descriptions wait for that (the pipeline's `name_people` gate), so they can say who does what. A
 //   scene shows the people named in it in place of its face count, and its detail lists who does what; until the
@@ -67,7 +68,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Download, Play } from 'lucide-react'
 import { type FormEvent, memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
-import { useParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 import {
   AsyncButton,
   Button,
@@ -119,6 +120,7 @@ import {
 } from '../api'
 import { framesPerSecond } from './SourcesScreen'
 import { TapePeople } from './TapePeople'
+import { TapeSpeakers } from './TapeSpeakers'
 
 /** Under this the cut before a scene is as likely a shot change as a new scene: say so. */
 export const UNSURE = 0.65
@@ -372,9 +374,12 @@ function TapeSteps({ id, run }: { id: number; run: Job<WorkflowRun> }) {
 function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
   const { source, scenes, analysis } = data
   const player = useRef<MediaElementState | null>(null)
-  // A quarter second is finer than any frame strip or transcript word needs, and React skips a render for the same value.
+  // A quarter second is finer than any frame strip or transcript word needs, and React skips a render for the same value;
+  // the Speakers tab cuts turns at the playhead, so there it is a tenth (the timeline's step).
   const [time, setTime] = useState(0)
-  const onTime = useCallback((t: number) => setTime(Math.floor(t * 4) / 4), [])
+  const [search] = useSearchParams()
+  const per = search.get('view') === 'speakers' ? 10 : 4
+  const onTime = useCallback((t: number) => setTime(Math.floor(t * per) / per), [per])
   const seek = useCallback((t: number, play = false) => {
     setTime(t)
     player.current?.seek(t)
@@ -454,10 +459,11 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
       <Tabs
         className="min-w-0"
         param="view"
-        label="Scenes, people or transcript"
+        label="Scenes, people, speakers or transcript"
         items={[
           { value: 'scenes', label: 'Scenes' },
           { value: 'people', label: 'People' },
+          { value: 'speakers', label: 'Speakers' },
           { value: 'transcript', label: 'Transcript' },
           { value: 'steps', label: 'Steps' },
         ]}
@@ -465,6 +471,8 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
         {view =>
           view === 'people' ? (
             <TapePeople id={source.id} run={run} onSeek={seek} />
+          ) : view === 'speakers' ? (
+            <TapeSpeakers id={source.id} time={time} onSeek={seek} />
           ) : view === 'steps' ? (
             <TapeSteps id={source.id} run={run} />
           ) : view === 'transcript' ? (

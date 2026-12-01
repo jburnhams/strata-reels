@@ -24,6 +24,13 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
     GET /api/files/{signature}/face-crops/{id}/{face}   one of its faces, cut from its still by strata-models' face
                                       store: the link the People answer gives, read from disk with no database
     GET /api/people?q=                people the face store knows, to add a group to
+    GET /api/sources/{id}/speakers[?reveal=true]   who speaks when (`speakers.Speakers`): the person's marks (or the draft
+                                      before any), each model's answer named blind (A, B, ...; `reveal` names the
+                                      models) with its tracks and its error rate against the marks' checked stretch
+    PUT /api/sources/{id}/speakers/marks {turns, drafted_from?, checked?}   keep the person's marks (an override)
+    POST /api/sources/{id}/speakers/compare   queue the `speakers` job: each candidate model not yet asked (202)
+    GET /api/sources/{id}/speakers/labels     the marks in the checked stretch as an Audacity label track (a download)
+    GET /api/sources/{id}/speakers/{answer}/tracks/{voice}   one voice's track of one answer (FLAC)
     GET /api/sources/{id}/transcript  its speech, segment by segment with word timings
     GET /api/sources/{id}/peaks?buckets=4000   its waveform, reduced to that many slices (404 before it is made)
     GET /api/sources/{id}/proxy       the browser copy, with range requests so the player can seek
@@ -80,7 +87,7 @@ from collections.abc import AsyncGenerator, Sequence
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from strata_python import web
@@ -107,6 +114,7 @@ from app import (
     scenes,
     settings,
     sources,
+    speakers,
     system,
 )
 
@@ -177,6 +185,15 @@ class ConstraintIn(BaseModel):
     kind: planner.Kind
     scene: int | None = None
     clip: str | None = None
+
+
+class MarksIn(BaseModel):
+    """The person's speaker marks: every turn as [start, end, name] (name `?` for one nobody could make out), the answer
+    they started from (its blind name), and the stretch they have been through (None: not said)."""
+
+    turns: list[tuple[float, float, str]]
+    drafted_from: str | None = None
+    checked: tuple[float, float] | None = None
 
 
 WHO = "person"  # the apps have no logins yet: the same word the shared workflow routes record
@@ -289,6 +306,50 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         return [
             Known(id=p.id, name=p.name, faces=p.faces) for p in face_store.identities(app=people.APP, q=q, limit=200)
         ]
+
+    def speakers_of(s: Session, source: sources.Source, reveal: bool) -> speakers.Speakers:
+        q = jobs.queue(records.engine())
+        missing = sum(1 for m in speakers.MODELS if m not in {r.model for r in speakers.answers(s, source)})
+        return speakers.view(s, source, reveal=reveal, comparing=missing if jobs.comparing(q, source) else 0)
+
+    @app.get("/api/sources/{source_id}/speakers")
+    def get_speakers(source_id: int, s: DbSession, reveal: bool = False) -> speakers.Speakers:
+        return speakers_of(s, one(s, source_id), reveal)
+
+    @app.put("/api/sources/{source_id}/speakers/marks")
+    def put_speaker_marks(source_id: int, b: MarksIn, s: DbSession, reveal: bool = False) -> speakers.Speakers:
+        # An override on the tape, superseding the last save: nothing runs again, the agreement is worked out on read.
+        source = one(s, source_id)
+        drafted = None if b.drafted_from is None else speakers.model_of(s, source, b.drafted_from)
+        turns = [speakers.sp.Turn(a, e, who) for a, e, who in b.turns]
+        speakers.save_marks(s, source, turns, drafted_from=drafted, checked=b.checked, author=WHO)
+        return speakers_of(s, source, reveal)
+
+    @app.post("/api/sources/{source_id}/speakers/compare", status_code=202)
+    def post_speaker_compare(source_id: int, s: DbSession, reveal: bool = False) -> speakers.Speakers:
+        source = one(s, source_id)
+        jobs.compare_later(jobs.queue(records.engine()), source)
+        return speakers_of(s, source, reveal)
+
+    @app.get("/api/sources/{source_id}/speakers/labels", response_class=PlainTextResponse)
+    def get_speaker_labels(source_id: int, s: DbSession) -> PlainTextResponse:
+        source = one(s, source_id)
+        marks = speakers.marks_of(s, source)
+        if marks is None:
+            raise KeyError(f"{source.name} has no speaker marks yet")
+        name = f"{os.path.splitext(source.name)[0]}-speakers.txt"
+        return PlainTextResponse(
+            speakers.labels(marks), headers={"Content-Disposition": f'attachment; filename="{name}"'}
+        )
+
+    @app.get("/api/sources/{source_id}/speakers/{result_id}/tracks/{speaker}", response_class=FileResponse)
+    def get_speaker_track(source_id: int, result_id: int, speaker: str, s: DbSession) -> FileResponse:
+        source = one(s, source_id)
+        r = next((x for x in speakers.answers(s, source) if x.id == result_id), None)
+        if r is None:
+            raise KeyError(f"{source.name} has no answer {result_id}")
+        path = speakers.track_path(r, speaker)
+        return FileResponse(path, media_type="audio/flac", headers={"Cache-Control": IMMUTABLE})
 
     @app.get("/api/sources/{source_id}/transcript")
     def get_transcript(source_id: int, s: DbSession) -> browse.Transcript:

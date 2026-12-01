@@ -568,6 +568,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/speakers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Speakers */
+        get: operations["get_speakers_api_sources__source_id__speakers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/speakers/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Speaker Compare */
+        post: operations["post_speaker_compare_api_sources__source_id__speakers_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/speakers/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Speaker Labels */
+        get: operations["get_speaker_labels_api_sources__source_id__speakers_labels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/speakers/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Speaker Marks */
+        put: operations["put_speaker_marks_api_sources__source_id__speakers_marks_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/speakers/{result_id}/tracks/{speaker}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Speaker Track */
+        get: operations["get_speaker_track_api_sources__source_id__speakers__result_id__tracks__speaker__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/thumbnails/{name}": {
         parameters: {
             query?: never;
@@ -774,6 +859,27 @@ export interface components {
             person?: number | null;
             /** Tracks */
             tracks: string[];
+        };
+        /** AnswerOut */
+        AnswerOut: {
+            /** Confusion */
+            confusion: number | null;
+            /** Der */
+            der: number | null;
+            /** False Alarm */
+            false_alarm: number | null;
+            /** Id */
+            id: string;
+            /** Miss */
+            miss: number | null;
+            /** Model */
+            model: string | null;
+            /** Tracks */
+            tracks: components["schemas"]["VoiceTrack"][];
+            /** Turns */
+            turns: components["schemas"]["TurnOut"][];
+            /** Voices */
+            voices: number;
         };
         /**
          * Approval
@@ -1117,6 +1223,26 @@ export interface components {
         MarkIn: {
             /** Start */
             start: boolean | null;
+        };
+        /**
+         * MarksIn
+         * @description The person's speaker marks: every turn as [start, end, name] (name `?` for one nobody could make out), the answer
+         *     they started from (its blind name), and the stretch they have been through (None: not said).
+         */
+        MarksIn: {
+            /** Checked */
+            checked?: [
+                number,
+                number
+            ] | null;
+            /** Drafted From */
+            drafted_from?: string | null;
+            /** Turns */
+            turns: [
+                number,
+                number,
+                string
+            ][];
         };
         /**
          * Member
@@ -1583,6 +1709,34 @@ export interface components {
             path: string;
         };
         /**
+         * Speakers
+         * @description The speakers screen: the person's marks (or, before any, the draft they would start from), every answer, and
+         *     how far each is from the marks.
+         */
+        Speakers: {
+            /** Answers */
+            answers: components["schemas"]["AnswerOut"][];
+            /** Checked */
+            checked: [
+                number,
+                number
+            ] | null;
+            /** Comparing */
+            comparing: number;
+            /** Drafted From */
+            drafted_from: string | null;
+            /** Duration */
+            duration: number | null;
+            /** Marks */
+            marks: components["schemas"]["TurnOut"][];
+            /** Missing */
+            missing: number;
+            /** Saved */
+            saved: boolean;
+            /** Waiting */
+            waiting: string | null;
+        };
+        /**
          * StageEvent
          * @description One record of a stage: `status` done, failed or cleared; `by` who approved a gate or cleared it; `data` the
          *     stage's answer (or a gate's value), sent only where one stage's history is asked for.
@@ -1729,6 +1883,17 @@ export interface components {
             /** Waiting */
             waiting: string | null;
         };
+        /** TurnOut */
+        TurnOut: {
+            /** End */
+            end: number;
+            /** Id */
+            id: string;
+            /** Speaker */
+            speaker: string;
+            /** Start */
+            start: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -1757,6 +1922,13 @@ export interface components {
             rate: string | null;
             /** Width */
             width: number | null;
+        };
+        /** VoiceTrack */
+        VoiceTrack: {
+            /** Speaker */
+            speaker: string;
+            /** Url */
+            url: string;
         };
         /** Who */
         Who: {
@@ -2945,6 +3117,171 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Scenes"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_speakers_api_sources__source_id__speakers_get: {
+        parameters: {
+            query?: {
+                reveal?: boolean;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Speakers"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_speaker_compare_api_sources__source_id__speakers_compare_post: {
+        parameters: {
+            query?: {
+                reveal?: boolean;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Speakers"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_speaker_labels_api_sources__source_id__speakers_labels_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_speaker_marks_api_sources__source_id__speakers_marks_put: {
+        parameters: {
+            query?: {
+                reveal?: boolean;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarksIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Speakers"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_speaker_track_api_sources__source_id__speakers__result_id__tracks__speaker__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                result_id: number;
+                speaker: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

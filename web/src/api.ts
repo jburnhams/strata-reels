@@ -26,6 +26,8 @@ export type FaceGroup = Schema<'Group'>
 /** One track of a group: its first still, how long it is on screen and when it starts. */
 export type FaceMember = Schema<'Member'>
 export type Person = Schema<'Person'>
+export type Speakers = Schema<'Speakers'>
+export type Answer = Schema<'AnswerOut'>
 /** Someone the face store knows already, to add a group to. */
 export type Known = Schema<'Known'>
 export type Job = Schema<'Task'>
@@ -55,6 +57,7 @@ export const keys = {
   transcript: (id: number) => ['sources', id, 'transcript'] as const,
   peaks: (id: number) => ['sources', id, 'peaks'] as const,
   people: (id: number) => ['sources', id, 'people'] as const,
+  speakers: (id: number) => ['sources', id, 'speakers'] as const,
   known: ['people'],
   jobs: ['jobs'],
   run: (id: number) => ['sources', id, 'run'] as const,
