@@ -1,7 +1,6 @@
-"""Direct clip downloads (app/clips.py and the chapter/scene/shot clip routes): span lookup, naming, error cases,
-delegation to `strata_python.render.stream_copy` and HTTP responses."""
+"""Direct clip downloads (app/clips.py and the chapter/scene/shot clip routes): span lookup, naming and error cases
+(real ffmpeg streaming over HTTP is tested in tests/integration/test_server_api.py)."""
 
-from collections.abc import Iterator
 from fractions import Fraction
 from typing import Any
 
@@ -134,46 +133,12 @@ def test_unnamed_chapter_and_empty_span(engine: Engine, tmp_path: Any, tape_mode
             clips.resolve(s, src, "shot", 0)
 
 
-def test_open_stream_delegates_to_strata_python(monkeypatch: pytest.MonkeyPatch):
-    calls: list[tuple[Any, ...]] = []
-
-    def fake_stream_copy(path: Any, span: Any, *, container: Any = None) -> tuple[Any, Iterator[bytes]]:
-        calls.append((path, span, container))
-        return container, iter([b"one", b"two"])
-
-    monkeypatch.setattr(render, "stream_copy", fake_stream_copy)
-    clip = clips.Clip("/tmp/a.mp4", mediatime.Span(Fraction(0), Fraction(5)), render.MP4, "a.mp4")
-    assert list(clips.open_stream(clip)) == [b"one", b"two"]
-    assert calls == [("/tmp/a.mp4", mediatime.Span(Fraction(0), Fraction(5)), render.MP4)]
-
-
-def test_clip_routes_stream_with_attachment_headers(
-    client: TestClient, engine: Engine, tmp_path: Any, tape_models: Any, monkeypatch: pytest.MonkeyPatch
+def test_clip_routes_answer_404_when_source_or_span_is_missing(
+    client: TestClient, engine: Engine, tmp_path: Any, tape_models: Any
 ):
     sid, _ = _added(engine, tmp_path, raw=H264_AAC, name="tape.mp4")
     _analysed(engine, sid)
-
-    seen: list[clips.Clip] = []
-
-    def fake_stream(clip: clips.Clip) -> Iterator[bytes]:
-        seen.append(clip)
-        return iter([b"ftyp", b"moof"])
-
-    monkeypatch.setattr(clips, "open_stream", fake_stream)
-
-    for url, kind, expected_file in [
-        (f"/api/sources/{sid}/chapters/0/clip", "chapter", "tape-chapter-1-"),
-        (f"/api/sources/{sid}/scenes/1/clip", "scene", "tape-scene-2.mp4"),
-        (f"/api/sources/{sid}/shots/0/clip", "shot", "tape-shot-1.mp4"),
-    ]:
-        r = client.get(url)
-        assert r.status_code == 200, kind
-        assert r.content == b"ftypmoof"
-        assert r.headers["content-type"] == "video/mp4"
-        assert r.headers["cache-control"] == "no-store"
-        assert expected_file in r.headers["content-disposition"]
-        assert r.headers["content-disposition"].startswith("attachment; filename=")
-
-    assert len(seen) == 3
     assert client.get("/api/sources/999/shots/0/clip").status_code == 404
+    assert client.get(f"/api/sources/{sid}/chapters/99/clip").status_code == 404
     assert client.get(f"/api/sources/{sid}/scenes/99/clip").status_code == 404
+    assert client.get(f"/api/sources/{sid}/shots/99/clip").status_code == 404

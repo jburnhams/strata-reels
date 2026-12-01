@@ -12,7 +12,7 @@ dependencies = [
     # The shared server code (settings, web serving, CLI commands, contracts, the database, the test plugin and the gate).
     # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg.
     # While 0.x a minor release may break, so cap below the next minor; dependabot moves the lock inside the range.
-    "strata-python[db]>=0.2.34,<0.3",
+    "strata-python[db]>=0.2.36,<0.3",
     "tzdata; sys_platform == 'win32'",   # IANA timezone database, needed on Windows for zoneinfo
 ]
 
@@ -75,7 +75,3 @@ typeCheckingMode = "strict"
 
 [tool.strata-db]
 file = "src/app/strata-db.toml"
-
-[tool.uv.sources]
-# Until strata-python PR #113 (render.stream_copy, web.stream_download) is released to PyPI.
-strata-python = { git = "https://github.com/jburnhams/strata-python", rev = "76f21aa32ce88c9fd4c913db2fdb3b1501d9ac04" }
