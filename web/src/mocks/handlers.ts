@@ -167,6 +167,9 @@ export const paths = {
   peaks: '/api/sources/:id/peaks',
   proxy: '/api/sources/:id/proxy',
   thumbnail: '/api/sources/:id/thumbnails/:name',
+  chapterClip: '/api/sources/:id/chapters/:chapter/clip',
+  sceneClip: '/api/sources/:id/scenes/:scene/clip',
+  shotClip: '/api/sources/:id/shots/:shot/clip',
   jobs: '/api/jobs',
   jobCounts: '/api/jobs/counts',
   cancel: '/api/jobs/:id/cancel',
@@ -399,6 +402,9 @@ export const handlers = [
     Number(params.id) === tapeId ? HttpResponse.json(tapePeaks) : notFound('the waveform is not made yet'),
   ),
   http.get(at(paths.proxy), () => new HttpResponse(proxyWebm, { headers: { 'Content-Type': 'video/webm' } })),
+  http.get(at(paths.chapterClip), () => new HttpResponse(proxyWebm, { headers: { 'Content-Type': 'video/mp4' } })),
+  http.get(at(paths.sceneClip), () => new HttpResponse(proxyWebm, { headers: { 'Content-Type': 'video/mp4' } })),
+  http.get(at(paths.shotClip), () => new HttpResponse(proxyWebm, { headers: { 'Content-Type': 'video/mp4' } })),
   http.get(at(paths.thumbnail), ({ params }) => {
     const svg = thumbnailSvg(String(params.name))
     return svg ? new HttpResponse(svg, { headers: { 'Content-Type': 'image/svg+xml' } }) : notFound(`no thumbnail ${String(params.name)}`)

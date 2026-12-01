@@ -52,9 +52,11 @@
 //   on its scene with Undo mark, which hands the boundary back to the grouping. A title is laid over the
 //   namer's at once, and the namer's stays in sight under it.
 // - Each scene lists its shots (the runs between the camcorder's cuts) under "The shots of scene 3": each with its
-//   keyframe, start and length, a play button, and the person's word on its cut: "Start a new scene at shot 2" inside
-//   a scene, "Keep with scene 2" at a scene's first shot. A mark groups the scenes again (and so the descriptions and
-//   chapters of what changed), shown the same way as a chapter mark (Jonathan, 2026-11-30).
+//   keyframe, start and length, a play button, a direct download button and the person's word on its cut: "Start a new
+//   scene at shot 2" inside a scene, "Keep with scene 2" at a scene's first shot. A mark groups the scenes again (and
+//   so the descriptions and chapters of what changed), shown the same way as a chapter mark (Jonathan, 2026-11-30).
+// - Every chapter, scene and shot has a Download link (`ButtonLink` with `download` over `api.url`) that streams a
+//   direct stream-copy crop straight from the source file (`src/app/clips.py`).
 // - Who speaks when is the Speakers tab (TapeSpeakers.tsx): the person corrects the models' answers against the picture.
 // - Who is in each scene comes from the People tab (TapePeople.tsx): the person names the tape's faces a group at a
 //   time, and the descriptions wait for that (the pipeline's `name_people` gate), so they can say who does what. A
@@ -64,12 +66,13 @@
 //   view's one filled button while the tape waits for it: it says the chapters are right, which the
 //   weights are later fitted on (`./app fit-chapters`). A regroup after it asks again.
 import { useQueryClient } from '@tanstack/react-query'
-import { Play } from 'lucide-react'
+import { Download, Play } from 'lucide-react'
 import { type FormEvent, memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import {
   AsyncButton,
   Button,
+  ButtonLink,
   cn,
   DataView,
   Disclosure,
@@ -477,7 +480,15 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
           ) : (
             <div className="grid gap-8">
               {data.chapters?.length ? <ChaptersCheck id={source.id} run={run} regrouping={data.regrouping} /> : null}
-              <SceneList scenes={scenes} chapters={data.chapters} playing={playing} time={time} onSeek={seek} corrections={corrections} />
+              <SceneList
+                sourceId={source.id}
+                scenes={scenes}
+                chapters={data.chapters}
+                playing={playing}
+                time={time}
+                onSeek={seek}
+                corrections={corrections}
+              />
             </div>
           )
         }
@@ -514,6 +525,7 @@ function TapeSound({
 }
 
 function SceneList({
+  sourceId,
   scenes,
   chapters,
   playing,
@@ -521,6 +533,7 @@ function SceneList({
   onSeek,
   corrections,
 }: {
+  sourceId: number
   scenes: Scene[]
   chapters: Chapter[] | null
   playing: number
@@ -534,6 +547,7 @@ function SceneList({
       {of.map((s, i) => (
         <SceneItem
           key={s.index}
+          sourceId={sourceId}
           scene={s}
           time={s.index === playing ? time : undefined}
           open={open.isOpen(String(s.index))}
@@ -550,7 +564,7 @@ function SceneList({
   return (
     <ol aria-label="Chapters" className="grid gap-12">
       {chapters.map(c => (
-        <ChapterItem key={c.index} chapter={c} onSeek={onSeek} first={scenes[c.scenes[0]]} corrections={corrections}>
+        <ChapterItem key={c.index} sourceId={sourceId} chapter={c} onSeek={onSeek} first={scenes[c.scenes[0]]} corrections={corrections}>
           {list(`Scenes of ${chapterName(c).toLowerCase()}`, c.scenes.map(i => scenes[i]).filter(Boolean), true)}
         </ChapterItem>
       ))}
@@ -613,12 +627,14 @@ function ChaptersCheck({ id, run, regrouping }: { id: number; run: Job<WorkflowR
 
 /** A chapter: its name, span and summary, what the namer guessed and why, a doubt where there is one, then its scenes. */
 function ChapterItem({
+  sourceId,
   chapter,
   first,
   onSeek,
   corrections,
   children,
 }: {
+  sourceId: number
   chapter: Chapter
   /** Its first scene, where joining it to the chapter before is marked. */
   first: Scene | undefined
@@ -654,6 +670,15 @@ function ChapterItem({
             <Play aria-hidden />
             Play chapter {chapter.index + 1}
           </Button>
+          <ButtonLink
+            size="sm"
+            variant="outline"
+            icon={Download}
+            href={api.url(`/api/sources/${sourceId}/chapters/${chapter.index}/clip`)}
+            download
+          >
+            {`Download chapter ${chapter.index + 1}`}
+          </ButtonLink>
           <RenameChapter chapter={chapter} rename={corrections.rename} />
           {chapter.index > 0 && first && first.mark === null && (
             <MarkButton
@@ -738,6 +763,7 @@ function RenameChapter({ chapter, rename }: { chapter: Chapter; rename: Correcti
 
 // Memoised: only the scene being played gets a `time`, so the playhead re-draws one scene.
 const SceneItem = memo(function SceneItem({
+  sourceId,
   scene,
   time,
   open,
@@ -746,6 +772,7 @@ const SceneItem = memo(function SceneItem({
   onMark,
   onSplit,
 }: {
+  sourceId: number
   scene: Scene
   time: number | undefined
   open: boolean
@@ -790,6 +817,15 @@ const SceneItem = memo(function SceneItem({
           <Play aria-hidden />
           Play {name.toLowerCase()}
         </Button>
+        <ButtonLink
+          size="sm"
+          variant="outline"
+          icon={Download}
+          href={api.url(`/api/sources/${sourceId}/scenes/${scene.index}/clip`)}
+          download
+        >
+          {`Download ${name.toLowerCase()}`}
+        </ButtonLink>
         <span>{format.count(scene.shots, 'shot')}</span>
         {scene.people?.length ? <span>{describeCast(scene.people)}</span> : faces && <span>{faces}</span>}
         {scene.confidence !== null && scene.confidence < UNSURE && (
@@ -807,7 +843,7 @@ const SceneItem = memo(function SceneItem({
         <blockquote className="border-l-2 border-border pl-3 type-body-sm text-muted-foreground">“{scene.speech}”</blockquote>
       ) : null}
       <Disclosure summary={`The shots of ${name.toLowerCase()}`} open={shotsOpen} onOpenChange={setShotsOpen}>
-        <SceneShots scene={scene} onSeek={onSeek} onSplit={onSplit} />
+        <SceneShots sourceId={sourceId} scene={scene} onSeek={onSeek} onSplit={onSplit} />
       </Disclosure>
       <Disclosure summary={`What ${name.toLowerCase()} shows, and why`} open={open} onOpenChange={onOpenChange}>
         <SceneDetail scene={scene} />
@@ -816,13 +852,16 @@ const SceneItem = memo(function SceneItem({
   )
 })
 
-/** A scene's shots, each with its picture, a play button and the person's word on the cut before it: inside the scene
- *  a new scene can start at it; at the scene's start (not the tape's first) it can be kept with the scene before. */
+/** A scene's shots, each with its picture, a play button, a download button and the person's word on the cut before it:
+ *  inside the scene a new scene can start at it; at the scene's start (not the tape's first) it can be kept with the
+ *  scene before. */
 function SceneShots({
+  sourceId,
   scene,
   onSeek,
   onSplit,
 }: {
+  sourceId: number
   scene: Scene
   onSeek: (t: number, play?: boolean) => void
   onSplit: Corrections['split']
@@ -848,6 +887,15 @@ function SceneShots({
               <Play aria-hidden />
               Play {label.toLowerCase()}
             </Button>
+            <ButtonLink
+              size="sm"
+              variant="outline"
+              icon={Download}
+              href={api.url(`/api/sources/${sourceId}/shots/${c.shot}/clip`)}
+              download
+            >
+              {`Download ${label.toLowerCase()}`}
+            </ButtonLink>
             {marked && <Status tone="info">{marked}</Status>}
             {/* keyed by what each does, so a mark's "Saved" does not carry over to the button that replaces it */}
             {first && scene.index === 0 ? null : c.mark !== null ? (

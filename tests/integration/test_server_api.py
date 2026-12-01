@@ -117,3 +117,114 @@ def test_the_server_hashes_a_new_tape_and_derives_its_assets_in_job_processes(se
         seen_job = job()
     assert (seen_job["kind"], seen_job["domain"]) == ("workflow:tape", "tape:source:1")
     assert "strata-models" in (seen_job["error"] or "")
+
+
+def test_clip_downloads_stream_stream_copy_over_http(server: str, tmp_path):
+    import subprocess
+
+    from app import db, results
+    from app.models import Source
+
+    # Real 6-second H.264+AAC MP4 with keyframes every 2s so stream copy cuts cleanly with preserved A/V sync.
+    mp4 = tmp_path / "holiday.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=d=6:s=160x120:r=25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=440:d=6:r=48000",
+            "-c:v",
+            "libx264",
+            "-g",
+            "50",
+            "-keyint_min",
+            "50",
+            "-sc_threshold",
+            "0",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(mp4),
+        ],
+        check=True,
+    )
+    status, body = call(server, "POST", "/api/sources", {"path": str(mp4)})
+    assert status == 201
+    sid = body["id"]
+
+    with db.session() as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        prov = results.Provenance(role="test")
+        shots_res, _ = results.record(
+            s,
+            src,
+            "shots",
+            prov,
+            inputs=["a"],
+            payload={
+                "rate": "25/1",
+                "shots": [
+                    {"start": "0/1", "end": "2/1", "black": False},
+                    {"start": "2/1", "end": "5/1", "black": False},
+                ],
+            },
+        )
+        scenes_res, _ = results.record(
+            s,
+            src,
+            "scenes",
+            prov,
+            inputs=["a"],
+            parameters={"shots": shots_res.cache_key},
+            payload={
+                "rate": "25/1",
+                "scenes": [{"start": "0/1", "end": "5/1", "shots": [0, 1], "confidence": None}],
+                "boundaries": [],
+            },
+        )
+        results.record(
+            s,
+            src,
+            "chapters",
+            prov,
+            inputs=["a"],
+            parameters={"scenes": scenes_res.cache_key},
+            payload={
+                "chapters": [{"start": "0/1", "end": "5/1", "scenes": [0], "confidence": None}],
+                "boundaries": [],
+            },
+        )
+
+    for path, expect_name in [
+        (f"/api/sources/{sid}/chapters/0/clip", "holiday-chapter-1.mp4"),
+        (f"/api/sources/{sid}/scenes/0/clip", "holiday-scene-1.mp4"),
+        (f"/api/sources/{sid}/shots/1/clip", "holiday-shot-2.mp4"),
+    ]:
+        with urllib.request.urlopen(server + path, timeout=15) as r:  # noqa: S310 - loopback
+            assert r.status == 200
+            assert r.headers["Content-Type"] == "video/mp4"
+            assert f'filename="{expect_name}"' in r.headers["Content-Disposition"]
+            assert r.headers["Cache-Control"] == "no-store"
+            data = r.read()
+        out = tmp_path / expect_name
+        out.write_bytes(data)
+        probed = json.loads(
+            subprocess.check_output(
+                ["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(out)]
+            )
+        )
+        codecs = {st["codec_type"]: st["codec_name"] for st in probed["streams"]}
+        assert codecs == {"video": "h264", "audio": "aac"}
+        dur = float(probed["format"]["duration"])
+        assert dur >= 2.8  # shot 2 is 3s; chapter/scene are 5s

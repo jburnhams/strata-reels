@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-01
 
+**Streamed direct clip downloads at chapter, scene and shot level (branch `clip-downloads`)**
+Jonathan asked for a download button at every level of a tape (chapter, scene and shot) that crops straight from the source file with as little re-encoding as possible without breaking A/V sync, ideally streamed directly, with common code placed in `strata-python` and `strata-react`.
+- `src/app/clips.py` (**new**): resolves a chapter, scene or shot span from stored results, checks the source file is intact, names the download (using the chapter title when present), and delegates container selection (fragmented MP4 vs Matroska) and ffmpeg `-c copy` streaming to `strata_python.render.stream_container` and `strata_python.render.stream_copy`.
+- `src/app/server/app.py`: `GET /api/sources/{id}/chapters/{n}/clip`, `GET /api/sources/{id}/scenes/{n}/clip` and `GET /api/sources/{id}/shots/{n}/clip`, releasing the DB session before streaming via `strata_python.web.stream_download`.
+- `pyproject.toml`, `uv.lock`: `strata-python[db]>=0.2.36,<0.3` from PyPI (adds `render.stream_copy` and `web.stream_download`, PR #113).
+- `web/src/screens/TapeScreen.tsx`: `Download chapter N`, `Download scene N` and `Download shot N` outline `ButtonLink` downloads (`icon={Download}`, `download` attribute over `api.url(...)`) beside each level's Play button. `web/src/mocks/handlers.ts`: MSW handlers for the clip routes. `web/openapi.json`, `web/src/api.generated.ts` regenerated.
+- `tests/unit/test_clips.py` (**new**), `tests/integration/test_server_api.py`, `web/tests/integration/TapeScreen.test.tsx`: unit tests for span lookup, naming, error cases and delegation; real `ffmpeg`/`ffprobe` HTTP streaming integration test; web integration test for all three download links.
+- `AGENTS.md`: added `clips.py` to the module layout.
+
 **Who speaks when: the speakers stage and the tape's Speakers tab (branch `claude/project-thread-8xtijk`)**
 Jonathan asked for diarization evals with the three candidate models on the VHS tape, with audio tracks split by speaker whatever the eval says, then for a way to judge and correct the answers on the tape: a review page with the video, in reels, with common code in strata-react (`SpeakerTimeline`, PR #449) and strata-python (`speakers` and the `diarize` client, PR #106).
 - `src/app/speakers.py` (**new**): `diarize` asks strata-models' `diarize` role (the role's model, or a named one) for the whole tape with its voice tracks, copies the tracks into the result's folder (a track not readable from here is left out and logged, the turns kept) and records a result; `answers` in a blind order fixed per tape; the person's marks as an override on the tape (`save_marks`, `marks_of`); `view` scores each answer against the marks over the checked stretch (strata-python `speakers.compare`, unclear stretches left out); `labels` writes the Audacity label track; `compare_all` asks each candidate model not yet asked.
