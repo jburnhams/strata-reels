@@ -125,6 +125,100 @@
     "title": "AnswerIn",
     "type": "object"
    },
+   "AnswerOut": {
+    "properties": {
+     "confusion": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Confusion"
+     },
+     "der": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Der"
+     },
+     "false_alarm": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "False Alarm"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "miss": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Miss"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "tracks": {
+      "items": {
+       "$ref": "#/components/schemas/VoiceTrack"
+      },
+      "title": "Tracks",
+      "type": "array"
+     },
+     "turns": {
+      "items": {
+       "$ref": "#/components/schemas/TurnOut"
+      },
+      "title": "Turns",
+      "type": "array"
+     },
+     "voices": {
+      "title": "Voices",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "model",
+     "voices",
+     "turns",
+     "tracks",
+     "der",
+     "miss",
+     "false_alarm",
+     "confusion"
+    ],
+    "title": "AnswerOut",
+    "type": "object"
+   },
    "Approval": {
     "description": "The body of an approval: `value` is kept with it (the choice made, the policy judged by). A request body, so a\nplain BaseModel (`contracts.ApiModel` would give the schema an -Input and an -Output twin).",
     "properties": {
@@ -894,6 +988,68 @@
      "start"
     ],
     "title": "MarkIn",
+    "type": "object"
+   },
+   "MarksIn": {
+    "description": "The person's speaker marks: every turn as [start, end, name] (name `?` for one nobody could make out), the answer\nthey started from (its blind name), and the stretch they have been through (None: not said).",
+    "properties": {
+     "checked": {
+      "anyOf": [
+       {
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         }
+        ],
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Checked"
+     },
+     "drafted_from": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Drafted From"
+     },
+     "turns": {
+      "items": {
+       "maxItems": 3,
+       "minItems": 3,
+       "prefixItems": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "string"
+        }
+       ],
+       "type": "array"
+      },
+      "title": "Turns",
+      "type": "array"
+     }
+    },
+    "required": [
+     "turns"
+    ],
+    "title": "MarksIn",
     "type": "object"
    },
    "Member": {
@@ -2101,6 +2257,104 @@
     "title": "SourceIn",
     "type": "object"
    },
+   "Speakers": {
+    "description": "The speakers screen: the person's marks (or, before any, the draft they would start from), every answer, and\nhow far each is from the marks.",
+    "properties": {
+     "answers": {
+      "items": {
+       "$ref": "#/components/schemas/AnswerOut"
+      },
+      "title": "Answers",
+      "type": "array"
+     },
+     "checked": {
+      "anyOf": [
+       {
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         }
+        ],
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Checked"
+     },
+     "comparing": {
+      "title": "Comparing",
+      "type": "integer"
+     },
+     "drafted_from": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Drafted From"
+     },
+     "duration": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration"
+     },
+     "marks": {
+      "items": {
+       "$ref": "#/components/schemas/TurnOut"
+      },
+      "title": "Marks",
+      "type": "array"
+     },
+     "missing": {
+      "title": "Missing",
+      "type": "integer"
+     },
+     "saved": {
+      "title": "Saved",
+      "type": "boolean"
+     },
+     "waiting": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Waiting"
+     }
+    },
+    "required": [
+     "marks",
+     "saved",
+     "drafted_from",
+     "checked",
+     "answers",
+     "comparing",
+     "missing",
+     "duration",
+     "waiting"
+    ],
+    "title": "Speakers",
+    "type": "object"
+   },
    "StageEvent": {
     "description": "One record of a stage: `status` done, failed or cleared; `by` who approved a gate or cleared it; `data` the\nstage's answer (or a gate's value), sent only where one stage's history is asked for.",
     "properties": {
@@ -2510,6 +2764,34 @@
     "title": "Transcript",
     "type": "object"
    },
+   "TurnOut": {
+    "properties": {
+     "end": {
+      "title": "End",
+      "type": "number"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "speaker": {
+      "title": "Speaker",
+      "type": "string"
+     },
+     "start": {
+      "title": "Start",
+      "type": "number"
+     }
+    },
+    "required": [
+     "id",
+     "start",
+     "end",
+     "speaker"
+    ],
+    "title": "TurnOut",
+    "type": "object"
+   },
    "ValidationError": {
     "properties": {
      "ctx": {
@@ -2617,6 +2899,24 @@
      "field_order"
     ],
     "title": "Video",
+    "type": "object"
+   },
+   "VoiceTrack": {
+    "properties": {
+     "speaker": {
+      "title": "Speaker",
+      "type": "string"
+     },
+     "url": {
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "speaker",
+     "url"
+    ],
+    "title": "VoiceTrack",
     "type": "object"
    },
    "Who": {
@@ -4277,6 +4577,252 @@
      }
     },
     "summary": "Put Scene Mark"
+   }
+  },
+  "/api/sources/{source_id}/speakers": {
+   "get": {
+    "operationId": "get_speakers_api_sources__source_id__speakers_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "reveal",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Reveal",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Speakers"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Speakers"
+   }
+  },
+  "/api/sources/{source_id}/speakers/compare": {
+   "post": {
+    "operationId": "post_speaker_compare_api_sources__source_id__speakers_compare_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "reveal",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Reveal",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Speakers"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Speaker Compare"
+   }
+  },
+  "/api/sources/{source_id}/speakers/labels": {
+   "get": {
+    "operationId": "get_speaker_labels_api_sources__source_id__speakers_labels_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Speaker Labels"
+   }
+  },
+  "/api/sources/{source_id}/speakers/marks": {
+   "put": {
+    "operationId": "put_speaker_marks_api_sources__source_id__speakers_marks_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "reveal",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Reveal",
+       "type": "boolean"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MarksIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Speakers"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Speaker Marks"
+   }
+  },
+  "/api/sources/{source_id}/speakers/{result_id}/tracks/{speaker}": {
+   "get": {
+    "operationId": "get_speaker_track_api_sources__source_id__speakers__result_id__tracks__speaker__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "result_id",
+      "required": true,
+      "schema": {
+       "title": "Result Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "speaker",
+      "required": true,
+      "schema": {
+       "title": "Speaker",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Speaker Track"
    }
   },
   "/api/sources/{source_id}/thumbnails/{name}": {

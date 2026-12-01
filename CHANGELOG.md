@@ -2,6 +2,19 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-01
+
+**Who speaks when: the speakers stage and the tape's Speakers tab (branch `claude/project-thread-8xtijk`)**
+Jonathan asked for diarization evals with the three candidate models on the VHS tape, with audio tracks split by speaker whatever the eval says, then for a way to judge and correct the answers on the tape: a review page with the video, in reels, with common code in strata-react (`SpeakerTimeline`, PR #449) and strata-python (`speakers` and the `diarize` client, PR #106).
+- `src/app/speakers.py` (**new**): `diarize` asks strata-models' `diarize` role (the role's model, or a named one) for the whole tape with its voice tracks, copies the tracks into the result's folder (a track not readable from here is left out and logged, the turns kept) and records a result; `answers` in a blind order fixed per tape; the person's marks as an override on the tape (`save_marks`, `marks_of`); `view` scores each answer against the marks over the checked stretch (strata-python `speakers.compare`, unclear stretches left out); `labels` writes the Audacity label track; `compare_all` asks each candidate model not yet asked.
+- `src/app/jobs.py`: the `speakers` stage ("Tell the voices apart", after the hash), rechecked when a tape is added again; the `speakers` job (`compare_later`, `comparing`, `compare_speakers`), one per tape at a time.
+- `src/app/server/app.py`: `GET /api/sources/{id}/speakers[?reveal]`, `PUT .../speakers/marks`, `POST .../speakers/compare` (202), `GET .../speakers/labels` (a download), `GET .../speakers/{answer}/tracks/{voice}`.
+- `web/src/screens/TapeSpeakers.tsx` (**new**): the Speakers tab: the marks on `SpeakerTimeline` under the page's player, the answers read-only beneath and named blind, each edit a named step (`useHistory`, Undo and Redo) saved by `useAutoSave`, the checked stretch set from the playhead, each answer's error rate and its parts, "Start from B", "Show the models", "Ask the other models", each voice heard alone and the label track. `TapeScreen.tsx`: the tab, and the playhead in tenths while it is open (cuts are made there). `web/src/api.ts`, `web/src/mocks/speakers.ts` (**new**), `web/src/mocks/handlers.ts`, `web/stories/tape.stories.tsx` (Speakers, SpeakersMarked, SpeakersOne, SpeakersLoading).
+- `web/package.json`, `web/package-lock.json`: strata-react ^2.1.20 (from ^1.x; 2.1.20 is the first with `SpeakerTimeline`, #449). `pyproject.toml`, `uv.lock`: `strata-python[db]>=0.2.34,<0.3`, the first with `speakers` and the typed `diarize` answer read (#106); the branch pinned #106's commit through `[tool.uv.sources]` until then, now removed. `AGENTS.md`: the range.
+- `tests/unit/test_speakers.py` (**new**), `tests/unit/conftest.py`, `tests/utils/probes.py` (`diarize_into`: the role's answer with real track files), `tests/unit/test_jobs.py`, `tests/unit/test_derived.py`: the new stage in the expected lists. `web/tests/integration/TapeSpeakers.test.tsx` (**new**), `web/tests/unit/logic.test.ts`.
+- `AGENTS.md`, `README.md`, `docs/implementation-plan.md`, `docs/progress.md`: the stage, the tab and the temporary strata-python pin.
+- Review fixes (Codex on #36): an answer's blind name is its model's place among every candidate model (`speakers.letters`), so it no longer moves when another model answers and a save's "drafted from" keeps meaning the same model; a save or "Ask the other models" writes its answer into the tab's read, so `comparing` starts the reads again until the models have answered (the mock now queues and answers on the next read, as the server does).
+
 ## 2026-11-30
 
 **A scene's shots, and the person's word on each cut (branch `scene-marks`)**

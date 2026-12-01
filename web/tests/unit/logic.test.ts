@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { Revision } from '../../src/api'
 import { initialSources, systemModelsDown, systemNearlyFull, systemStatus } from '../../src/mocks/fixtures'
 import { clipsOf, renderOf, sideAReel, tapeReel } from '../../src/mocks/reels'
+import { speakersWaiting, tapeSpeakersDraft, tapeSpeakersMarked } from '../../src/mocks/speakers'
 import {
   fresh,
   groupOf,
@@ -52,6 +53,7 @@ import {
   soundMarks,
   transcriptGroups,
 } from '../../src/screens/TapeScreen'
+import { answerName, describeSpeakers, followWhileComparing } from '../../src/screens/TapeSpeakers'
 
 describe('the Sources finding and picture', () => {
   it('names the tapes that need the person after the footage', () => {
@@ -392,5 +394,30 @@ describe('the people on a tape', () => {
         { id: 3, name: 'Ella', seconds: 1 },
       ]),
     ).toBe('Tom, someone unnamed and Ella')
+  })
+})
+
+describe('the speakers tab', () => {
+  it('says how far the marks go and which answer is closest', () => {
+    expect(describeSpeakers(tapeSpeakersDraft)).toBe('A draft from answer A, not checked yet.')
+    expect(describeSpeakers(tapeSpeakersMarked)).toBe(
+      `${format.count(3, 'voice')} marked, checked from 0:00 to 0:32; answer A (pyannote-community-1) is closest, 0% wrong.`,
+    )
+    expect(describeSpeakers({ ...tapeSpeakersMarked, checked: null, comparing: 2 })).toMatch(
+      /marked; answer A .*; 2\smodels still listening\.$/,
+    )
+    expect(describeSpeakers(speakersWaiting())).toBe('Strata-models has not answered yet.')
+  })
+
+  it('reads again only while models are being asked', () => {
+    expect(followWhileComparing({ comparing: 2 })).toBe(5000)
+    expect(followWhileComparing({ comparing: 0 })).toBe(false)
+    expect(followWhileComparing(undefined)).toBe(false)
+  })
+
+  it('names an answer blind until the models are shown', () => {
+    const [a] = tapeSpeakersDraft.answers
+    expect(answerName({ ...a, model: null })).toBe(`A: ${format.count(3, 'voice')}`)
+    expect(answerName(a)).toBe(`A: pyannote-community-1, ${format.count(3, 'voice')}`)
   })
 })

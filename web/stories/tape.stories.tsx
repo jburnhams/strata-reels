@@ -14,6 +14,9 @@ import {
   scenesRegrouping,
   scenesUnnamed,
   scenesWaiting,
+  speakersLoading,
+  speakersMarkedState,
+  speakersOneState,
   transcriptWaiting,
 } from '../src/mocks/handlers'
 import { AppAt } from './app-at'
@@ -66,6 +69,22 @@ export const PeopleLoading: Story = {
   beforeEach: ({ msw }) => msw.use(peopleLoading),
 }
 /** Every step done (?view=steps in the URL). */
+/** Who speaks when (?view=speakers): a draft from the pipeline's answer, the three models' answers named blind. */
+export const Speakers: Story = { render: () => <AppAt route="/sources/5?view=speakers" /> }
+/** The person's marks saved and checked over the first 32 seconds, every answer scored against them. */
+export const SpeakersMarked: Story = {
+  render: () => <AppAt route="/sources/5?view=speakers" />,
+  beforeEach: ({ msw }) => msw.use(speakersMarkedState),
+}
+/** Only the pipeline's answer: asking the other two models is the view's one filled button. */
+export const SpeakersOne: Story = {
+  render: () => <AppAt route="/sources/5?view=speakers" />,
+  beforeEach: ({ msw }) => msw.use(speakersOneState),
+}
+export const SpeakersLoading: Story = {
+  render: () => <AppAt route="/sources/5?view=speakers" />,
+  beforeEach: ({ msw }) => msw.use(speakersLoading),
+}
 export const Steps: Story = { render: () => <AppAt route="/sources/5?view=steps" /> }
 /** Part way: the job's progress over the steps. */
 export const StepsRunning: Story = {
