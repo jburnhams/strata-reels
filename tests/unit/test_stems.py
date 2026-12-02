@@ -1,21 +1,24 @@
 """Unit tests for Stage 4C audio decomposition, per-speaker track extraction, speaker identification,
-and multi-track stem-mix rendering cache keys (`app/stems.py` and `app/renders.py`)."""
+and multi-track stem-mix rendering (`app/stems.py` and `app/renders.py`)."""
 
 from __future__ import annotations
 
+import array
+import math
 import os
-import shutil
-import subprocess
+from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 import pytest
 from probes import TAPE, answer
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
+from strata_python import media, mediatime, render
 from strata_python.clients import models as sm
 
 from app import jobs, renders, sources, stems
-from app.models import Revision, Source
+from app.models import Reel, Render, Revision, Source
 
 
 @pytest.fixture
@@ -23,24 +26,29 @@ def engine(db_env: str) -> Engine:
     return jobs._records()  # pyright: ignore[reportPrivateUsage]
 
 
-def _make_flac(path: str, freq: int, duration: float = 3.0) -> str:
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            f"sine=frequency={freq}:sample_rate=48000:duration={duration}",
-            "-c:a",
-            "flac",
-            path,
-        ],
-        check=True,
-    )
+def _make_fake_pcm_file(path: str, freq: float, duration: float = 3.0, sr: int = stems.SAMPLE_RATE) -> str:
+    n = round(duration * sr)
+    buf = array.array("f", (0.25 * math.sin(2.0 * math.pi * freq * i / sr) for i in range(n)))
+    with open(path, "wb") as f:
+        f.write(buf.tobytes())
     return path
+
+
+def _patch_audio_io(monkeypatch) -> None:
+    """Stand in for ffmpeg float32le pipes so unit tests run identically on runners without ffmpeg."""
+
+    def read_f32(path: str, *, sample_rate: int = stems.SAMPLE_RATE) -> array.array[float]:
+        buf = array.array("f")
+        with open(path, "rb") as f:
+            buf.frombytes(f.read())
+        return buf
+
+    def write_f32(samples: array.array[float], out_path: str, *, sample_rate: int = stems.SAMPLE_RATE) -> None:
+        with open(out_path, "wb") as f:
+            f.write(samples.tobytes())
+
+    monkeypatch.setattr(stems, "_read_f32_mono", read_f32)
+    monkeypatch.setattr(stems, "_write_flac_mono", write_f32)
 
 
 def _added(engine: Engine, tmp_path) -> Source:
@@ -53,19 +61,32 @@ def _added(engine: Engine, tmp_path) -> Source:
     return src
 
 
-def test_decompose_speaker_stems_identify_confirm_and_render_key(engine, tmp_path, monkeypatch):
-    if not shutil.which("ffmpeg"):
-        pytest.skip("ffmpeg not installed")
+def _rev(reel_id: int, key: str, clips: list[dict[str, Any]]) -> Revision:
+    return Revision(
+        reel_id=reel_id,
+        key=key,
+        base_id=None,
+        author="human",
+        planner=None,
+        inputs={},
+        clips=clips,
+        conflicts=[],
+        target=60.0,
+        duration="2",
+    )
 
+
+def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, monkeypatch):
+    _patch_audio_io(monkeypatch)
     src = _added(engine, tmp_path)
     out_dir = tmp_path / "service_out"
     out_dir.mkdir()
-    speech_src = _make_flac(str(out_dir / "speech.flac"), 440, duration=3.0)
-    music_src = _make_flac(str(out_dir / "music.flac"), 220, duration=3.0)
-    sfx_src = _make_flac(str(out_dir / "sfx.flac"), 880, duration=3.0)
-    res_src = _make_flac(str(out_dir / "residual.flac"), 110, duration=3.0)
-    sep0 = _make_flac(str(out_dir / "sep0.flac"), 660, duration=0.8)
-    sep1 = _make_flac(str(out_dir / "sep1.flac"), 330, duration=0.8)
+    speech_src = _make_fake_pcm_file(str(out_dir / "speech.flac"), 440, duration=3.0)
+    music_src = _make_fake_pcm_file(str(out_dir / "music.flac"), 220, duration=3.0)
+    sfx_src = _make_fake_pcm_file(str(out_dir / "sfx.flac"), 880, duration=3.0)
+    res_src = _make_fake_pcm_file(str(out_dir / "residual.flac"), 110, duration=3.0)
+    sep0 = _make_fake_pcm_file(str(out_dir / "sep0.flac"), 660, duration=0.8)
+    sep1 = _make_fake_pcm_file(str(out_dir / "sep1.flac"), 330, duration=0.8)
 
     monkeypatch.setattr(sm, "role_settings", lambda role: None)
 
@@ -102,7 +123,6 @@ def test_decompose_speaker_stems_identify_confirm_and_render_key(engine, tmp_pat
             sm,
             "speaker_embeddings",
             lambda items, app, **kw: {
-                # items: [sep0, sep1, ref_S1, ref_S2] -> sep0~S2, sep1~S1 (tests permutation swap!)
                 "embeddings": [
                     [0.0, 1.0, 0.0],
                     [1.0, 0.0, 0.0],
@@ -151,11 +171,7 @@ def test_decompose_speaker_stems_identify_confirm_and_render_key(engine, tmp_pat
         monkeypatch.setattr(
             sm,
             "role_settings",
-            lambda role: (
-                sm.RoleSettings(model="bandit-v2-multi", settings_hash="h1")
-                if hasattr(sm, "RoleSettings")
-                else type("RS", (), {"model": "bandit-v2-multi", "settings_hash": "h1"})()
-            ),
+            lambda role: type("RS", (), {"model": "bandit-v2-multi", "settings_hash": "h1"})(),
         )
         res_cached, is_new_cached = stems.decompose(s, src)
         assert not is_new_cached
@@ -170,38 +186,92 @@ def test_decompose_speaker_stems_identify_confirm_and_render_key(engine, tmp_pat
         assert by_name["sfx"]["mute"] is True
         assert by_name["speaker:S1"]["gain_db"] == 0.0
 
-        def _rev(key: str, clips: list[dict[str, Any]]) -> Revision:
-            return Revision(
-                reel_id=1,
-                key=key,
-                base_id=None,
-                author="human",
-                planner=None,
-                inputs={},
-                clips=clips,
-                conflicts=[],
-                target=60.0,
-                duration="2",
-            )
-
-        rev_plain = _rev("r1", [{"id": "c1", "source_id": src.id, "start": "0", "end": "2"}])
+        reel = Reel(source_id=src.id, name="Test", target="60")
+        s.add(reel)
+        s.flush()
+        rev_plain = _rev(reel.id, "r1", [{"id": "c1", "source_id": src.id, "start": "0", "end": "2"}])
         rev_mix1 = _rev(
-            "r2", [{"id": "c1", "source_id": src.id, "start": "0", "end": "2", "stem_mix": {"music": {"mute": True}}}]
+            reel.id,
+            "r2",
+            [{"id": "c1", "source_id": src.id, "start": "0", "end": "2", "stem_mix": {"music": {"mute": True}}}],
         )
         rev_mix2 = _rev(
+            reel.id,
             "r3",
             [{"id": "c1", "source_id": src.id, "start": "0", "end": "2", "stem_mix": {"music": {"gain_db": -6.0}}}],
         )
+        s.add_all([rev_plain, rev_mix1, rev_mix2])
+        s.commit()
+
         k_plain = renders.key_of(s, rev_plain)
         k_mix1 = renders.key_of(s, rev_mix1)
         k_mix2 = renders.key_of(s, rev_mix2)
         assert len({k_plain, k_mix1, k_mix2}) == 3
 
+        # renders.make() raises cleanly if strata-python lacks AudioStem
+        r_row = Render(reel_id=reel.id, revision_id=rev_mix1.id, key=k_mix1)
+        s.add(r_row)
+        s.commit()
+        monkeypatch.delattr(render, "AudioStem", raising=False)
+        with pytest.raises(RuntimeError, match="AudioStem"):
+            renders.make(s, r_row)
+
+        # renders.make() passes AudioStem objects to render.Cut and scrubs stem paths in manifest
+        @dataclass(frozen=True)
+        class FakeAudioStem:
+            path: str
+            gain_db: float = 0.0
+            mute: bool = False
+
+        @dataclass(frozen=True)
+        class FakeCut:
+            path: str
+            span: Any
+            gain_db: float = 0.0
+            audio_stems: tuple[FakeAudioStem, ...] = ()
+
+        captured: list[Any] = []
+
+        def fake_render(cuts, target, *, output, progress=None, timeout=None):
+            captured.extend(cuts)
+            with open(target, "wb") as f:
+                f.write(b"mp4")
+            return render.Rendered(
+                probe=answer(TAPE),
+                frames=50,
+                duration=Fraction(2, 1),
+                rate=mediatime.Rate(Fraction(25)),
+                width=320,
+                height=240,
+                command=["ffmpeg", "-i", cuts[0].path, "-i", cuts[0].audio_stems[0].path, str(target)],
+                ffmpeg="test",
+                sha256="0" * 64,
+                bytes=3,
+                cuts=[
+                    {
+                        "path": cuts[0].path,
+                        "audio_stems": [
+                            {"path": st.path, "gain_db": st.gain_db, "mute": st.mute} for st in cuts[0].audio_stems
+                        ],
+                    }
+                ],
+                output=output.to_json(),
+            )
+
+        monkeypatch.setattr(render, "AudioStem", FakeAudioStem, raising=False)
+        monkeypatch.setattr(render, "Cut", FakeCut)
+        monkeypatch.setattr(render, "render", fake_render)
+        made_row = renders.make(s, r_row)
+        assert made_row.manifest is not None
+        assert len(captured) == 1
+        assert len(captured[0].audio_stems) == 5
+        assert made_row.manifest["cuts"][0]["path"] == f"source:{src.id}"
+        assert all(st["path"].startswith(f"stem:{src.id}:") for st in made_row.manifest["cuts"][0]["audio_stems"])
+        assert any(a.startswith(f"stem:{src.id}:") for a in made_row.manifest["command"])
+
 
 def test_stems_errors_and_overlap_fallback(engine, tmp_path, monkeypatch):
-    if not shutil.which("ffmpeg"):
-        pytest.skip("ffmpeg not installed")
-
+    _patch_audio_io(monkeypatch)
     src = _added(engine, tmp_path)
     with Session(engine) as s:
         assert stems.current(s, src) is None
@@ -217,7 +287,7 @@ def test_stems_errors_and_overlap_fallback(engine, tmp_path, monkeypatch):
         src.sha256 = "ab" * 32
 
         # Decompose (including one unreadable stem path) then test overlap fallback & separate_overlaps=False
-        speech_src = _make_flac(str(tmp_path / "sp.flac"), 440, duration=2.0)
+        speech_src = _make_fake_pcm_file(str(tmp_path / "sp.flac"), 440, duration=2.0)
         monkeypatch.setattr(sm, "role_settings", lambda role: None)
         monkeypatch.setattr(
             sm,
@@ -248,3 +318,25 @@ def test_stems_errors_and_overlap_fallback(engine, tmp_path, monkeypatch):
         os.remove(stems.stem_paths(res)["speech"])
         with pytest.raises(ValueError, match="no speech stem"):
             stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 1.0, "S1")])
+
+
+def test_ffmpeg_pcm_pipe_helpers(tmp_path, monkeypatch):
+    import subprocess
+
+    sample_buf = array.array("f", [0.25, -0.5, 0.75])
+    out_file = str(tmp_path / "out.flac")
+
+    def fake_run(cmd, *, input=None, check=False, capture_output=False):
+        if "pipe:1" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=sample_buf.tobytes(), stderr=b"")
+        tmp_out = cmd[-1]
+        with open(tmp_out, "wb") as f:
+            f.write(input or b"")
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(media, "tool", lambda name: name)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    got = stems._read_f32_mono("in.flac")  # pyright: ignore[reportPrivateUsage]
+    assert list(got) == pytest.approx([0.25, -0.5, 0.75])
+    stems._write_flac_mono(got, out_file)  # pyright: ignore[reportPrivateUsage]
+    assert os.path.isfile(out_file)
