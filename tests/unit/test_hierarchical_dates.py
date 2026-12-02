@@ -83,7 +83,16 @@ def _seed_tape(engine: Engine, tmp_path) -> Source:
             prov,
             inputs=[src.sha256],
             parameters={"shots": sh.cache_key},
-            payload={"width": 640, "height": 480, "fps": 25.0, "tracks": [], "together": []},
+            payload={
+                "width": 640,
+                "height": 480,
+                "fps": 25.0,
+                "tracks": [
+                    {"id": "t1", "shot": 0, "start": 0.0, "end": 5.0, "faces": 10, "stills": [1.0]},
+                    {"id": "t2", "shot": 1, "start": 10.0, "end": 15.0, "faces": 10, "stills": [11.0]},
+                ],
+                "together": [],
+            },
         )
         results.record(
             s,
@@ -237,3 +246,36 @@ def test_cast_ages_and_missing_dob_flagging(engine, tmp_path, monkeypatch):
     # Chapter 2 (1991): Tom age 8
     ch1 = {p["id"]: p for p in body["by_chapter"]["1"]}
     assert ch1[1]["age_years"] == 8.0
+
+
+def test_cut_level_date_applies_only_to_people_in_that_shot(engine, tmp_path, monkeypatch):
+    src = _seed_tape(engine, tmp_path)
+    client = TestClient(create_app(run_jobs="off"))
+
+    # Video = Christmas 1989; Shot 1 (Ella's shot only, still inside scene 0) = Christmas 1999
+    client.put(f"/api/sources/{src.id}/capture-date", json={"date": "1989-12-25", "precision": "day"})
+    client.put(f"/api/sources/{src.id}/shots/1/capture-date", json={"date": "1999-12-25", "precision": "day"})
+
+    class _FakeIdent:
+        def __init__(self, pid: int, name: str, birth_date: str):
+            self.id = pid
+            self.name = name
+            self.fields = {"birth_date": birth_date}
+
+    monkeypatch.setattr(people, "decisions", lambda *_a, **_kw: {101: (1, "confirmed"), 102: (2, "confirmed")})
+    monkeypatch.setattr(people, "skipped", lambda *_a, **_kw: set())
+    monkeypatch.setattr(
+        people.fs,
+        "identity",
+        lambda pid, **_kw: _FakeIdent(1, "Tom", "1983-12-25") if pid == 1 else _FakeIdent(2, "Ella", "1985-12-25"),
+    )
+
+    resp = client.get(f"/api/sources/{src.id}/cast-ages")
+    assert resp.status_code == 200
+    by_id = {p["id"]: p for p in resp.json()["people"]}
+    # Tom only has a track in shot 0 (1989 -> age 6.0), NOT shot 1 (1999 -> would be 16.0)
+    assert by_id[1]["min_age_years"] == 6.0
+    assert by_id[1]["max_age_years"] == 6.0
+    # Ella has a track in shot 1 (1999 -> age 14.0) as well as scene 0 (1989 -> age 4.0)
+    assert by_id[2]["min_age_years"] == 4.0
+    assert by_id[2]["max_age_years"] == 14.0

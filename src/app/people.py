@@ -1089,20 +1089,22 @@ def cast_ages(db: Session, source: Source) -> CastAges:
                 )
             by_chapter[str(ci)] = entries_ch
 
-    # Per-cut (shot) dates: include cut-level date overrides for every shot a named person appears in
+    # Per-cut (shot) dates: restrict each cut-level date override to people with a named track in that shot
     by_shot = dates.effective_by_shot(db, source)
-    if grouped_scenes is not None and by_shot:
-        for si, sc in enumerate(grouped_scenes.payload["scenes"]):
-            sc_pids = scene_people_ids.get(si, [])
-            sc_shots: list[Any] = list(sc.get("shots") or [])
-            for sh_idx in sc_shots:
-                eff_cut = by_shot.get(int(sh_idx))
-                if eff_cut is None or eff_cut.inherited_from != "cut":
-                    continue
-                for pid in sc_pids:
-                    y_cut, _ = _age_at_effective(dob_by_id[pid], eff_cut)
-                    if y_cut is not None:
-                        ages_seen[pid].append(y_cut)
+    tracks_res = current_tracks(db, source)
+    if tracks_res is not None and by_shot:
+        pids_by_shot: dict[int, set[int]] = {}
+        for tr in tracks_res.payload.get("tracks", []):
+            pid = state.person.get(str(tr["id"]))
+            if pid is not None and pid in name_by_id:
+                pids_by_shot.setdefault(int(tr["shot"]), set()).add(pid)
+        for sh_idx, eff_cut in by_shot.items():
+            if eff_cut is None or eff_cut.inherited_from != "cut":
+                continue
+            for pid in sorted(pids_by_shot.get(sh_idx, ())):
+                y_cut, _ = _age_at_effective(dob_by_id[pid], eff_cut)
+                if y_cut is not None:
+                    ages_seen[pid].append(y_cut)
 
     # Tape-level summary + missing DOB list
     missing: list[MissingDob] = []

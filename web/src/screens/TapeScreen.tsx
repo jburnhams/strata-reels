@@ -409,6 +409,7 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
     const shown = (d: Scenes) => {
       queryClient.setQueryData(keys.scenes(source.id), d)
       void queryClient.invalidateQueries({ queryKey: keys.castAges(source.id) })
+      void queryClient.invalidateQueries({ queryKey: keys.castReferencePacks(source.id) })
       poll()
     }
     const dateJson = (v: PartialDateValue) => ({ date: v?.date ?? null, precision: v?.precision ?? null })
