@@ -314,6 +314,8 @@ def build_speaker_stems(
     if speech_path is None:
         raise ValueError("audio-stems result has no speech stem")
 
+    stems_cache_key = stems_result.cache_key
+    source_name = source.name
     norm_turns = [[round(float(s), 3), round(float(e), 3), str(spk)] for s, e, spk in turns]
     sep_now = sm.role_settings(SPEECH_SEP_ROLE) if separate_overlaps else None
     emb_now = sm.role_settings(SPEAKER_EMB_ROLE) if separate_overlaps else None
@@ -340,7 +342,7 @@ def build_speaker_stems(
         if separate_overlaps
         else results.Provenance(role=SPEAKER_STEMS_KIND)
     )
-    cache_key = results.cache_key(SPEAKER_STEMS_KIND, [stems_result.cache_key], provenance, params)
+    cache_key = results.cache_key(SPEAKER_STEMS_KIND, [stems_cache_key], provenance, params)
     existing = results.find(db, cache_key)
     if existing is not None and os.path.isdir(derived.path_of(existing)):
         existing_tracks = cast("dict[str, Any]", existing.payload.get("speaker_tracks") or {})
@@ -348,18 +350,15 @@ def build_speaker_stems(
         if existing_tracks and all(str(k) in existing_paths for k in existing_tracks):
             return existing, False
 
+    # Release the DB transaction before audio decoding, remote overlap separation, and FLAC encoding.
+    results.release(db)
+
     speech = _read_f32_mono(speech_path, sample_rate=SAMPLE_RATE)
     total = len(speech)
     speakers_seen = list(dict.fromkeys(spk for _, _, spk in turns))
-    buffers: dict[str, array.array[float]] = {spk: array.array("f", [0.0]) * total for spk in speakers_seen}
 
-    # 1. Copy each speaker's turns from the isolated speech stem with cosine fades
-    for start, end, spk in turns:
-        s_i = max(0, min(total, round(start * SAMPLE_RATE)))
-        e_i = max(s_i, min(total, round(end * SAMPLE_RATE)))
-        _apply_faded_slice(buffers[spk], speech, s_i, e_i, src_offset=s_i)
-
-    # 2. Separate 2-speaker overlap spans only when permutation can be resolved via both speakers' solo references
+    # Resolve 2-speaker overlap spans once into per-speaker short clip paths (bounded memory; no full-tape copies).
+    overlap_for_speaker: dict[str, list[tuple[float, float, str]]] = {spk: [] for spk in speakers_seen}
     if separate_overlaps:
         solo_refs = {spk: _longest_solo_turn(turns, spk) for spk in speakers_seen}
         for ov_s, ov_e, spk_a, spk_b in _overlap_spans(turns):
@@ -392,22 +391,35 @@ def build_speaker_stems(
                 direct = _cosine(raw_embs[0], raw_embs[2]) + _cosine(raw_embs[1], raw_embs[3])
                 swapped = _cosine(raw_embs[0], raw_embs[3]) + _cosine(raw_embs[1], raw_embs[2])
                 idx_a, idx_b = (1, 0) if swapped > direct else (0, 1)
-                buf_a = _read_f32_mono(src_paths[idx_a], sample_rate=SAMPLE_RATE)
-                buf_b = _read_f32_mono(src_paths[idx_b], sample_rate=SAMPLE_RATE)
-                s_i = max(0, min(total, round(ov_s * SAMPLE_RATE)))
-                e_i = max(s_i, min(total, round(ov_e * SAMPLE_RATE)))
-                _apply_faded_slice(buffers[spk_a], buf_a, s_i, e_i, src_offset=0)
-                _apply_faded_slice(buffers[spk_b], buf_b, s_i, e_i, src_offset=0)
+                overlap_for_speaker[spk_a].append((ov_s, ov_e, src_paths[idx_a]))
+                overlap_for_speaker[spk_b].append((ov_s, ov_e, src_paths[idx_b]))
             except (sm.Unavailable, sm.JobFailed, OSError, subprocess.SubprocessError) as e:
                 log.warning(
-                    "%s: overlap separation [%.2f, %.2f] fell back to time-masking: %s", source.name, ov_s, ov_e, e
+                    "%s: overlap separation [%.2f, %.2f] fell back to time-masking: %s", source_name, ov_s, ov_e, e
                 )
 
     rel = _folder(cache_key, "speaker-stems")
     folder = os.path.join(settings.SETTINGS.home(), rel)
     os.makedirs(folder, exist_ok=True)
     speaker_tracks: dict[str, str] = {}
-    for spk, buf in buffers.items():
+    # Build and write one speaker buffer at a time so peak memory is O(tape_len), independent of speaker count.
+    for spk in speakers_seen:
+        buf = array.array("f", [0.0]) * total
+        for start, end, turn_spk in turns:
+            if turn_spk != spk:
+                continue
+            s_i = max(0, min(total, round(start * SAMPLE_RATE)))
+            e_i = max(s_i, min(total, round(end * SAMPLE_RATE)))
+            _apply_faded_slice(buf, speech, s_i, e_i, src_offset=s_i)
+        for ov_s, ov_e, ov_path in overlap_for_speaker[spk]:
+            try:
+                ov_buf = _read_f32_mono(ov_path, sample_rate=SAMPLE_RATE)
+            except (OSError, subprocess.SubprocessError) as e:
+                log.warning("%s: overlap clip %s unreadable (%s); keeping time-masking", source_name, ov_path, e)
+                continue
+            s_i = max(0, min(total, round(ov_s * SAMPLE_RATE)))
+            e_i = max(s_i, min(total, round(ov_e * SAMPLE_RATE)))
+            _apply_faded_slice(buf, ov_buf, s_i, e_i, src_offset=0)
         fname = f"speaker_{spk}.flac"
         _write_flac_mono(buf, os.path.join(folder, fname), sample_rate=SAMPLE_RATE)
         speaker_tracks[f"speaker:{spk}"] = fname
@@ -417,7 +429,7 @@ def build_speaker_stems(
         source,
         SPEAKER_STEMS_KIND,
         provenance,
-        inputs=[stems_result.cache_key],
+        inputs=[stems_cache_key],
         parameters=params,
         payload={"speaker_tracks": speaker_tracks, "sample_rate": SAMPLE_RATE},
         file=rel,
