@@ -69,8 +69,12 @@ def _utc(t: datetime.datetime) -> datetime.datetime:
 
 
 def key_of(db: Session, rev: Revision) -> str:
-    """hash(clips, sources' SHA-256, recipe, output): two revisions with the same clips share a render."""
+    """hash(clips, sources' SHA-256, stem mix + stem cache keys, recipe, output): two revisions with the same clips
+    share a render."""
+    from app import stems
+
     shas: dict[str, str] = {}
+    cuts: list[Any] = []
     for c in rev.clips:
         source = db.get(Source, int(c["source_id"]))
         if source is None or source.sha256 is None:
@@ -78,8 +82,14 @@ def key_of(db: Session, rev: Revision) -> str:
                 f"a clip's tape (source {c['source_id']}) is not hashed yet: render it after the hash step"
             )
         shas[str(source.id)] = source.sha256
-    cuts = [[c["source_id"], c["start"], c["end"], c.get("gain_db", 0.0)] for c in rev.clips]
-    body = {"cuts": cuts, "sources": shas, "recipe": render.RECIPE, "output": OUTPUT.to_json()}
+        mix = c.get("stem_mix")
+        if mix:
+            skey, resolved = stems.resolve_clip_stems(db, source, mix)
+            mix_norm = [[s["name"], s["gain_db"], s["mute"]] for s in resolved]
+            cuts.append([c["source_id"], c["start"], c["end"], c.get("gain_db", 0.0), skey, mix_norm])
+        else:
+            cuts.append([c["source_id"], c["start"], c["end"], c.get("gain_db", 0.0)])
+    body: dict[str, Any] = {"cuts": cuts, "sources": shas, "recipe": render.RECIPE, "output": OUTPUT.to_json()}
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
@@ -199,7 +209,7 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
     rev = db.get(Revision, r.revision_id)
     if rev is None:
         raise KeyError(f"render {r.id}'s revision {r.revision_id} is gone")
-    from app import jobs  # the job module imports this one for its handler
+    from app import jobs, stems  # the job module imports this one for its handler
 
     sources: dict[int, Source] = {}
     for c in rev.clips:
@@ -210,14 +220,33 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
                 raise KeyError(f"source {sid} is gone")
             jobs.same_footage(s.path, s.fingerprint)
             sources[sid] = s
-    cuts = [
-        render.Cut(
-            sources[int(c["source_id"])].path,
-            mediatime.Span.of(c["start"], c["end"]),
-            gain_db=float(c.get("gain_db", 0.0)),
+    if any(c.get("stem_mix") for c in rev.clips) and key_of(db, rev) != r.key:
+        raise ValueError(
+            f"render {r.id}'s audio stems changed since it was queued (expected key {r.key[:12]}); request a new render"
         )
-        for c in rev.clips
-    ]
+    stem_labels: dict[str, str] = {}
+    cuts: list[render.Cut] = []
+    audio_stem_cls = getattr(render, "AudioStem", None)
+    for c in rev.clips:
+        src = sources[int(c["source_id"])]
+        mix = c.get("stem_mix")
+        if mix:
+            if audio_stem_cls is None:
+                raise RuntimeError("stem_mix rendering requires strata-python with render.AudioStem")
+            _, resolved = stems.resolve_clip_stems(db, src, mix)
+            for st in resolved:
+                stem_labels[st["path"]] = f"stem:{src.id}:{st['name']}"
+            audio_stems = tuple(audio_stem_cls(st["path"], gain_db=st["gain_db"], mute=st["mute"]) for st in resolved)
+            cut_kwargs: dict[str, Any] = {"gain_db": float(c.get("gain_db", 0.0)), "audio_stems": audio_stems}
+            cuts.append(render.Cut(src.path, mediatime.Span.of(c["start"], c["end"]), **cut_kwargs))
+        else:
+            cuts.append(
+                render.Cut(
+                    src.path,
+                    mediatime.Span.of(c["start"], c["end"]),
+                    gain_db=float(c.get("gain_db", 0.0)),
+                )
+            )
     total = float(sum((mediatime.rational(c["end"]) - mediatime.rational(c["start"]) for c in rev.clips), Fraction(0)))
     rel = os.path.join(folder(r.key), "reel.mp4")
     home = settings.SETTINGS.home()
@@ -246,10 +275,12 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
         },
         **made.manifest(),
     }
-    # Paths on this machine stay out of what is shown: the command names each source by its id.
-    manifest["command"] = [_shown(a, sources, target) for a in manifest["command"]]
+    # Paths on this machine stay out of what is shown: the command names each source and stem by its id.
+    manifest["command"] = [_shown(a, sources, target, stem_labels) for a in manifest["command"]]
     for cut in manifest["cuts"]:
-        cut["path"] = _shown(cut["path"], sources, target)
+        cut["path"] = _shown(cut["path"], sources, target, stem_labels)
+        for st in cut.get("audio_stems") or ():
+            st["path"] = _shown(st["path"], sources, target, stem_labels)
     files.write_json_atomic(os.path.join(home, folder(r.key), "manifest.json"), manifest)
     r.file, r.sha256, r.bytes, r.manifest = rel, made.sha256, made.bytes, manifest
     r.finished = datetime.datetime.now(datetime.UTC)
@@ -257,9 +288,11 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
     return r
 
 
-def _shown(arg: str, sources: dict[int, Source], target: str) -> str:
+def _shown(arg: str, sources: dict[int, Source], target: str, stem_labels: dict[str, str] | None = None) -> str:
     if arg == target:
         return "reel.mp4"
+    if stem_labels and arg in stem_labels:
+        return stem_labels[arg]
     for s in sources.values():
         if arg == s.path:
             return f"source:{s.id}"

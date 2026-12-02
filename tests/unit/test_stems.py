@@ -1,0 +1,378 @@
+"""Unit tests for Stage 4C audio decomposition, append-only speaker stems, speaker identification,
+and multi-track stem-mix rendering (`app/stems.py` and `app/renders.py`)."""
+
+from __future__ import annotations
+
+import array
+import math
+import os
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Any
+
+import pytest
+from probes import TAPE, answer
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+from strata_python import mediatime, render
+from strata_python.clients import models as sm
+
+from app import jobs, renders, sources, stems
+from app.models import Reel, Render, Revision, Source
+
+
+@pytest.fixture
+def engine(db_env: str) -> Engine:
+    return jobs._records()  # pyright: ignore[reportPrivateUsage]
+
+
+def _make_fake_pcm_file(path: str, freq: float, duration: float = 3.0, sr: int = stems.SAMPLE_RATE) -> str:
+    n = round(duration * sr)
+    buf = array.array("f", (0.25 * math.sin(2.0 * math.pi * freq * i / sr) for i in range(n)))
+    with open(path, "wb") as f:
+        f.write(buf.tobytes())
+    return path
+
+
+def _patch_audio_io(monkeypatch) -> None:
+    """Stand in for ffmpeg float32le pipes on unit runners without ffmpeg (real ffmpeg is tested in
+    tests/integration/test_stems_ffmpeg.py)."""
+
+    def read_f32(path: str, *, sample_rate: int = stems.SAMPLE_RATE) -> array.array[float]:
+        buf = array.array("f")
+        with open(path, "rb") as f:
+            buf.frombytes(f.read())
+        return buf
+
+    def write_f32(samples: array.array[float], out_path: str, *, sample_rate: int = stems.SAMPLE_RATE) -> None:
+        with open(out_path, "wb") as f:
+            f.write(samples.tobytes())
+
+    monkeypatch.setattr(stems, "_read_f32_mono", read_f32)
+    monkeypatch.setattr(stems, "_write_flac_mono", write_f32)
+
+
+def _added(engine: Engine, tmp_path) -> Source:
+    f = tmp_path / "tape.mkv"
+    f.write_bytes(b"tape" * 500)
+    with Session(engine, expire_on_commit=False) as s:
+        src, _ = sources.add(s, str(f), probe=answer(TAPE))
+        src.sha256 = "ab" * 32
+        s.commit()
+    return src
+
+
+def _rev(reel_id: int, key: str, clips: list[dict[str, Any]]) -> Revision:
+    return Revision(
+        reel_id=reel_id,
+        key=key,
+        base_id=None,
+        author="human",
+        planner=None,
+        inputs={},
+        clips=clips,
+        conflicts=[],
+        target=60.0,
+        duration="2",
+    )
+
+
+def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, monkeypatch):
+    _patch_audio_io(monkeypatch)
+    src = _added(engine, tmp_path)
+    out_dir = tmp_path / "service_out"
+    out_dir.mkdir()
+    speech_src = _make_fake_pcm_file(str(out_dir / "speech.flac"), 440, duration=3.0)
+    music_src = _make_fake_pcm_file(str(out_dir / "music.flac"), 220, duration=3.0)
+    sfx_src = _make_fake_pcm_file(str(out_dir / "sfx.flac"), 880, duration=3.0)
+    res_src = _make_fake_pcm_file(str(out_dir / "residual.flac"), 110, duration=3.0)
+    sep0 = _make_fake_pcm_file(str(out_dir / "sep0.flac"), 660, duration=0.8)
+    sep1 = _make_fake_pcm_file(str(out_dir / "sep1.flac"), 330, duration=0.8)
+
+    monkeypatch.setattr(sm, "role_settings", lambda role: None)
+
+    def fake_run_with_prov(role, params, app, priority="normal", model=None, timeout=None):
+        assert role == "separate-audio"
+        return (
+            {
+                "stems": {"speech": speech_src, "music": music_src, "sfx": sfx_src, "residual": res_src},
+                "levels_db": {"mix": -14.0, "speech": -16.0, "music": -20.0, "sfx": -24.0, "residual": -48.0},
+                "duration": 3.0,
+                "sample_rate": 48000,
+            },
+            sm.Provenance(model="bandit-v2-multi", options={}, settings_hash="h1", job_id=1),
+        )
+
+    monkeypatch.setattr(sm, "run_with_provenance", fake_run_with_prov)
+
+    with Session(engine) as s:
+        res, is_new = stems.decompose(s, src)
+        assert is_new
+        assert res.kind == "audio-stems"
+        assert res.model == "bandit-v2-multi"
+        paths = stems.stem_paths(res)
+        assert set(paths) == {"speech", "music", "sfx", "residual"}
+        assert all(os.path.isfile(p) for p in paths.values())
+
+        # Build append-only speaker-stems Result with 2-speaker overlap [1.0, 1.8] where sep0~S2, sep1~S1 (swapped!)
+        monkeypatch.setattr(
+            sm,
+            "run",
+            lambda role, params, app, **kw: {"sources": [sep0, sep1]} if role == "separate-speech" else {},
+        )
+        monkeypatch.setattr(
+            sm,
+            "speaker_embeddings",
+            lambda items, app, **kw: {
+                "embeddings": [
+                    [0.0, 1.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                ]
+            },
+        )
+        turns = [(0.0, 1.8, "S1"), (1.0, 3.0, "S2")]
+        spk_res, spk_new = stems.build_speaker_stems(s, src, stems_result=res, turns=turns)
+        assert spk_new
+        assert spk_res.kind == "speaker-stems"
+        assert spk_res.id != res.id
+        # Re-running with the exact same turns hits cache
+        spk_res_cached, spk_new_cached = stems.build_speaker_stems(s, src, stems_result=res, turns=turns)
+        assert not spk_new_cached
+        assert spk_res_cached.id == spk_res.id
+        spk_paths = stems.stem_paths(spk_res)
+        assert set(spk_paths) == {"speaker:S1", "speaker:S2"}
+        assert all(os.path.isfile(p) for p in spk_paths.values())
+
+        # Identify speakers against shared voice store
+        http_calls: list[tuple[str, str, Any]] = []
+
+        def fake_request(method: str, path: str, body: Any = None, **_kw: Any) -> dict[str, Any]:
+            http_calls.append((method, path, body))
+            if path == "/api/voices/identify":
+                return {"matches": [{"identity_id": 7, "name": "Alice", "similarity": 0.88, "clips": 3}]}
+            if path == "/api/voices/clips":
+                return {"id": 42}
+            if path == "/api/voices/assign":
+                return {"batch": 9}
+            raise AssertionError(path)
+
+        monkeypatch.setattr(sm, "request", fake_request)
+        suggestions = stems.identify_speakers(s, src, speaker_stems_result=spk_res)
+        assert suggestions["S1"][0]["identity_id"] == 7
+        assert suggestions["S2"][0]["name"] == "Alice"
+
+        # Confirm speaker identity -> records Override + indexes/assigns in shared voice store
+        stems.confirm_speaker(s, src, speaker_label="S1", identity_id=7, name="Alice", speaker_stems_result=spk_res)
+        stems.confirm_speaker(s, src, speaker_label="S2", identity_id=8, name="Bob", speaker_stems_result=spk_res)
+        ident_map = stems.speaker_identities(s, src)
+        assert ident_map == {
+            "S1": {"identity_id": 7, "name": "Alice"},
+            "S2": {"identity_id": 8, "name": "Bob"},
+        }
+        assert any(p == "/api/voices/clips" and b["source_kind"] == "separated" for _, p, b in http_calls)
+        assert any(p == "/api/voices/assign" and b["identity_id"] == 7 for _, p, b in http_calls)
+
+        # Cached decompose returns existing result without re-running
+        monkeypatch.setattr(
+            sm,
+            "role_settings",
+            lambda role: type("RS", (), {"model": "bandit-v2-multi", "settings_hash": "h1"})(),
+        )
+        res_cached, is_new_cached = stems.decompose(s, src)
+        assert not is_new_cached
+        assert res_cached.id == res.id
+
+        # Resolve clip stems & verify renders.key_of changes on stem_mix AND on rebuilt speaker-stems
+        skey, resolved = stems.resolve_clip_stems(s, src, {"music": {"gain_db": -6.0}, "sfx": {"mute": True}})
+        assert skey == f"{res.cache_key}+{spk_res.cache_key}"
+        by_name = {r["name"]: r for r in resolved}
+        assert set(by_name) == {"speaker:S1", "speaker:S2", "music", "sfx", "residual"}
+        assert by_name["music"]["gain_db"] == -6.0
+        assert by_name["sfx"]["mute"] is True
+        assert by_name["speaker:S1"]["gain_db"] == 0.0
+
+        reel = Reel(source_id=src.id, name="Test", target="60")
+        s.add(reel)
+        s.flush()
+        rev_plain = _rev(reel.id, "r1", [{"id": "c1", "source_id": src.id, "start": "0", "end": "2"}])
+        rev_mix1 = _rev(
+            reel.id,
+            "r2",
+            [{"id": "c1", "source_id": src.id, "start": "0", "end": "2", "stem_mix": {"music": {"mute": True}}}],
+        )
+        rev_mix2 = _rev(
+            reel.id,
+            "r3",
+            [{"id": "c1", "source_id": src.id, "start": "0", "end": "2", "stem_mix": {"music": {"gain_db": -6.0}}}],
+        )
+        s.add_all([rev_plain, rev_mix1, rev_mix2])
+        s.commit()
+
+        k_plain = renders.key_of(s, rev_plain)
+        k_mix1 = renders.key_of(s, rev_mix1)
+        k_mix2 = renders.key_of(s, rev_mix2)
+        assert len({k_plain, k_mix1, k_mix2}) == 3
+
+        # Rebuilding speaker stems with corrected turns creates a new Result and invalidates renders.key_of
+        spk_res2, spk_new2 = stems.build_speaker_stems(
+            s, src, stems_result=res, turns=[(0.0, 1.5, "S1"), (1.2, 3.0, "S2")], separate_overlaps=False
+        )
+        assert spk_new2
+        assert spk_res2.cache_key != spk_res.cache_key
+        assert renders.key_of(s, rev_mix1) != k_mix1
+
+        # renders.make() refuses if stems changed after the render row was queued
+        r_stale = Render(reel_id=reel.id, revision_id=rev_mix1.id, key=k_mix1)
+        s.add(r_stale)
+        s.commit()
+        with pytest.raises(ValueError, match="audio stems changed"):
+            renders.make(s, r_stale)
+
+        # renders.make() raises cleanly if strata-python lacks AudioStem
+        r_row = Render(reel_id=reel.id, revision_id=rev_mix1.id, key=renders.key_of(s, rev_mix1))
+        s.add(r_row)
+        s.commit()
+        monkeypatch.delattr(render, "AudioStem", raising=False)
+        with pytest.raises(RuntimeError, match="AudioStem"):
+            renders.make(s, r_row)
+
+        # renders.make() passes AudioStem objects to render.Cut and scrubs stem paths in manifest
+        @dataclass(frozen=True)
+        class FakeAudioStem:
+            path: str
+            gain_db: float = 0.0
+            mute: bool = False
+
+        @dataclass(frozen=True)
+        class FakeCut:
+            path: str
+            span: Any
+            gain_db: float = 0.0
+            audio_stems: tuple[FakeAudioStem, ...] = ()
+
+        captured: list[Any] = []
+
+        def fake_render(cuts, target, *, output, progress=None, timeout=None):
+            captured.extend(cuts)
+            with open(target, "wb") as f:
+                f.write(b"mp4")
+            return render.Rendered(
+                probe=answer(TAPE),
+                frames=50,
+                duration=Fraction(2, 1),
+                rate=mediatime.Rate(Fraction(25)),
+                width=320,
+                height=240,
+                command=["ffmpeg", "-i", cuts[0].path, "-i", cuts[0].audio_stems[0].path, str(target)],
+                ffmpeg="test",
+                sha256="0" * 64,
+                bytes=3,
+                cuts=[
+                    {
+                        "path": cuts[0].path,
+                        "audio_stems": [
+                            {"path": st.path, "gain_db": st.gain_db, "mute": st.mute} for st in cuts[0].audio_stems
+                        ],
+                    }
+                ],
+                output=output.to_json(),
+            )
+
+        monkeypatch.setattr(render, "AudioStem", FakeAudioStem, raising=False)
+        monkeypatch.setattr(render, "Cut", FakeCut)
+        monkeypatch.setattr(render, "render", fake_render)
+        made_row = renders.make(s, r_row)
+        assert made_row.manifest is not None
+        assert len(captured) == 1
+        assert len(captured[0].audio_stems) == 5
+        assert made_row.manifest["cuts"][0]["path"] == f"source:{src.id}"
+        assert all(st["path"].startswith(f"stem:{src.id}:") for st in made_row.manifest["cuts"][0]["audio_stems"])
+        assert any(a.startswith(f"stem:{src.id}:") for a in made_row.manifest["command"])
+
+
+def test_stems_errors_completeness_and_overlap_fallback(engine, tmp_path, monkeypatch):
+    _patch_audio_io(monkeypatch)
+    src = _added(engine, tmp_path)
+    with Session(engine) as s:
+        assert stems.current(s, src) is None
+        assert stems.current_speaker_stems(s, src) is None
+        assert stems.identify_speakers(s, src) == {}
+        assert stems.speaker_identities(s, src) == {}
+        with pytest.raises(ValueError, match="no audio stems"):
+            stems.resolve_clip_stems(s, src, {"music": {"mute": True}})
+
+        # Unhashed source refused
+        src.sha256 = None
+        with pytest.raises(ValueError, match="no content hash"):
+            stems.decompose(s, src)
+        src.sha256 = "ab" * 32
+
+        # Incomplete separate-audio answer refused (never cached with missing stems)
+        speech_src = _make_fake_pcm_file(str(tmp_path / "sp.flac"), 440, duration=2.0)
+        music_src = _make_fake_pcm_file(str(tmp_path / "mu.flac"), 220, duration=2.0)
+        sfx_src = _make_fake_pcm_file(str(tmp_path / "sx.flac"), 880, duration=2.0)
+        res_src = _make_fake_pcm_file(str(tmp_path / "rs.flac"), 110, duration=2.0)
+        monkeypatch.setattr(sm, "role_settings", lambda role: None)
+        monkeypatch.setattr(
+            sm,
+            "run_with_provenance",
+            lambda *a, **kw: (
+                {"stems": {"speech": speech_src}, "duration": 2.0, "sample_rate": 48000},
+                sm.Provenance(model="bandit-v2-multi", options={}, settings_hash="h1", job_id=2),
+            ),
+        )
+        with pytest.raises(ValueError, match="missing stems"):
+            stems.decompose(s, src)
+
+        # Complete decompose succeeds
+        monkeypatch.setattr(
+            sm,
+            "run_with_provenance",
+            lambda *a, **kw: (
+                {
+                    "stems": {"speech": speech_src, "music": music_src, "sfx": sfx_src, "residual": res_src},
+                    "duration": 2.0,
+                    "sample_rate": 48000,
+                },
+                sm.Provenance(model="bandit-v2-multi", options={}, settings_hash="h1", job_id=3),
+            ),
+        )
+        res, _ = stems.decompose(s, src)
+
+        # Overlap without solo refs for both speakers skips separation (preserves time-masking)
+        sep_called = []
+        monkeypatch.setattr(sm, "run", lambda *a, **kw: sep_called.append(1) or {})
+        stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 2.0, "S1"), (0.0, 2.0, "S2")])
+        assert sep_called == []
+
+        # Overlap when separate-speech returns != 2 sources or embeddings != 4 preserves time-masking
+        monkeypatch.setattr(sm, "run", lambda *a, **kw: {"sources": [speech_src]})
+        stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 1.3, "S1"), (0.6, 2.0, "S2")])
+        monkeypatch.setattr(sm, "run", lambda *a, **kw: {"sources": [speech_src, music_src]})
+        monkeypatch.setattr(sm, "speaker_embeddings", lambda *a, **kw: {"embeddings": [[1.0]]})
+        stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 1.35, "S1"), (0.6, 2.0, "S2")])
+
+        # Overlap when separate-speech is unavailable falls back to time-masking cleanly
+        monkeypatch.setattr(sm, "run", lambda *a, **kw: (_ for _ in ()).throw(sm.Unavailable("down")))
+        spk_res, _ = stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 1.2, "S1"), (0.5, 2.0, "S2")])
+        assert set(stems.stem_paths(spk_res)) == {"speaker:S1", "speaker:S2"}
+        assert stems._cosine([], []) == 0.0  # pyright: ignore[reportPrivateUsage]
+        assert stems._longest_solo_turn([(0.0, 1.0, "S1"), (1.2, 2.0, "S2")], "S1") == (0.0, 1.0)  # pyright: ignore[reportPrivateUsage]
+        assert (
+            renders._shown("/tmp/a.flac", {src.id: src}, "/tmp/out.mp4", {"/tmp/a.flac": "stem:1:music"})  # pyright: ignore[reportPrivateUsage]
+            == "stem:1:music"
+        )
+        # Resolve without speaker stems uses Stage-1 stems directly, but rejects explicit speaker:* controls
+        os.remove(stems.stem_paths(spk_res)["speaker:S1"])
+        assert stems.current_speaker_stems(s, src) is None
+        with pytest.raises(ValueError, match="unavailable"):
+            stems.resolve_clip_stems(s, src, {"speaker:S1": {"mute": True}})
+        _, base_resolved = stems.resolve_clip_stems(s, src, {"speech": {"gain_db": 1.0}})
+        assert [r["name"] for r in base_resolved] == ["speech", "music", "sfx", "residual"]
+
+        os.remove(stems.stem_paths(res)["speech"])
+        assert stems.current(s, src) is None
+        with pytest.raises(ValueError, match="no speech stem"):
+            stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 1.0, "S1")])
