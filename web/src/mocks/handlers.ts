@@ -178,6 +178,8 @@ export const paths = {
   sceneMark: '/api/sources/:id/shots/:shot/scene-mark',
   chapterTitle: '/api/sources/:id/scenes/:scene/chapter-title',
   people: '/api/sources/:id/people',
+  captureDate: '/api/sources/:id/capture-date',
+  castReferences: '/api/sources/:id/cast-references',
   faceCrop: '/api/files/:signature/face-crops/:id/:face',
   known: '/api/people',
   speakers: '/api/sources/:id/speakers',
@@ -393,6 +395,13 @@ export const handlers = [
     mock.asked.add(found.id)
     return HttpResponse.json(shown(mock.speakers[found.id], revealed(request)), { status: 202 })
   }),
+  http.get(at(paths.captureDate), () => HttpResponse.json(null)),
+  http.put(at(paths.captureDate), async ({ request }) => {
+    const body = (await request.json()) as { date?: string | null; precision?: string | null }
+    if (!body.date) return HttpResponse.json(null)
+    return HttpResponse.json({ date: body.date, precision: body.precision ?? 'year', source: 'human' })
+  }),
+  http.get(at(paths.castReferences), () => HttpResponse.json({ capture_date: null, people: [] })),
   http.get(at(paths.transcript), ({ params }) =>
     Number(params.id) === tapeId
       ? HttpResponse.json(tapeTranscript)

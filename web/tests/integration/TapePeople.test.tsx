@@ -220,4 +220,41 @@ describe('the people on a tape', () => {
     openApp('/sources/5?view=people')
     expect(await within(await group()).findByText('Nobody else is named on any tape yet.')).toBeInTheDocument()
   })
+
+  it('saves a tape capture date and expands restoration references for named cast members', async () => {
+    server.use(
+      http.get('*/api/sources/:id/cast-references', () =>
+        HttpResponse.json({
+          capture_date: { date: '1989-12-25', precision: 'day', source: 'human' },
+          people: [
+            {
+              identity_id: 1,
+              name: 'Grandma Rose',
+              allowed: true,
+              reason: null,
+              references: [{ face_id: 42, image_id: 7, crop: '/api/files/sig/face-crops/5/42', weight: 1 }],
+            },
+            { identity_id: 2, name: null, allowed: false, reason: null, references: [] },
+            { identity_id: 3, name: 'Tom', allowed: false, reason: 'allow_compose is false', references: [] },
+          ],
+        }),
+      ),
+    )
+    const { user } = openApp('/sources/5?view=people')
+    const input = await screen.findByLabelText('Capture date')
+    await user.type(input, '19891225')
+    await user.click(screen.getByRole('button', { name: 'Save date' }))
+    expect(await screen.findByText(/Recorded 1989-12-25/)).toBeInTheDocument()
+
+    // Clearing the date sends null and clears the recorded note
+    await user.clear(input)
+    await user.click(screen.getByRole('button', { name: 'Save date' }))
+    expect(await screen.findByText(/e\.g\. 1989-12-25/)).toBeInTheDocument()
+
+    await user.click(screen.getByText('Restoration references'))
+    expect(await screen.findByText('1 reference')).toBeInTheDocument()
+    expect(screen.getByText('Person 2')).toBeInTheDocument()
+    expect(screen.getByText('Not allowed')).toBeInTheDocument()
+    expect(screen.getByText('allow_compose is false')).toBeInTheDocument()
+  })
 })
