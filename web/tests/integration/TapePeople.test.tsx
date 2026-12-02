@@ -287,4 +287,90 @@ describe('the people on a tape', () => {
     expect(screen.getByText('No DOB')).toBeInTheDocument()
     expect(screen.getByText('Age 64')).toBeInTheDocument()
   })
+
+  it('shows target-age multi-pose reference packs and triggers generation and slot regeneration', async () => {
+    const posted: unknown[] = []
+    const regenerated: string[] = []
+    server.use(
+      http.get('*/api/sources/:id/cast-reference-packs', () =>
+        HttpResponse.json({
+          running: true,
+          people: [
+            {
+              identity_id: 1,
+              name: 'Tom',
+              missing_dob: false,
+              target_ages: [6, 8],
+              missing_ages: [8],
+              packs: [
+                {
+                  id: 'pack_1',
+                  identity_id: 1,
+                  target_age: 6,
+                  gender: null,
+                  pinned: false,
+                  slots: [
+                    {
+                      pose: 'front',
+                      target_yaw: 0,
+                      status: 'done',
+                      image_url: '/api/people/1/reference-packs/pack_1/images/front',
+                      detected_yaw: 0,
+                      error: null,
+                    },
+                    { pose: 'left_30', target_yaw: -30, status: 'queued', image_url: null, detected_yaw: null, error: null },
+                    { pose: 'custom_pose', target_yaw: 15, status: 'failed', image_url: null, detected_yaw: null, error: 'oops' },
+                  ],
+                },
+              ],
+            },
+            { identity_id: 2, name: null, missing_dob: true, target_ages: [], missing_ages: [], packs: [] },
+            { identity_id: 3, name: 'Grandma Rose', missing_dob: false, target_ages: [], missing_ages: [], packs: [] },
+          ],
+        }),
+      ),
+      http.post('*/api/sources/:id/cast-reference-packs', async ({ request }) => {
+        posted.push(await request.json())
+        return HttpResponse.json({ running: true, people: [] })
+      }),
+      http.post('*/api/people/:identityId/reference-packs/:packId/regenerate', async ({ request }) => {
+        const body = (await request.json()) as { pose: string }
+        regenerated.push(body.pose)
+        return HttpResponse.json({ id: 'pack_1', identity_id: 1, target_age: 6, gender: null, pinned: false, slots: [] })
+      }),
+    )
+    const { user } = openApp('/sources/5?view=people')
+    expect(await screen.findByText('Target-age reference photos')).toBeInTheDocument()
+    expect(screen.getByAltText('Tom age 6 Front')).toBeInTheDocument()
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.getByText('custom_pose')).toBeInTheDocument()
+    expect(screen.getByText('No DOB — add birth date in strata-models')).toBeInTheDocument()
+    expect(screen.getByText('Set a capture date to compute target age')).toBeInTheDocument()
+    expect(screen.getByText('Person 2')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Regenerate Tom Front' }))
+    expect(regenerated).toEqual(['front'])
+
+    await user.click(screen.getByRole('button', { name: 'Generate age 8 (5 poses)' }))
+    expect(posted[0]).toEqual({ identity_id: 1, target_age: 8 })
+  })
+
+  it('triggers generate all missing reference packs', async () => {
+    const posted: unknown[] = []
+    server.use(
+      http.get('*/api/sources/:id/cast-reference-packs', () =>
+        HttpResponse.json({
+          running: false,
+          people: [{ identity_id: 1, name: 'Tom', missing_dob: false, target_ages: [6], missing_ages: [6], packs: [] }],
+        }),
+      ),
+      http.post('*/api/sources/:id/cast-reference-packs', async ({ request }) => {
+        posted.push(await request.json())
+        return HttpResponse.json({ running: true, people: [] })
+      }),
+    )
+    const { user } = openApp('/sources/5?view=people')
+    await user.click(await screen.findByRole('button', { name: 'Generate all missing (1)' }))
+    expect(posted).toEqual([{}])
+  })
 })

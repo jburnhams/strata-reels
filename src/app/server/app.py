@@ -172,6 +172,20 @@ class CaptureDateIn(BaseModel):
     precision: str | None = None
 
 
+class GeneratePackIn(BaseModel):
+    """Trigger 5-pose target-age reference pack generation for one person/age, or for all missing cast ages."""
+
+    identity_id: int | None = None
+    target_age: float | None = None
+    gender: str | None = None
+
+
+class RegenerateSlotIn(BaseModel):
+    """Regenerate one pose angle in an existing target-age reference pack."""
+
+    pose: str
+
+
 class ReelIn(BaseModel):
     """A new reel of a tape: its length in seconds, and a name (else the tape's and the length)."""
 
@@ -339,6 +353,25 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.get("/api/sources/{source_id}/cast-ages")
     def get_cast_ages(source_id: int, s: DbSession) -> people.CastAges:
         return people.cast_ages(s, one(s, source_id))
+
+    @app.get("/api/sources/{source_id}/cast-reference-packs")
+    def get_cast_reference_packs(source_id: int, s: DbSession) -> people.CastReferencePacks:
+        return people.cast_reference_packs(s, one(s, source_id))
+
+    @app.post("/api/sources/{source_id}/cast-reference-packs")
+    def post_cast_reference_packs(source_id: int, b: GeneratePackIn, s: DbSession) -> people.CastReferencePacks:
+        return people.generate_cast_reference_packs(
+            s, one(s, source_id), identity_id=b.identity_id, target_age=b.target_age, gender=b.gender
+        )
+
+    @app.post("/api/people/{identity_id}/reference-packs/{pack_id}/regenerate")
+    def post_regenerate_pack_slot(identity_id: int, pack_id: str, b: RegenerateSlotIn) -> people.ReferencePack:
+        return people.regenerate_reference_pack_slot(identity_id, pack_id, pose=b.pose)
+
+    @app.get("/api/people/{identity_id}/reference-packs/{pack_id}/images/{pose}")
+    def get_pack_image(identity_id: int, pack_id: str, pose: str, variant: str = "portrait") -> Response:
+        data, media_type = people.reference_pack_image(identity_id, pack_id, pose, variant=variant)
+        return Response(content=data, media_type=media_type, headers={"Cache-Control": "no-store"})
 
     # Face crops by the signed links the People answer gives (`people.crop_link`): from disk, no database.
     web.add_files(app, people.links(), fill=people.fill_crop)

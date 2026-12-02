@@ -186,6 +186,8 @@ export const paths = {
   captureDate: '/api/sources/:id/capture-date',
   castReferences: '/api/sources/:id/cast-references',
   castAges: '/api/sources/:id/cast-ages',
+  castReferencePacks: '/api/sources/:id/cast-reference-packs',
+  regeneratePackSlot: '/api/people/:identityId/reference-packs/:packId/regenerate',
   faceCrop: '/api/files/:signature/face-crops/:id/:face',
   known: '/api/people',
   speakers: '/api/sources/:id/speakers',
@@ -409,6 +411,18 @@ export const handlers = [
   }),
   http.get(at(paths.castReferences), () => HttpResponse.json({ capture_date: null, people: [] })),
   http.get(at(paths.castAges), () => HttpResponse.json({ missing_dob: [], people: [], by_chapter: {}, by_scene: {} })),
+  http.get(at(paths.castReferencePacks), () => HttpResponse.json({ people: [], running: false })),
+  http.post(at(paths.castReferencePacks), () => HttpResponse.json({ people: [], running: false })),
+  http.post(at(paths.regeneratePackSlot), ({ params }) =>
+    HttpResponse.json({
+      id: String(params.packId),
+      identity_id: Number(params.identityId),
+      target_age: 30,
+      gender: null,
+      pinned: false,
+      slots: [],
+    }),
+  ),
   http.put(at(paths.chapterCaptureDate), async ({ params, request }) => {
     const scene = Number(params.scene)
     const b = (await request.json()) as { date?: string | null; precision?: string | null }

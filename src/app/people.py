@@ -1108,3 +1108,186 @@ def cast_ages(db: Session, source: Source) -> CastAges:
             )
         )
     return CastAges(missing_dob=missing, people=summaries, by_chapter=by_chapter, by_scene=by_scene)
+
+
+class ReferencePackSlot(ApiModel):
+    """One pose angle in a target-age multi-pose reference pack from strata-models."""
+
+    pose: str
+    target_yaw: float | None = None
+    status: str
+    image_url: str | None = None
+    detected_yaw: float | None = None
+    error: str | None = None
+
+
+class ReferencePack(ApiModel):
+    """A 5-angle target-age reference pack for one identity in strata-models."""
+
+    id: str
+    identity_id: int
+    target_age: float
+    gender: str | None = None
+    pinned: bool = False
+    slots: list[ReferencePackSlot]
+
+
+class CastPersonPacks(ApiModel):
+    """Target ages needed on this tape and existing/generating reference packs for one named person."""
+
+    identity_id: int
+    name: str | None = None
+    missing_dob: bool = False
+    target_ages: list[int]
+    missing_ages: list[int]
+    packs: list[ReferencePack]
+
+
+class CastReferencePacks(ApiModel):
+    """Target-age multi-pose reference packs for every named person on this tape."""
+
+    people: list[CastPersonPacks]
+    running: bool = False
+
+
+def _models_url(path: str) -> str:
+    url = sm.url().rstrip("/") + path
+    if not url.startswith(("http://", "https://")):
+        raise ValueError(f"invalid strata-models URL: {url!r}")
+    return url
+
+
+def _models_json(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    url = _models_url(path)
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)  # noqa: S310
+    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
+        return json.loads(resp.read())
+
+
+def _models_bytes(path: str) -> tuple[bytes, str]:
+    url = _models_url(path)
+    with urllib.request.urlopen(url, timeout=30) as resp:  # noqa: S310
+        ct = resp.headers.get("Content-Type") or "image/png"
+        return resp.read(), ct
+
+
+def _parse_pack(raw: Mapping[str, Any]) -> ReferencePack:
+    iid = int(raw["identity_id"])
+    pid = str(raw["id"])
+    slots: list[ReferencePackSlot] = []
+    raw_slots: list[Mapping[str, Any]] = list(raw.get("slots") or [])
+    for sl in raw_slots:
+        pose = str(sl["pose"])
+        has_img = sl.get("status") == "done" and bool(sl.get("portrait_url") or sl.get("crop_url"))
+        slots.append(
+            ReferencePackSlot(
+                pose=pose,
+                target_yaw=float(sl["target_yaw"]) if sl.get("target_yaw") is not None else None,
+                status=str(sl.get("status") or "queued"),
+                image_url=f"/api/people/{iid}/reference-packs/{pid}/images/{pose}" if has_img else None,
+                detected_yaw=float(sl["detected_yaw"]) if sl.get("detected_yaw") is not None else None,
+                error=str(sl["error"]) if sl.get("error") else None,
+            )
+        )
+    return ReferencePack(
+        id=pid,
+        identity_id=iid,
+        target_age=float(raw.get("target_age") or 0.0),
+        gender=str(raw["gender"]) if raw.get("gender") else None,
+        pinned=bool(raw.get("pinned", False)),
+        slots=slots,
+    )
+
+
+def list_identity_packs(identity_id: int) -> list[ReferencePack]:
+    data = _models_json("GET", f"/api/identities/{int(identity_id)}/reference-packs")
+    raw_items: list[Mapping[str, Any]] = list(data.get("items") or [])
+    return [_parse_pack(item) for item in raw_items]
+
+
+def create_identity_pack(
+    identity_id: int,
+    *,
+    target_age: float,
+    gender: str | None = None,
+) -> ReferencePack:
+    body: dict[str, Any] = {"target_age": float(target_age)}
+    if gender:
+        body["gender"] = gender
+    return _parse_pack(_models_json("POST", f"/api/identities/{int(identity_id)}/reference-packs", body))
+
+
+def regenerate_reference_pack_slot(identity_id: int, pack_id: str, *, pose: str) -> ReferencePack:
+    raw = _models_json(
+        "POST",
+        f"/api/identities/{int(identity_id)}/reference-packs/{pack_id}/regenerate",
+        {"pose": pose},
+    )
+    return _parse_pack(raw)
+
+
+def reference_pack_image(identity_id: int, pack_id: str, pose: str, *, variant: str = "portrait") -> tuple[bytes, str]:
+    return _models_bytes(
+        f"/api/identities/{int(identity_id)}/reference-packs/{pack_id}/images/{pose}?variant={variant}"
+    )
+
+
+def _target_ages_for(ages: CastAges, pid: int, summary: PersonAgeSummary) -> list[int]:
+    vals: set[int] = set()
+    for group in (*ages.by_scene.values(), *ages.by_chapter.values()):
+        for entry in group:
+            if entry.id == pid and entry.age_years is not None:
+                vals.add(max(1, round(entry.age_years)))
+    if not vals and summary.min_age_years is not None:
+        vals.add(max(1, round(summary.min_age_years)))
+    if not vals and summary.max_age_years is not None:
+        vals.add(max(1, round(summary.max_age_years)))
+    return sorted(vals)
+
+
+def cast_reference_packs(db: Session, source: Source) -> CastReferencePacks:
+    """For every named person on this tape, compute needed target ages and fetch matching 5-pose packs from strata-models."""
+    ages = cast_ages(db, source)
+    out_people: list[CastPersonPacks] = []
+    running = False
+    for summary in ages.people:
+        targets = _target_ages_for(ages, summary.id, summary)
+        packs = list_identity_packs(summary.id)
+        for pack in packs:
+            if any(sl.status in ("queued", "running") for sl in pack.slots):
+                running = True
+        missing = [age for age in targets if not any(abs(p.target_age - age) <= 0.6 for p in packs)]
+        out_people.append(
+            CastPersonPacks(
+                identity_id=summary.id,
+                name=summary.name,
+                missing_dob=summary.missing_dob,
+                target_ages=targets,
+                missing_ages=missing,
+                packs=packs,
+            )
+        )
+    return CastReferencePacks(people=out_people, running=running)
+
+
+def generate_cast_reference_packs(
+    db: Session,
+    source: Source,
+    *,
+    identity_id: int | None = None,
+    target_age: float | None = None,
+    gender: str | None = None,
+) -> CastReferencePacks:
+    """Queue 5-pose target-age reference packs in strata-models for one person/age, or for all missing cast ages."""
+    if identity_id is not None and target_age is not None:
+        create_identity_pack(identity_id, target_age=target_age, gender=gender)
+        return cast_reference_packs(db, source)
+    current = cast_reference_packs(db, source)
+    for person in current.people:
+        if identity_id is not None and person.identity_id != identity_id:
+            continue
+        for age in person.missing_ages:
+            create_identity_pack(person.identity_id, target_age=float(age), gender=gender)
+    return cast_reference_packs(db, source)

@@ -122,6 +122,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/people/{identity_id}/reference-packs/{pack_id}/images/{pose}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Pack Image */
+        get: operations["get_pack_image_api_people__identity_id__reference_packs__pack_id__images__pose__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people/{identity_id}/reference-packs/{pack_id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Regenerate Pack Slot */
+        post: operations["post_regenerate_pack_slot_api_people__identity_id__reference_packs__pack_id__regenerate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reels": {
         parameters: {
             query?: never;
@@ -409,6 +443,24 @@ export interface paths {
         get: operations["get_cast_ages_api_sources__source_id__cast_ages_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/cast-reference-packs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cast Reference Packs */
+        get: operations["get_cast_reference_packs_api_sources__source_id__cast_reference_packs_get"];
+        put?: never;
+        /** Post Cast Reference Packs */
+        post: operations["post_cast_reference_packs_api_sources__source_id__cast_reference_packs_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1037,6 +1089,27 @@ export interface components {
             people: components["schemas"]["PersonAgeSummary"][];
         };
         /**
+         * CastPersonPacks
+         * @description Target ages needed on this tape and existing/generating reference packs for one named person.
+         */
+        CastPersonPacks: {
+            /** Identity Id */
+            identity_id: number;
+            /** Missing Ages */
+            missing_ages: number[];
+            /**
+             * Missing Dob
+             * @default false
+             */
+            missing_dob: boolean;
+            /** Name */
+            name: string | null;
+            /** Packs */
+            packs: components["schemas"]["ReferencePack"][];
+            /** Target Ages */
+            target_ages: number[];
+        };
+        /**
          * CastPersonReferences
          * @description One named cast member's consent state and ranked reference bundle from strata-models.
          */
@@ -1079,6 +1152,19 @@ export interface components {
              * @default 1
              */
             weight: number;
+        };
+        /**
+         * CastReferencePacks
+         * @description Target-age multi-pose reference packs for every named person on this tape.
+         */
+        CastReferencePacks: {
+            /** People */
+            people: components["schemas"]["CastPersonPacks"][];
+            /**
+             * Running
+             * @default false
+             */
+            running: boolean;
         };
         /**
          * CastReferences
@@ -1377,6 +1463,18 @@ export interface components {
             time: number;
             /** Url */
             url: string;
+        };
+        /**
+         * GeneratePackIn
+         * @description Trigger 5-pose target-age reference pack generation for one person/age, or for all missing cast ages.
+         */
+        GeneratePackIn: {
+            /** Gender */
+            gender?: string | null;
+            /** Identity Id */
+            identity_id?: number | null;
+            /** Target Age */
+            target_age?: number | null;
         };
         /**
          * Group
@@ -1775,6 +1873,53 @@ export interface components {
         };
         /** ReelsSettings */
         ReelsSettings: Record<string, never>;
+        /**
+         * ReferencePack
+         * @description A 5-angle target-age reference pack for one identity in strata-models.
+         */
+        ReferencePack: {
+            /** Gender */
+            gender: string | null;
+            /** Id */
+            id: string;
+            /** Identity Id */
+            identity_id: number;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+            /** Slots */
+            slots: components["schemas"]["ReferencePackSlot"][];
+            /** Target Age */
+            target_age: number;
+        };
+        /**
+         * ReferencePackSlot
+         * @description One pose angle in a target-age multi-pose reference pack from strata-models.
+         */
+        ReferencePackSlot: {
+            /** Detected Yaw */
+            detected_yaw: number | null;
+            /** Error */
+            error: string | null;
+            /** Image Url */
+            image_url: string | null;
+            /** Pose */
+            pose: string;
+            /** Status */
+            status: string;
+            /** Target Yaw */
+            target_yaw: number | null;
+        };
+        /**
+         * RegenerateSlotIn
+         * @description Regenerate one pose angle in an existing target-age reference pack.
+         */
+        RegenerateSlotIn: {
+            /** Pose */
+            pose: string;
+        };
         /**
          * RenderOut
          * @description A render of a revision: its job's state while it is made, then its file. `url` downloads it once `done`.
@@ -2471,6 +2616,77 @@ export interface operations {
             };
         };
     };
+    get_pack_image_api_people__identity_id__reference_packs__pack_id__images__pose__get: {
+        parameters: {
+            query?: {
+                variant?: string;
+            };
+            header?: never;
+            path: {
+                identity_id: number;
+                pack_id: string;
+                pose: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_regenerate_pack_slot_api_people__identity_id__reference_packs__pack_id__regenerate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identity_id: number;
+                pack_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegenerateSlotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferencePack"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_reels_api_reels_get: {
         parameters: {
             query?: {
@@ -3112,6 +3328,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CastAges"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cast_reference_packs_api_sources__source_id__cast_reference_packs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CastReferencePacks"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_cast_reference_packs_api_sources__source_id__cast_reference_packs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GeneratePackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CastReferencePacks"];
                 };
             };
             /** @description Validation Error */

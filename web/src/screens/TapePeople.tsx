@@ -21,7 +21,7 @@
 //   many, so a person knows why a passer-by is not here.
 // - The people named on the tape are listed under it, longest on screen first, each with a face to recognise them by.
 import { useQueryClient } from '@tanstack/react-query'
-import { Play } from 'lucide-react'
+import { Play, RotateCw } from 'lucide-react'
 import { type FormEvent, useEffect, useMemo, useState } from 'react'
 import {
   AsyncButton,
@@ -51,12 +51,14 @@ import {
 import {
   api,
   type CaptureDate,
+  type CastPersonPacks,
   type FaceGroup,
   type FaceMember,
   type Known,
   keys,
   type People,
   type Person,
+  type ReferencePack,
   subjectOf,
   type WorkflowRun,
 } from '../api'
@@ -298,6 +300,7 @@ function TapeCaptureDateForm({ id, loaded }: { id: number; loaded: PartialDateVa
     setDirty(false)
     void queryClient.invalidateQueries({ queryKey: keys.castReferences(id) })
     void queryClient.invalidateQueries({ queryKey: keys.castAges(id) })
+    void queryClient.invalidateQueries({ queryKey: keys.castReferencePacks(id) })
     void queryClient.invalidateQueries({ queryKey: keys.scenes(id) })
   })
   return (
@@ -565,6 +568,7 @@ function Named({ id, people }: { id: number; people: Person[] }) {
           )
         })}
       </ul>
+      <CastReferencePacksSection id={id} />
       <Disclosure summary="Restoration references" open={showRefs} onOpenChange={setShowRefs}>
         <DataView
           state={refs}
@@ -598,5 +602,176 @@ function Named({ id, people }: { id: number; people: Person[] }) {
         </DataView>
       </Disclosure>
     </section>
+  )
+}
+
+const POSE_LABELS: Record<string, string> = {
+  front: 'Front',
+  left_30: '−30°',
+  right_30: '+30°',
+  left_45: '−45°',
+  right_45: '+45°',
+}
+
+function CastReferencePacksSection({ id }: { id: number }) {
+  const queryClient = useQueryClient()
+  const [polling, setPolling] = useState(false)
+  const load = useLoad({
+    queryKey: keys.castReferencePacks(id),
+    queryFn: () => api.get('/api/sources/{source_id}/cast-reference-packs', { path: { source_id: id } }),
+    refetchInterval: polling ? 3000 : false,
+  })
+  const running = load.status === 'ready' && load.data.running
+  useEffect(() => {
+    setPolling(running)
+  }, [running])
+  const genAll = useAsyncAction(async () => {
+    const next = await api.post('/api/sources/{source_id}/cast-reference-packs', {
+      path: { source_id: id },
+      json: {},
+    })
+    queryClient.setQueryData(keys.castReferencePacks(id), next)
+  })
+  if (load.status !== 'ready' || load.data.people.length === 0) return null
+  const missingTotal = load.data.people.reduce((n, p) => n + p.missing_ages.length, 0)
+  return (
+    <div className="grid gap-4 border-t border-border pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="grid gap-0.5">
+          <h4 className="type-label">Target-age reference photos</h4>
+          <p className="type-body-sm text-muted-foreground">
+            5-angle studio-clean portraits at each person’s age on this tape, used to guide video restoration.
+          </p>
+        </div>
+        {missingTotal > 0 && (
+          <AsyncButton
+            size="sm"
+            variant="default"
+            phase={genAll.phase}
+            error={genAll.error}
+            labels={{
+              idle: `Generate all missing (${missingTotal})`,
+              pending: 'Starting…',
+              done: 'Queued',
+              error: 'Try again',
+            }}
+            onClick={() => void genAll.run()}
+          />
+        )}
+      </div>
+      <ul className="grid gap-4">
+        {load.data.people.map(person => (
+          <CastPersonPacksRow key={person.identity_id} sourceId={id} person={person} />
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function CastPersonPacksRow({ sourceId, person }: { sourceId: number; person: CastPersonPacks }) {
+  const queryClient = useQueryClient()
+  const [busyAge, setBusyAge] = useState<number | null>(null)
+  const genAge = useAsyncAction(async (age: number) => {
+    setBusyAge(age)
+    try {
+      const next = await api.post('/api/sources/{source_id}/cast-reference-packs', {
+        path: { source_id: sourceId },
+        json: { identity_id: person.identity_id, target_age: age },
+      })
+      queryClient.setQueryData(keys.castReferencePacks(sourceId), next)
+    } finally {
+      setBusyAge(null)
+    }
+  })
+  const label = person.name ?? `Person ${person.identity_id}`
+  return (
+    <li className="grid gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="type-label">{label}</span>
+        {person.missing_dob ? (
+          <Status tone="warning">No DOB — add birth date in strata-models</Status>
+        ) : person.target_ages.length === 0 ? (
+          <span className="type-body-sm text-muted-foreground">Set a capture date to compute target age</span>
+        ) : (
+          person.missing_ages.map(age => (
+            <AsyncButton
+              key={age}
+              size="sm"
+              variant="outline"
+              phase={busyAge === age ? genAge.phase : 'idle'}
+              error={busyAge === age ? genAge.error : undefined}
+              labels={{
+                idle: `Generate age ${age} (5 poses)`,
+                pending: 'Starting…',
+                done: 'Queued',
+                error: 'Try again',
+              }}
+              onClick={() => void genAge.run(age)}
+            />
+          ))
+        )}
+      </div>
+      {person.packs.map(pack => (
+        <PackStrip key={pack.id} sourceId={sourceId} pack={pack} personLabel={label} />
+      ))}
+    </li>
+  )
+}
+
+function PackStrip({ sourceId, pack, personLabel }: { sourceId: number; pack: ReferencePack; personLabel: string }) {
+  const queryClient = useQueryClient()
+  const [regenPose, setRegenPose] = useState<string | null>(null)
+  const regen = useAsyncAction(async (pose: string) => {
+    setRegenPose(pose)
+    try {
+      await api.post('/api/people/{identity_id}/reference-packs/{pack_id}/regenerate', {
+        path: { identity_id: pack.identity_id, pack_id: pack.id },
+        json: { pose },
+      })
+      void queryClient.invalidateQueries({ queryKey: keys.castReferencePacks(sourceId) })
+    } finally {
+      setRegenPose(null)
+    }
+  })
+  return (
+    <div className="grid gap-1.5">
+      <span className="type-body-sm text-muted-foreground">Age {Math.round(pack.target_age)}</span>
+      <div className="grid grid-cols-5 gap-2">
+        {pack.slots.map(slot => {
+          const poseName = POSE_LABELS[slot.pose] ?? slot.pose
+          return (
+            <div key={slot.pose} className="grid gap-1">
+              <div className="relative aspect-[7/9] overflow-hidden rounded-control bg-muted">
+                {slot.image_url ? (
+                  <img
+                    src={api.url(slot.image_url)}
+                    alt={`${personLabel} age ${Math.round(pack.target_age)} ${poseName}`}
+                    className="size-full object-cover"
+                  />
+                ) : slot.status === 'failed' ? (
+                  <div className="flex size-full items-center justify-center p-1 text-center type-body-sm text-destructive">Failed</div>
+                ) : (
+                  <Skeleton className="size-full" />
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="type-body-sm text-muted-foreground">{poseName}</span>
+                {slot.status !== 'queued' && slot.status !== 'running' && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Regenerate ${personLabel} ${poseName}`}
+                    disabled={regenPose === slot.pose}
+                    onClick={() => void regen.run(slot.pose)}
+                  >
+                    <RotateCw className="size-3" aria-hidden />
+                  </Button>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
   )
 }

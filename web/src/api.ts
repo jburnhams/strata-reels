@@ -54,6 +54,10 @@ export type Revision = Schema<'RevisionOut'>
 export type Clip = Schema<'Clip'>
 /** A version rendered to a file (src/app/renders.py): its job's state, then the file and its manifest. */
 export type Render = Schema<'RenderOut'>
+export type CastReferencePacks = Schema<'CastReferencePacks'>
+export type CastPersonPacks = Schema<'CastPersonPacks'>
+export type ReferencePack = Schema<'ReferencePack'>
+export type ReferencePackSlot = Schema<'ReferencePackSlot'>
 
 export const api = createTypedApi<paths>()
 
@@ -68,6 +72,7 @@ export const keys = {
   captureDate: (id: number) => ['sources', id, 'capture-date'] as const,
   castReferences: (id: number) => ['sources', id, 'cast-references'] as const,
   castAges: (id: number) => ['sources', id, 'cast-ages'] as const,
+  castReferencePacks: (id: number) => ['sources', id, 'cast-reference-packs'] as const,
   speakers: (id: number) => ['sources', id, 'speakers'] as const,
   known: ['people'],
   jobs: ['jobs'],
