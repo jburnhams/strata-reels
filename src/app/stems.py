@@ -553,7 +553,14 @@ def resolve_clip_stems(
     if spk_res is not None:
         available.update(stem_paths(spk_res))
     speaker_keys = sorted(k for k in available if k.startswith("speaker:"))
-    use_speakers = bool(speaker_keys) and (any(k.startswith("speaker:") for k in stem_mix) or "speech" not in stem_mix)
+    requested_speakers = sorted(k for k in stem_mix if k.startswith("speaker:"))
+    missing_speakers = [k for k in requested_speakers if k not in available]
+    if missing_speakers:
+        raise ValueError(
+            f"{source.name}: requested speaker stems {missing_speakers} are unavailable for the current audio-stems; "
+            "rebuild speaker stems first"
+        )
+    use_speakers = bool(speaker_keys) and (bool(requested_speakers) or "speech" not in stem_mix)
     ordered_keys = (
         [*speaker_keys, *(k for k in ("music", "sfx", "residual") if k in available)]
         if use_speakers

@@ -74,7 +74,6 @@ def key_of(db: Session, rev: Revision) -> str:
     from app import stems
 
     shas: dict[str, str] = {}
-    stem_keys: dict[str, str] = {}
     cuts: list[Any] = []
     for c in rev.clips:
         source = db.get(Source, int(c["source_id"]))
@@ -86,14 +85,11 @@ def key_of(db: Session, rev: Revision) -> str:
         mix = c.get("stem_mix")
         if mix:
             skey, resolved = stems.resolve_clip_stems(db, source, mix)
-            stem_keys[str(source.id)] = skey
             mix_norm = [[s["name"], s["gain_db"], s["mute"]] for s in resolved]
-            cuts.append([c["source_id"], c["start"], c["end"], c.get("gain_db", 0.0), mix_norm])
+            cuts.append([c["source_id"], c["start"], c["end"], c.get("gain_db", 0.0), skey, mix_norm])
         else:
             cuts.append([c["source_id"], c["start"], c["end"], c.get("gain_db", 0.0)])
     body: dict[str, Any] = {"cuts": cuts, "sources": shas, "recipe": render.RECIPE, "output": OUTPUT.to_json()}
-    if stem_keys:
-        body["stems"] = stem_keys
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 

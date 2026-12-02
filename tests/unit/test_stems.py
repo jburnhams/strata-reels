@@ -364,9 +364,11 @@ def test_stems_errors_completeness_and_overlap_fallback(engine, tmp_path, monkey
             renders._shown("/tmp/a.flac", {src.id: src}, "/tmp/out.mp4", {"/tmp/a.flac": "stem:1:music"})  # pyright: ignore[reportPrivateUsage]
             == "stem:1:music"
         )
-        # Resolve without speaker stems uses Stage-1 stems directly
+        # Resolve without speaker stems uses Stage-1 stems directly, but rejects explicit speaker:* controls
         os.remove(stems.stem_paths(spk_res)["speaker:S1"])
         assert stems.current_speaker_stems(s, src) is None
+        with pytest.raises(ValueError, match="unavailable"):
+            stems.resolve_clip_stems(s, src, {"speaker:S1": {"mute": True}})
         _, base_resolved = stems.resolve_clip_stems(s, src, {"speech": {"gain_db": 1.0}})
         assert [r["name"] for r in base_resolved] == ["speech", "music", "sfx", "residual"]
 
