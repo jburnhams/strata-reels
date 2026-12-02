@@ -395,6 +395,31 @@ def _identity_of(db: Session, who: int) -> fs.Identity:
     return _reuse(db, "identity", who, lambda: fs.identity(who, app=APP))
 
 
+def _estimate_dob(db: Session, who: int) -> str | None:
+    """Ask strata-models to infer a circa birth year from dated confirmed faces when a person has no DOB."""
+
+    def _ask() -> str | None:
+        endpoint = f"{sm.url().rstrip('/')}/api/identities/{int(who)}/estimate-birth-date"
+        req = urllib.request.Request(  # noqa: S310 - the service's URL
+            endpoint,
+            data=json.dumps({"app": APP, "save": True}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 - the service's URL
+                data = json.loads(r.read())
+        except Exception:
+            return None
+        dob = data.get("birth_date")
+        if isinstance(dob, str) and dob.strip():
+            _kept.pop((str(db.get_bind().engine.url), "identity", who), None)
+            return dob.strip()
+        return None
+
+    return _reuse(db, "estimate_dob", who, _ask)
+
+
 def name_of(db: Session, who: int) -> str | None:
     return _reuse(db, "name", who, lambda: _identity_of(db, who).name)
 
@@ -1045,7 +1070,10 @@ def cast_ages(db: Session, source: Source) -> CastAges:
     for pid, ident in zip(ident_ids, idents, strict=True):
         name_by_id[pid] = ident.name
         raw_dob = ident.fields.get("birth_date")
-        dob_by_id[pid] = str(raw_dob).strip() if isinstance(raw_dob, str) and raw_dob.strip() else None
+        dob = str(raw_dob).strip() if isinstance(raw_dob, str) and raw_dob.strip() else None
+        if dob is None:
+            dob = _estimate_dob(db, pid)
+        dob_by_id[pid] = dob
 
     vdate = dates.video_date(db, source)
     c_dates = dates.level_dates(db, source, "chapter")
