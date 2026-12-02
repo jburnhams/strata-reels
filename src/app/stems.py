@@ -315,8 +315,31 @@ def build_speaker_stems(
         raise ValueError("audio-stems result has no speech stem")
 
     norm_turns = [[round(float(s), 3), round(float(e), 3), str(spk)] for s, e, spk in turns]
-    params: dict[str, Any] = {"turns": norm_turns, "separate_overlaps": bool(separate_overlaps)}
-    provenance = results.Provenance(role=SPEECH_SEP_ROLE if separate_overlaps else "speaker-stems")
+    sep_now = sm.role_settings(SPEECH_SEP_ROLE) if separate_overlaps else None
+    emb_now = sm.role_settings(SPEAKER_EMB_ROLE) if separate_overlaps else None
+    params: dict[str, Any] = {
+        "turns": norm_turns,
+        "separate_overlaps": bool(separate_overlaps),
+        **(
+            {
+                "speaker_embedding": {
+                    "model": emb_now.model,
+                    "settings_hash": emb_now.settings_hash,
+                }
+            }
+            if emb_now is not None
+            else {}
+        ),
+    }
+    provenance = (
+        results.Provenance(
+            role=SPEECH_SEP_ROLE,
+            model=None if sep_now is None else sep_now.model,
+            settings_hash=None if sep_now is None else sep_now.settings_hash,
+        )
+        if separate_overlaps
+        else results.Provenance(role=SPEAKER_STEMS_KIND)
+    )
     cache_key = results.cache_key(SPEAKER_STEMS_KIND, [stems_result.cache_key], provenance, params)
     existing = results.find(db, cache_key)
     if existing is not None and os.path.isdir(derived.path_of(existing)):
@@ -525,6 +548,8 @@ def resolve_clip_stems(
         raise ValueError(f"{source.name} has no audio stems yet: run separate-audio before stem-mix rendering")
     available = stem_paths(res)
     spk_res = current_speaker_stems(db, source)
+    if spk_res is not None and res.cache_key not in (spk_res.inputs or ()):
+        spk_res = None
     if spk_res is not None:
         available.update(stem_paths(spk_res))
     speaker_keys = sorted(k for k in available if k.startswith("speaker:"))

@@ -224,6 +224,10 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
                 raise KeyError(f"source {sid} is gone")
             jobs.same_footage(s.path, s.fingerprint)
             sources[sid] = s
+    if any(c.get("stem_mix") for c in rev.clips) and key_of(db, rev) != r.key:
+        raise ValueError(
+            f"render {r.id}'s audio stems changed since it was queued (expected key {r.key[:12]}); request a new render"
+        )
     stem_labels: dict[str, str] = {}
     cuts: list[render.Cut] = []
     audio_stem_cls = getattr(render, "AudioStem", None)

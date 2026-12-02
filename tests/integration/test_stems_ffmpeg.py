@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import os
-import shutil
 import subprocess
 
 import pytest
@@ -12,10 +11,7 @@ from strata_python import media
 
 from app import stems
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed"),
-]
+pytestmark = pytest.mark.integration
 
 
 def test_real_ffmpeg_flac_roundtrip_and_faded_slicing(tmp_path):

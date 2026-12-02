@@ -223,6 +223,13 @@ def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, m
         assert spk_res2.cache_key != spk_res.cache_key
         assert renders.key_of(s, rev_mix1) != k_mix1
 
+        # renders.make() refuses if stems changed after the render row was queued
+        r_stale = Render(reel_id=reel.id, revision_id=rev_mix1.id, key=k_mix1)
+        s.add(r_stale)
+        s.commit()
+        with pytest.raises(ValueError, match="audio stems changed"):
+            renders.make(s, r_stale)
+
         # renders.make() raises cleanly if strata-python lacks AudioStem
         r_row = Render(reel_id=reel.id, revision_id=rev_mix1.id, key=renders.key_of(s, rev_mix1))
         s.add(r_row)
