@@ -820,6 +820,33 @@ def capture_date_of(db: Session, source: Source) -> CaptureDate | None:
     )
 
 
+def _sync_capture_date_to_store(db: Session, source: Source, cd: CaptureDate | None) -> None:
+    """Propagate updated capture-date metadata to stills already indexed in strata-models (best-effort)."""
+    tracked = current_tracks(db, source)
+    if tracked is None or current_store(db, source) is None:
+        return
+    got = tracks_of(tracked)
+    taken_at = capture_timestamp(cd)
+    w, h = still_size(got.width, got.height)
+    folder = os.path.join(derived.path_of(tracked), "stills")
+    for t in got.tracks:
+        for st in t.stills:
+            if not st.image or not st.embedding or len(st.bbox) != 4:
+                continue
+            fs.index(
+                APP,
+                ref_of(source, tracked.cache_key, t.id, st.time),
+                os.path.join(folder, os.path.basename(st.image)),
+                tags=[tape_tag(source)],
+                width=w,
+                height=h,
+                taken_at=taken_at,
+                taken_precision=cd.precision if cd else None,
+                taken_source=cd.source if cd else None,
+                capture_type="vhs_frame",
+            )
+
+
 def set_capture_date(
     db: Session,
     source: Source,
@@ -833,6 +860,7 @@ def set_capture_date(
     if date is None or not str(date).strip():
         for o in existing:
             overrides.withdraw(db, o)
+        _sync_capture_date_to_store(db, source, None)
         return None
     clean_date, clean_prec = fs.validate_partial_date(str(date), precision)
     val = {"date": clean_date, "precision": clean_prec, "source": "human"}
@@ -842,7 +870,9 @@ def set_capture_date(
             overrides.withdraw(db, o)
     else:
         overrides.add(db, "tape", source.id, CAPTURE_DATE, val, author=author)
-    return CaptureDate(date=clean_date, precision=clean_prec, source="human")
+    cd = CaptureDate(date=clean_date, precision=clean_prec, source="human")
+    _sync_capture_date_to_store(db, source, cd)
+    return cd
 
 
 def capture_timestamp(cd: CaptureDate | None) -> float | None:

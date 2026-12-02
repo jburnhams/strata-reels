@@ -208,6 +208,7 @@ function PeopleBoard({
           .then(p => {
             queryClient.setQueryData(keys.people(id), p)
             void queryClient.invalidateQueries({ queryKey: keys.known })
+            void queryClient.invalidateQueries({ queryKey: keys.castReferences(id) })
             run.poll()
           }),
     })
@@ -267,12 +268,24 @@ function toPartialDate(cd: CaptureDate | null): PartialDateValue {
 }
 
 function TapeCaptureDate({ id }: { id: number }) {
-  const queryClient = useQueryClient()
   const load = useLoad({
     queryKey: keys.captureDate(id),
     queryFn: () => api.get('/api/sources/{source_id}/capture-date', { path: { source_id: id } }),
   })
-  const loaded = load.status === 'ready' ? toPartialDate(load.data) : null
+  return (
+    <section aria-labelledby="capture-date-heading" className="grid max-w-2xl gap-3">
+      <h3 id="capture-date-heading" className="type-heading">
+        When this tape was recorded
+      </h3>
+      <DataView state={load} skeleton={<Skeleton className="h-14 w-full max-w-md" />} isEmpty={() => false}>
+        {cd => <TapeCaptureDateForm id={id} loaded={toPartialDate(cd)} />}
+      </DataView>
+    </section>
+  )
+}
+
+function TapeCaptureDateForm({ id, loaded }: { id: number; loaded: PartialDateValue }) {
+  const queryClient = useQueryClient()
   const [draft, setDraft] = useState<PartialDateValue>(null)
   const [dirty, setDirty] = useState(false)
   const value = dirty ? draft : loaded
@@ -286,44 +299,39 @@ function TapeCaptureDate({ id }: { id: number }) {
     void queryClient.invalidateQueries({ queryKey: keys.castReferences(id) })
   })
   return (
-    <section aria-labelledby="capture-date-heading" className="grid max-w-2xl gap-3">
-      <h3 id="capture-date-heading" className="type-heading">
-        When this tape was recorded
-      </h3>
-      <form
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={e => {
-          e.preventDefault()
-          void save.run()
-        }}
+    <form
+      className="flex flex-wrap items-end gap-3"
+      onSubmit={e => {
+        e.preventDefault()
+        void save.run()
+      }}
+    >
+      <Field
+        label="Capture date"
+        hint={
+          loaded
+            ? `Recorded ${formatPartialDate(loaded)}. Used to match face restoration references by age.`
+            : 'Year, month or exact day (e.g. 1989-12-25 or 19891225). Used to match face restoration references by age.'
+        }
+        error={save.error}
       >
-        <Field
-          label="Capture date"
-          hint={
-            loaded
-              ? `Recorded ${formatPartialDate(loaded)}. Used to match face restoration references by age.`
-              : 'Year, month or exact day (e.g. 1989-12-25 or 19891225). Used to match face restoration references by age.'
-          }
-          error={save.error}
-        >
-          <PartialDateField
-            value={value}
-            onChange={next => {
-              setDraft(next)
-              setDirty(true)
-            }}
-          />
-        </Field>
-        <AsyncButton
-          type="submit"
-          variant="outline"
-          disabled={!dirty}
-          phase={save.phase === 'done' && dirty ? 'idle' : save.phase}
-          error={save.error}
-          labels={{ idle: 'Save date', pending: 'Saving…', done: 'Saved', error: 'Try again' }}
+        <PartialDateField
+          value={value}
+          onChange={next => {
+            setDraft(next)
+            setDirty(true)
+          }}
         />
-      </form>
-    </section>
+      </Field>
+      <AsyncButton
+        type="submit"
+        variant="outline"
+        disabled={!dirty}
+        phase={save.phase === 'done' && dirty ? 'idle' : save.phase}
+        error={save.error}
+        labels={{ idle: 'Save date', pending: 'Saving…', done: 'Saved', error: 'Try again' }}
+      />
+    </form>
   )
 }
 
