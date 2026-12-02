@@ -226,7 +226,7 @@ def store(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
                 width=w,
                 height=h,
                 taken_at=t_taken_at,
-                capture_type="vhs_frame",
+                capture_type="video_frame",
                 taken_precision=t_prec,
                 taken_source=t_source,
             )
@@ -826,18 +826,17 @@ def capture_date_of(db: Session, source: Source) -> CaptureDate | None:
     )
 
 
-def _sync_capture_date_to_store(db: Session, source: Source, cd: CaptureDate | None) -> None:
-    """Propagate updated capture-date metadata (including hierarchical chapter/scene/cut dates) to indexed stills."""
+def _sync_capture_date_to_store(db: Session, source: Source, cd: CaptureDate | None) -> int:
+    """Propagate updated capture-date metadata (including hierarchical chapter/scene/cut dates) to indexed stills in one bulk call."""
     tracked = current_tracks(db, source)
     if tracked is None or tracked.file is None or current_store(db, source) is None:
-        return
+        return 0
     if not os.path.isfile(_file(tracked)):
-        return
+        return 0
     got = tracks_of(tracked)
     by_shot = dates.effective_by_shot(db, source)
     fallback_ts = capture_timestamp(cd)
-    w, h = still_size(got.width, got.height)
-    folder = os.path.join(derived.path_of(tracked), "stills")
+    items: list[dict[str, Any]] = []
     for t in got.tracks:
         eff = by_shot.get(t.shot) if t.shot is not None else None
         taken_at = dates.to_timestamp(eff.date) if eff is not None else fallback_ts
@@ -846,18 +845,19 @@ def _sync_capture_date_to_store(db: Session, source: Source, cd: CaptureDate | N
         for st in t.stills:
             if not st.image or not st.embedding or len(st.bbox) != 4:
                 continue
-            fs.index(
-                APP,
-                ref_of(source, tracked.cache_key, t.id, st.time),
-                os.path.join(folder, os.path.basename(st.image)),
-                tags=[tape_tag(source)],
-                width=w,
-                height=h,
-                taken_at=taken_at,
-                taken_precision=prec,
-                taken_source=src_kind,
-                capture_type="vhs_frame",
+            items.append(
+                {
+                    "ref": ref_of(source, tracked.cache_key, t.id, st.time),
+                    "taken_at": taken_at,
+                    "taken_precision": prec,
+                    "taken_source": src_kind,
+                    "capture_type": "video_frame",
+                }
             )
+    if not items:
+        return 0
+    resp = _models_json("PATCH", "/api/faces/images/dates", {"app": APP, "items": items})
+    return int(resp.get("updated", 0))
 
 
 def set_capture_date(

@@ -82,8 +82,35 @@ def test_capture_date_and_cast_references_http_routes(engine, tmp_path, tape_fac
 
     stored_imgs = list(tape_faces.faces.images.values())
     assert stored_imgs
-    assert all(img.get("capture_type") == "vhs_frame" for img in stored_imgs)
+    assert all(img.get("capture_type") == "video_frame" for img in stored_imgs)
     assert all(img.get("taken_precision") == "day" for img in stored_imgs)
+
+    # Updating or clearing the video capture date sends ONE bulk PATCH /api/faces/images/dates request
+    bulk_calls: list[tuple[str, str, dict | None]] = []
+
+    def fake_models_json(method: str, path: str, body: dict | None = None) -> dict:
+        bulk_calls.append((method, path, body))
+        return {"updated": len((body or {}).get("items", [])), "missing": 0}
+
+    monkeypatch.setattr(people, "_models_json", fake_models_json)
+    r_upd = client.put(f"/api/sources/{src.id}/capture-date", json={"date": "1990-06", "precision": "month"})
+    assert r_upd.status_code == 200
+    assert len(bulk_calls) == 1
+    method, path, payload = bulk_calls[0]
+    assert (method, path) == ("PATCH", "/api/faces/images/dates")
+    assert payload is not None
+    assert payload["app"] == people.APP
+    assert len(payload["items"]) == len(stored_imgs)
+    expected_ts = datetime.datetime(1990, 6, 15, tzinfo=datetime.UTC).timestamp()
+    assert all(
+        it["taken_at"] == expected_ts
+        and it["taken_precision"] == "month"
+        and it["taken_source"] == "human"
+        and it["capture_type"] == "video_frame"
+        for it in payload["items"]
+    )
+    # Restore 1989-12-25 for the cast-references assertion below
+    client.put(f"/api/sources/{src.id}/capture-date", json={"date": "1989-12-25", "precision": "day"})
 
     # Mock select_references to verify cast_references forwards target_taken_at and maps ReferenceBundle
     seen_calls: list[dict] = []
