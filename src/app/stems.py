@@ -421,7 +421,7 @@ def build_speaker_stems(
     os.makedirs(folder, exist_ok=True)
     speaker_tracks: dict[str, str] = {}
     # Build and write one speaker buffer at a time so peak memory is O(tape_len), independent of speaker count.
-    for spk in speakers_seen:
+    for spk_idx, spk in enumerate(speakers_seen, start=1):
         buf = array.array("f", [0.0]) * total
         for start, end, turn_spk in turns:
             if turn_spk != spk:
@@ -438,7 +438,8 @@ def build_speaker_stems(
             s_i = max(0, min(total, round(ov_s * SAMPLE_RATE)))
             e_i = max(s_i, min(total, round(ov_e * SAMPLE_RATE)))
             _apply_faded_slice(buf, ov_buf, s_i, e_i, src_offset=0)
-        fname = f"speaker_{spk}.flac"
+        # Safe ordinal filename independent of arbitrary speaker labels (e.g. "Mom/Dad" or "S1:alt" on Windows).
+        fname = f"speaker_{spk_idx:03d}.flac"
         _write_flac_mono(buf, os.path.join(folder, fname), sample_rate=SAMPLE_RATE)
         speaker_tracks[f"speaker:{spk}"] = fname
 
@@ -495,14 +496,25 @@ def _identity_override(db: Session, source: Source) -> Override | None:
     return next((o for o in reversed(overrides.active(db, "tape", source.id)) if o.kind == IDENTITY_OVERRIDE), None)
 
 
-def speaker_identities(db: Session, source: Source) -> dict[str, dict[str, Any]]:
-    """Current human-confirmed speaker -> {identity_id, name} mappings for `source`."""
+def speaker_identities(
+    db: Session, source: Source, *, speaker_stems_result: Result | None = None
+) -> dict[str, dict[str, Any]]:
+    """Current human-confirmed speaker -> {identity_id, name} mappings scoped to the active `speaker-stems` result
+    (so rebuilding diarization with reordered anonymous labels never silently reuses stale speaker mappings)."""
     cur = _identity_override(db, source)
     if cur is None:
         return {}
+    res = speaker_stems_result or current_speaker_stems(db, source)
+    active_key = None if res is None else res.cache_key
     val = cast("dict[str, Any]", cur.value or {})
     raw = cast("dict[str, dict[str, Any]]", val.get("speakers") or {})
-    return {str(k): dict(v) for k, v in raw.items()}
+    out: dict[str, dict[str, Any]] = {}
+    for k, v in raw.items():
+        recorded_key = v.get("speaker_stems_key")
+        if active_key is not None and recorded_key is not None and recorded_key != active_key:
+            continue
+        out[str(k)] = {"identity_id": v["identity_id"], "name": v.get("name")}
+    return out
 
 
 def confirm_speaker(
@@ -515,19 +527,29 @@ def confirm_speaker(
     author: str = "human",
     speaker_stems_result: Result | None = None,
 ) -> Override:
-    """Confirm that `speaker_label` (e.g. `S1`) on `source` is `identity_id`: records a tape `Override` and
-    enrolls + confirms the separated speaker stem in `strata-models`' shared voice store."""
-    existing = speaker_identities(db, source)
-    existing[speaker_label] = {"identity_id": int(identity_id), "name": name}
+    """Confirm that `speaker_label` (e.g. `S1`) on `source` is `identity_id`: records a tape `Override` scoped to
+    the active `speaker-stems` result and enrolls + confirms the separated speaker stem in `strata-models`' shared
+    voice store."""
+    res = speaker_stems_result or current_speaker_stems(db, source)
+    active_key = None if res is None else res.cache_key
     prev = _identity_override(db, source)
-    value: dict[str, Any] = {"speakers": existing}
+    stored_speakers: dict[str, dict[str, Any]] = {}
+    if prev is not None:
+        raw_prev = cast("dict[str, dict[str, Any]]", cast("dict[str, Any]", prev.value or {}).get("speakers") or {})
+        for k, v in raw_prev.items():
+            if active_key is None or v.get("speaker_stems_key") in (None, active_key):
+                stored_speakers[str(k)] = dict(v)
+    stored_speakers[speaker_label] = {
+        "identity_id": int(identity_id),
+        "name": name,
+        "speaker_stems_key": active_key,
+    }
+    value: dict[str, Any] = {"speakers": stored_speakers}
     ov = (
         overrides.add(db, "tape", source.id, IDENTITY_OVERRIDE, value, author=author)
         if prev is None
         else overrides.change(db, prev, value, author=author)
     )
-
-    res = speaker_stems_result or current_speaker_stems(db, source)
     if res is not None and source.sha256:
         track_path = stem_paths(res).get(f"speaker:{speaker_label}")
         if track_path is not None:
