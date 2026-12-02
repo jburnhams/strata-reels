@@ -1,4 +1,4 @@
-"""Unit tests for Stage 4C audio decomposition, per-speaker track extraction, speaker identification,
+"""Unit tests for Stage 4C audio decomposition, append-only speaker stems, speaker identification,
 and multi-track stem-mix rendering (`app/stems.py` and `app/renders.py`)."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import pytest
 from probes import TAPE, answer
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
-from strata_python import media, mediatime, render
+from strata_python import mediatime, render
 from strata_python.clients import models as sm
 
 from app import jobs, renders, sources, stems
@@ -35,7 +35,8 @@ def _make_fake_pcm_file(path: str, freq: float, duration: float = 3.0, sr: int =
 
 
 def _patch_audio_io(monkeypatch) -> None:
-    """Stand in for ffmpeg float32le pipes so unit tests run identically on runners without ffmpeg."""
+    """Stand in for ffmpeg float32le pipes on unit runners without ffmpeg (real ffmpeg is tested in
+    tests/integration/test_stems_ffmpeg.py)."""
 
     def read_f32(path: str, *, sample_rate: int = stems.SAMPLE_RATE) -> array.array[float]:
         buf = array.array("f")
@@ -113,7 +114,7 @@ def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, m
         assert set(paths) == {"speech", "music", "sfx", "residual"}
         assert all(os.path.isfile(p) for p in paths.values())
 
-        # Build speaker stems with 2-speaker overlap [1.0, 1.8] where sep0 matches S2 and sep1 matches S1 (swapped!)
+        # Build append-only speaker-stems Result with 2-speaker overlap [1.0, 1.8] where sep0~S2, sep1~S1 (swapped!)
         monkeypatch.setattr(
             sm,
             "run",
@@ -132,11 +133,17 @@ def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, m
             },
         )
         turns = [(0.0, 1.8, "S1"), (1.0, 3.0, "S2")]
-        tracks = stems.build_speaker_stems(s, src, stems_result=res, turns=turns)
-        assert set(tracks) == {"speaker:S1", "speaker:S2"}
-        all_paths = stems.stem_paths(res)
-        assert os.path.isfile(all_paths["speaker:S1"])
-        assert os.path.isfile(all_paths["speaker:S2"])
+        spk_res, spk_new = stems.build_speaker_stems(s, src, stems_result=res, turns=turns)
+        assert spk_new
+        assert spk_res.kind == "speaker-stems"
+        assert spk_res.id != res.id
+        # Re-running with the exact same turns hits cache
+        spk_res_cached, spk_new_cached = stems.build_speaker_stems(s, src, stems_result=res, turns=turns)
+        assert not spk_new_cached
+        assert spk_res_cached.id == spk_res.id
+        spk_paths = stems.stem_paths(spk_res)
+        assert set(spk_paths) == {"speaker:S1", "speaker:S2"}
+        assert all(os.path.isfile(p) for p in spk_paths.values())
 
         # Identify speakers against shared voice store
         http_calls: list[tuple[str, str, Any]] = []
@@ -152,13 +159,13 @@ def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, m
             raise AssertionError(path)
 
         monkeypatch.setattr(sm, "request", fake_request)
-        suggestions = stems.identify_speakers(s, src, stems_result=res)
+        suggestions = stems.identify_speakers(s, src, speaker_stems_result=spk_res)
         assert suggestions["S1"][0]["identity_id"] == 7
         assert suggestions["S2"][0]["name"] == "Alice"
 
         # Confirm speaker identity -> records Override + indexes/assigns in shared voice store
-        stems.confirm_speaker(s, src, speaker_label="S1", identity_id=7, name="Alice", stems_result=res)
-        stems.confirm_speaker(s, src, speaker_label="S2", identity_id=8, name="Bob", stems_result=res)
+        stems.confirm_speaker(s, src, speaker_label="S1", identity_id=7, name="Alice", speaker_stems_result=spk_res)
+        stems.confirm_speaker(s, src, speaker_label="S2", identity_id=8, name="Bob", speaker_stems_result=spk_res)
         ident_map = stems.speaker_identities(s, src)
         assert ident_map == {
             "S1": {"identity_id": 7, "name": "Alice"},
@@ -177,9 +184,9 @@ def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, m
         assert not is_new_cached
         assert res_cached.id == res.id
 
-        # Resolve clip stems & verify renders.key_of changes when stem_mix changes
+        # Resolve clip stems & verify renders.key_of changes on stem_mix AND on rebuilt speaker-stems
         skey, resolved = stems.resolve_clip_stems(s, src, {"music": {"gain_db": -6.0}, "sfx": {"mute": True}})
-        assert skey == res.cache_key
+        assert skey == f"{res.cache_key}+{spk_res.cache_key}"
         by_name = {r["name"]: r for r in resolved}
         assert set(by_name) == {"speaker:S1", "speaker:S2", "music", "sfx", "residual"}
         assert by_name["music"]["gain_db"] == -6.0
@@ -208,8 +215,16 @@ def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, m
         k_mix2 = renders.key_of(s, rev_mix2)
         assert len({k_plain, k_mix1, k_mix2}) == 3
 
+        # Rebuilding speaker stems with corrected turns creates a new Result and invalidates renders.key_of
+        spk_res2, spk_new2 = stems.build_speaker_stems(
+            s, src, stems_result=res, turns=[(0.0, 1.5, "S1"), (1.2, 3.0, "S2")], separate_overlaps=False
+        )
+        assert spk_new2
+        assert spk_res2.cache_key != spk_res.cache_key
+        assert renders.key_of(s, rev_mix1) != k_mix1
+
         # renders.make() raises cleanly if strata-python lacks AudioStem
-        r_row = Render(reel_id=reel.id, revision_id=rev_mix1.id, key=k_mix1)
+        r_row = Render(reel_id=reel.id, revision_id=rev_mix1.id, key=renders.key_of(s, rev_mix1))
         s.add(r_row)
         s.commit()
         monkeypatch.delattr(render, "AudioStem", raising=False)
@@ -270,11 +285,12 @@ def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, m
         assert any(a.startswith(f"stem:{src.id}:") for a in made_row.manifest["command"])
 
 
-def test_stems_errors_and_overlap_fallback(engine, tmp_path, monkeypatch):
+def test_stems_errors_completeness_and_overlap_fallback(engine, tmp_path, monkeypatch):
     _patch_audio_io(monkeypatch)
     src = _added(engine, tmp_path)
     with Session(engine) as s:
         assert stems.current(s, src) is None
+        assert stems.current_speaker_stems(s, src) is None
         assert stems.identify_speakers(s, src) == {}
         assert stems.speaker_identities(s, src) == {}
         with pytest.raises(ValueError, match="no audio stems"):
@@ -286,57 +302,68 @@ def test_stems_errors_and_overlap_fallback(engine, tmp_path, monkeypatch):
             stems.decompose(s, src)
         src.sha256 = "ab" * 32
 
-        # Decompose (including one unreadable stem path) then test overlap fallback & separate_overlaps=False
+        # Incomplete separate-audio answer refused (never cached with missing stems)
         speech_src = _make_fake_pcm_file(str(tmp_path / "sp.flac"), 440, duration=2.0)
+        music_src = _make_fake_pcm_file(str(tmp_path / "mu.flac"), 220, duration=2.0)
+        sfx_src = _make_fake_pcm_file(str(tmp_path / "sx.flac"), 880, duration=2.0)
+        res_src = _make_fake_pcm_file(str(tmp_path / "rs.flac"), 110, duration=2.0)
         monkeypatch.setattr(sm, "role_settings", lambda role: None)
         monkeypatch.setattr(
             sm,
             "run_with_provenance",
             lambda *a, **kw: (
-                {
-                    "stems": {"speech": speech_src, "music": "/no/such/music.flac"},
-                    "duration": 2.0,
-                    "sample_rate": 48000,
-                },
+                {"stems": {"speech": speech_src}, "duration": 2.0, "sample_rate": 48000},
                 sm.Provenance(model="bandit-v2-multi", options={}, settings_hash="h1", job_id=2),
             ),
         )
-        res, _ = stems.decompose(s, src)
-        monkeypatch.setattr(sm, "run", lambda *a, **kw: (_ for _ in ()).throw(sm.Unavailable("down")))
-        tracks = stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 1.2, "S1"), (0.5, 2.0, "S2")])
-        assert set(tracks) == {"speaker:S1", "speaker:S2"}
-        stems.build_speaker_stems(
-            s, src, stems_result=res, turns=[(0.0, 0.8, "S1"), (1.2, 2.0, "S2")], separate_overlaps=False
+        with pytest.raises(ValueError, match="missing stems"):
+            stems.decompose(s, src)
+
+        # Complete decompose succeeds
+        monkeypatch.setattr(
+            sm,
+            "run_with_provenance",
+            lambda *a, **kw: (
+                {
+                    "stems": {"speech": speech_src, "music": music_src, "sfx": sfx_src, "residual": res_src},
+                    "duration": 2.0,
+                    "sample_rate": 48000,
+                },
+                sm.Provenance(model="bandit-v2-multi", options={}, settings_hash="h1", job_id=3),
+            ),
         )
+        res, _ = stems.decompose(s, src)
+
+        # Overlap without solo refs for both speakers skips separation (preserves time-masking)
+        sep_called = []
+        monkeypatch.setattr(sm, "run", lambda *a, **kw: sep_called.append(1) or {})
+        stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 2.0, "S1"), (0.0, 2.0, "S2")])
+        assert sep_called == []
+
+        # Overlap when separate-speech returns != 2 sources or embeddings != 4 preserves time-masking
+        monkeypatch.setattr(sm, "run", lambda *a, **kw: {"sources": [speech_src]})
+        stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 1.3, "S1"), (0.6, 2.0, "S2")])
+        monkeypatch.setattr(sm, "run", lambda *a, **kw: {"sources": [speech_src, music_src]})
+        monkeypatch.setattr(sm, "speaker_embeddings", lambda *a, **kw: {"embeddings": [[1.0]]})
+        stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 1.35, "S1"), (0.6, 2.0, "S2")])
+
+        # Overlap when separate-speech is unavailable falls back to time-masking cleanly
+        monkeypatch.setattr(sm, "run", lambda *a, **kw: (_ for _ in ()).throw(sm.Unavailable("down")))
+        spk_res, _ = stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 1.2, "S1"), (0.5, 2.0, "S2")])
+        assert set(stems.stem_paths(spk_res)) == {"speaker:S1", "speaker:S2"}
         assert stems._cosine([], []) == 0.0  # pyright: ignore[reportPrivateUsage]
         assert stems._longest_solo_turn([(0.0, 1.0, "S1"), (1.2, 2.0, "S2")], "S1") == (0.0, 1.0)  # pyright: ignore[reportPrivateUsage]
-        assert os.path.isfile(stems.stem_paths(res)["speaker:S1"])
         assert (
             renders._shown("/tmp/a.flac", {src.id: src}, "/tmp/out.mp4", {"/tmp/a.flac": "stem:1:music"})  # pyright: ignore[reportPrivateUsage]
             == "stem:1:music"
         )
+        # Resolve without speaker stems uses Stage-1 stems directly
+        os.remove(stems.stem_paths(spk_res)["speaker:S1"])
+        assert stems.current_speaker_stems(s, src) is None
+        _, base_resolved = stems.resolve_clip_stems(s, src, {"speech": {"gain_db": 1.0}})
+        assert [r["name"] for r in base_resolved] == ["speech", "music", "sfx", "residual"]
+
         os.remove(stems.stem_paths(res)["speech"])
+        assert stems.current(s, src) is None
         with pytest.raises(ValueError, match="no speech stem"):
             stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 1.0, "S1")])
-
-
-def test_ffmpeg_pcm_pipe_helpers(tmp_path, monkeypatch):
-    import subprocess
-
-    sample_buf = array.array("f", [0.25, -0.5, 0.75])
-    out_file = str(tmp_path / "out.flac")
-
-    def fake_run(cmd, *, input=None, check=False, capture_output=False):
-        if "pipe:1" in cmd:
-            return subprocess.CompletedProcess(cmd, 0, stdout=sample_buf.tobytes(), stderr=b"")
-        tmp_out = cmd[-1]
-        with open(tmp_out, "wb") as f:
-            f.write(input or b"")
-        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
-
-    monkeypatch.setattr(media, "tool", lambda name: name)
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    got = stems._read_f32_mono("in.flac")  # pyright: ignore[reportPrivateUsage]
-    assert list(got) == pytest.approx([0.25, -0.5, 0.75])
-    stems._write_flac_mono(got, out_file)  # pyright: ignore[reportPrivateUsage]
-    assert os.path.isfile(out_file)

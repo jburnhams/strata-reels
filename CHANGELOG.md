@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-02
 
+**Multi-track audio stem decomposition, speaker identification, and stem-mix rendering (branch `feat/audio-stems-remix`)**
+Stage 4C of the audio decomposition and multi-track remixing pipeline: decomposes a tape's soundtrack into lossless `speech`, `music`, `sfx`, and `residual` FLAC stems, extracts append-only per-speaker stems (`speaker:S1..Sn`) with overlap separation, links speakers to `strata-models`' shared voice store (`/api/voices/...`), and supports per-clip `stem_mix` rendering (activated once `strata-python` PR #124 with `render.AudioStem` is released).
+- `src/app/stems.py` **new**: `decompose()` (`Result(kind="audio-stems")`, verifying all 4 stems before caching), `build_speaker_stems()` (append-only `Result(kind="speaker-stems")`, `separate-speech` + `speaker-embedding` 2×2 permutation assignment only when both solo references exist), `identify_speakers()`, `confirm_speaker()` (`Override(kind="speaker-identity")` + voice store enrollment), and `resolve_clip_stems()`.
+- `src/app/renders.py`: `key_of()` includes normalized `stem_mix` and resolved `audio-stems`/`speaker-stems` cache keys; `make()` builds `render.AudioStem` cuts and scrubs stem paths to `stem:<source_id>:<name>` in the render manifest.
+- `tests/unit/test_stems.py` **new**, `tests/integration/test_stems_ffmpeg.py` **new** (real `ffmpeg`/`ffprobe` FLAC round-trip).
+
 **Speed up the source People tab by caching face-store decisions/identities and parallelising pack lookups (branch `fast-people-tab`)**
 Previously `cast_ages`, `cast_reference_packs`, and `cast_references` each fetched the full tape's `decisions()` and every cast member's `fs.identity()` sequentially on every load and 3s poll (~35–49s combined). Now all three share `_reuse` (with per-key single-flight locking to prevent parallel thundering herds on page load) and fetch per-person identities, reference packs, and C4 references concurrently.
 - `src/app/people.py`: per-key lock in `_reuse`, shared `_identity_of`, `_reuse` for `said` in `cast_ages` and `cast_references`, and `ThreadPoolExecutor` fan-out in `cast_ages`, `cast_references`, and `cast_reference_packs`.

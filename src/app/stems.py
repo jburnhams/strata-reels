@@ -2,10 +2,13 @@
 
 Optimal pipeline (validated by Stage 1-3 evals in `strata-models`):
 1. Run `separate-audio` (`bandit-v2-multi`) and `diarize` (Nemotron 3) **in parallel on the raw soundtrack**:
-   `separate-audio` yields lossless 24-bit 48 kHz mono `speech`, `music`, `sfx`, and `residual` FLACs.
+   `separate-audio` yields lossless 24-bit 48 kHz mono `speech`, `music`, `sfx`, and `residual` FLACs stored as
+   an append-only `Result(kind="audio-stems")`.
 2. Build per-speaker tracks (`speaker:S1`, `speaker:S2`, ...) from the Stage-1 `speech` stem using the diarization
    turns, running `separate-speech` (`tiger-speech`) on 2-speaker overlap spans and resolving source permutation
-   via `speaker-embedding` (`titanet-large`).
+   via `speaker-embedding` (`titanet-large`) whenever solo references exist for both speakers (otherwise preserving
+   the time-masked speech). Stored as a separate append-only `Result(kind="speaker-stems")` keyed on the
+   `audio-stems` result, turns, and overlap-separation flag so updated turns always produce a new cache key.
 3. Identify each speaker track against `strata-models`' shared voice store (`/api/voices/identify`, linked to the
    same `identities` table as `people.py`) and record human confirmations as both a tape `Override`
    (`kind="speaker-identity"`) and a confirmed voice assignment in `strata-models`.
@@ -39,6 +42,7 @@ ROLE = "separate-audio"
 SPEECH_SEP_ROLE = "separate-speech"
 SPEAKER_EMB_ROLE = "speaker-embedding"
 KIND = "audio-stems"
+SPEAKER_STEMS_KIND = "speaker-stems"
 IDENTITY_OVERRIDE = "speaker-identity"
 ALL_STEMS = ("speech", "music", "sfx", "residual")
 PARAMETERS: dict[str, Any] = {"stems": list(ALL_STEMS)}
@@ -48,16 +52,35 @@ MIN_OVERLAP_S = 0.25
 MIN_SOLO_REF_S = 0.5
 
 
-def _folder(key: str) -> str:
-    return os.path.join(derived.folder(key), "stems")
+def _folder(key: str, sub: str = "stems") -> str:
+    return os.path.join(derived.folder(key), sub)
+
+
+def _all_present(result: Result, expected: Sequence[str] = ALL_STEMS) -> bool:
+    if not os.path.isdir(derived.path_of(result)):
+        return False
+    paths = stem_paths(result)
+    return all(k in paths for k in expected)
 
 
 def current(db: Session, source: Source) -> Result | None:
-    """The source's current `audio-stems` result if its stem folder is on disk, else None."""
+    """The source's current `audio-stems` result if all expected stems exist on disk, else None."""
     found = next(iter(results.current(db, source, KIND)), None)
-    if found is None or not os.path.isdir(derived.path_of(found)):
+    if found is None or not _all_present(found):
         return None
     return found
+
+
+def current_speaker_stems(db: Session, source: Source) -> Result | None:
+    """The source's current `speaker-stems` result if its folder and tracks exist on disk, else None."""
+    found = next(iter(results.current(db, source, SPEAKER_STEMS_KIND)), None)
+    if found is None or not os.path.isdir(derived.path_of(found)):
+        return None
+    tracks = cast("dict[str, Any]", found.payload.get("speaker_tracks") or {})
+    if not tracks:
+        return None
+    paths = stem_paths(found)
+    return found if all(str(k) in paths for k in tracks) else None
 
 
 def stem_paths(result: Result) -> dict[str, str]:
@@ -81,7 +104,8 @@ def decompose(
     db: Session, source: Source, *, model: str | None = None, job_id: int | None = None
 ) -> tuple[Result, bool]:
     """Split `source`'s soundtrack into `speech`, `music`, `sfx`, and lossless `residual` FLAC stems via
-    `strata-models`' `separate-audio` role. Returns `(result, is_new)`."""
+    `strata-models`' `separate-audio` role. Raises `OSError` / `ValueError` if any expected stem is missing or
+    cannot be copied locally. Returns `(result, is_new)`."""
     from app import speech
 
     if source.sha256 is None:
@@ -93,28 +117,32 @@ def decompose(
     if model is None and now is not None:
         planned = results.Provenance(role=ROLE, model=now.model, settings_hash=now.settings_hash)
         found = results.find(db, results.cache_key(KIND, [source.sha256], planned, PARAMETERS))
-        if found is not None and os.path.isdir(derived.path_of(found)):
+        if found is not None and _all_present(found):
             return found, False
 
     ask = {"path": os.path.abspath(source.path), **PARAMETERS}
     results.release(db)
     answer, served = sm.run_with_provenance(ROLE, ask, APP, priority="low", model=model)
+    raw_stems = cast("dict[str, Any]", answer.get("stems") or {})
+    missing = [k for k in ALL_STEMS if not raw_stems.get(k)]
+    if missing:
+        raise ValueError(f"{source.name}: separate-audio answer missing stems {missing}")
+
     provenance = results.Provenance.of(ROLE, dataclasses.asdict(served))
-    rel = _folder(results.cache_key(KIND, [source.sha256], provenance, PARAMETERS))
+    rel = _folder(results.cache_key(KIND, [source.sha256], provenance, PARAMETERS), "stems")
     folder = os.path.join(settings.SETTINGS.home(), rel)
     os.makedirs(folder, exist_ok=True)
 
     files: dict[str, str] = {}
-    raw_stems = cast("dict[str, Any]", answer.get("stems") or {})
-    for stem_name, src_path in raw_stems.items():
-        ext = os.path.splitext(str(src_path))[1] or ".flac"
+    for stem_name in ALL_STEMS:
+        src_path = str(raw_stems[stem_name])
+        ext = os.path.splitext(src_path)[1] or ".flac"
         fname = f"{stem_name}{ext}"
-        try:
-            shutil.copyfile(str(src_path), os.path.join(folder, fname))
-        except OSError as e:
-            log.warning("%s: stem %s is not readable here (%s)", source.name, stem_name, e)
-            continue
-        files[str(stem_name)] = fname
+        dest = os.path.join(folder, fname)
+        tmp = f"{dest}.part"
+        shutil.copyfile(src_path, tmp)
+        os.replace(tmp, dest)
+        files[stem_name] = fname
 
     with open(os.path.join(folder, "answer.json"), "w", encoding="utf-8") as f:
         json.dump(answer, f)
@@ -128,7 +156,6 @@ def decompose(
         parameters=PARAMETERS,
         payload={
             "stems": files,
-            "speaker_tracks": {},
             "levels_db": answer.get("levels_db") or {},
             "duration": answer.get("duration"),
             "sample_rate": answer.get("sample_rate") or SAMPLE_RATE,
@@ -274,14 +301,29 @@ def build_speaker_stems(
     stems_result: Result,
     turns: Sequence[tuple[float, float, str]],
     separate_overlaps: bool = True,
-) -> dict[str, str]:
-    """Build per-speaker FLAC stems (`speaker:S1`, ...) from the Stage-1 `speech` stem and diarization turns.
-    Runs `separate-speech` + `speaker-embedding` on 2-speaker overlap spans when `separate_overlaps` is True.
-    Returns `{stem_key: filename}` and updates `stems_result.payload["speaker_tracks"]`."""
+    job_id: int | None = None,
+) -> tuple[Result, bool]:
+    """Build per-speaker FLAC stems (`speaker:S1`, ...) from the Stage-1 `speech` stem and diarization turns,
+    recording them as a new append-only `Result(kind="speaker-stems")` keyed on `stems_result.cache_key`, `turns`,
+    and `separate_overlaps`. Never mutates `stems_result`.
+
+    On 2-speaker overlap spans, runs `separate-speech` + `speaker-embedding` permutation assignment only when solo
+    references exist for both speakers and all four embeddings are returned; otherwise keeps time-masked speech."""
     paths = stem_paths(stems_result)
     speech_path = paths.get("speech")
     if speech_path is None:
         raise ValueError("audio-stems result has no speech stem")
+
+    norm_turns = [[round(float(s), 3), round(float(e), 3), str(spk)] for s, e, spk in turns]
+    params: dict[str, Any] = {"turns": norm_turns, "separate_overlaps": bool(separate_overlaps)}
+    provenance = results.Provenance(role=SPEECH_SEP_ROLE if separate_overlaps else "speaker-stems")
+    cache_key = results.cache_key(SPEAKER_STEMS_KIND, [stems_result.cache_key], provenance, params)
+    existing = results.find(db, cache_key)
+    if existing is not None and os.path.isdir(derived.path_of(existing)):
+        existing_tracks = cast("dict[str, Any]", existing.payload.get("speaker_tracks") or {})
+        existing_paths = stem_paths(existing)
+        if existing_tracks and all(str(k) in existing_paths for k in existing_tracks):
+            return existing, False
 
     speech = _read_f32_mono(speech_path, sample_rate=SAMPLE_RATE)
     total = len(speech)
@@ -294,11 +336,13 @@ def build_speaker_stems(
         e_i = max(s_i, min(total, round(end * SAMPLE_RATE)))
         _apply_faded_slice(buffers[spk], speech, s_i, e_i, src_offset=s_i)
 
-    # 2. Separate 2-speaker overlap spans using `separate-speech` + 2x2 cosine assignment
+    # 2. Separate 2-speaker overlap spans only when permutation can be resolved via both speakers' solo references
     if separate_overlaps:
         solo_refs = {spk: _longest_solo_turn(turns, spk) for spk in speakers_seen}
         for ov_s, ov_e, spk_a, spk_b in _overlap_spans(turns):
             ref_a, ref_b = solo_refs.get(spk_a), solo_refs.get(spk_b)
+            if ref_a is None or ref_b is None:
+                continue
             try:
                 sep = sm.run(
                     SPEECH_SEP_ROLE,
@@ -310,23 +354,21 @@ def build_speaker_stems(
                 src_paths = [str(p) for p in raw_sources]
                 if len(src_paths) != 2:
                     continue
-                idx_a, idx_b = 0, 1
-                if ref_a is not None and ref_b is not None:
-                    emb_items = [
-                        (src_paths[0], None),
-                        (src_paths[1], None),
-                        (speech_path, ref_a),
-                        (speech_path, ref_b),
-                    ]
-                    raw_embs = cast(
-                        "list[list[float]]",
-                        sm.speaker_embeddings(emb_items, APP, priority="low").get("embeddings") or [],
-                    )
-                    if len(raw_embs) == 4:
-                        direct = _cosine(raw_embs[0], raw_embs[2]) + _cosine(raw_embs[1], raw_embs[3])
-                        swapped = _cosine(raw_embs[0], raw_embs[3]) + _cosine(raw_embs[1], raw_embs[2])
-                        if swapped > direct:
-                            idx_a, idx_b = 1, 0
+                emb_items = [
+                    (src_paths[0], None),
+                    (src_paths[1], None),
+                    (speech_path, ref_a),
+                    (speech_path, ref_b),
+                ]
+                raw_embs = cast(
+                    "list[list[float]]",
+                    sm.speaker_embeddings(emb_items, APP, priority="low").get("embeddings") or [],
+                )
+                if len(raw_embs) != 4:
+                    continue
+                direct = _cosine(raw_embs[0], raw_embs[2]) + _cosine(raw_embs[1], raw_embs[3])
+                swapped = _cosine(raw_embs[0], raw_embs[3]) + _cosine(raw_embs[1], raw_embs[2])
+                idx_a, idx_b = (1, 0) if swapped > direct else (0, 1)
                 buf_a = _read_f32_mono(src_paths[idx_a], sample_rate=SAMPLE_RATE)
                 buf_b = _read_f32_mono(src_paths[idx_b], sample_rate=SAMPLE_RATE)
                 s_i = max(0, min(total, round(ov_s * SAMPLE_RATE)))
@@ -338,18 +380,26 @@ def build_speaker_stems(
                     "%s: overlap separation [%.2f, %.2f] fell back to time-masking: %s", source.name, ov_s, ov_e, e
                 )
 
-    folder = derived.path_of(stems_result)
+    rel = _folder(cache_key, "speaker-stems")
+    folder = os.path.join(settings.SETTINGS.home(), rel)
+    os.makedirs(folder, exist_ok=True)
     speaker_tracks: dict[str, str] = {}
     for spk, buf in buffers.items():
         fname = f"speaker_{spk}.flac"
         _write_flac_mono(buf, os.path.join(folder, fname), sample_rate=SAMPLE_RATE)
         speaker_tracks[f"speaker:{spk}"] = fname
 
-    payload = dict(stems_result.payload)
-    payload["speaker_tracks"] = speaker_tracks
-    stems_result.payload = payload
-    db.commit()
-    return speaker_tracks
+    return results.record(
+        db,
+        source,
+        SPEAKER_STEMS_KIND,
+        provenance,
+        inputs=[stems_result.cache_key],
+        parameters=params,
+        payload={"speaker_tracks": speaker_tracks, "sample_rate": SAMPLE_RATE},
+        file=rel,
+        job_id=job_id,
+    )
 
 
 # --- speaker identification against strata-models shared voice store --------------------------------------------------
@@ -359,12 +409,12 @@ def identify_speakers(
     db: Session,
     source: Source,
     *,
-    stems_result: Result | None = None,
+    speaker_stems_result: Result | None = None,
     min_similarity: float = 0.35,
     k: int = 3,
 ) -> dict[str, list[dict[str, Any]]]:
     """Identify each `speaker:*` stem against `strata-models`' shared voice store (`/api/voices/identify`)."""
-    res = stems_result or current(db, source)
+    res = speaker_stems_result or current_speaker_stems(db, source)
     if res is None:
         return {}
     paths = stem_paths(res)
@@ -410,7 +460,7 @@ def confirm_speaker(
     identity_id: int,
     name: str | None = None,
     author: str = "human",
-    stems_result: Result | None = None,
+    speaker_stems_result: Result | None = None,
 ) -> Override:
     """Confirm that `speaker_label` (e.g. `S1`) on `source` is `identity_id`: records a tape `Override` and
     enrolls + confirms the separated speaker stem in `strata-models`' shared voice store."""
@@ -424,7 +474,7 @@ def confirm_speaker(
         else overrides.change(db, prev, value, author=author)
     )
 
-    res = stems_result or current(db, source)
+    res = speaker_stems_result or current_speaker_stems(db, source)
     if res is not None and source.sha256:
         track_path = stem_paths(res).get(f"speaker:{speaker_label}")
         if track_path is not None:
@@ -465,7 +515,7 @@ def resolve_clip_stems(
     stem_mix: Mapping[str, Mapping[str, Any]],
 ) -> tuple[str, list[dict[str, Any]]]:
     """Resolve a clip's `stem_mix` (`{stem_name: {gain_db?, mute?}}`) against `source`'s current `audio-stems`
-    Result. Returns `(stems_cache_key, [{"name", "path", "gain_db", "mute"}, ...])`.
+    and (when present) `speaker-stems` results. Returns `(combined_cache_key, [{"name", "path", "gain_db", "mute"}])`.
 
     When `speaker:*` tracks exist and any speaker key is mentioned (or `speech` is not explicitly included),
     uses `music`, `sfx`, `residual`, and all `speaker:*` tracks so each speaker can be mixed independently;
@@ -474,6 +524,9 @@ def resolve_clip_stems(
     if res is None:
         raise ValueError(f"{source.name} has no audio stems yet: run separate-audio before stem-mix rendering")
     available = stem_paths(res)
+    spk_res = current_speaker_stems(db, source)
+    if spk_res is not None:
+        available.update(stem_paths(spk_res))
     speaker_keys = sorted(k for k in available if k.startswith("speaker:"))
     use_speakers = bool(speaker_keys) and (any(k.startswith("speaker:") for k in stem_mix) or "speech" not in stem_mix)
     ordered_keys = (
@@ -492,4 +545,5 @@ def resolve_clip_stems(
                 "mute": bool(cfg.get("mute", False)),
             }
         )
-    return res.cache_key, resolved
+    combined_key = f"{res.cache_key}+{spk_res.cache_key}" if use_speakers and spk_res is not None else res.cache_key
+    return combined_key, resolved
