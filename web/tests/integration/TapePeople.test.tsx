@@ -336,6 +336,7 @@ describe('the people on a tape', () => {
       http.post('*/api/people/:identityId/reference-packs/:packId/regenerate', async ({ request }) => {
         const body = (await request.json()) as { pose: string }
         regenerated.push(body.pose)
+        if (body.pose === 'custom_pose') return HttpResponse.json({ detail: 'regen failed' }, { status: 500 })
         return HttpResponse.json({ id: 'pack_1', identity_id: 1, target_age: 6, gender: null, pinned: false, slots: [] })
       }),
     )
@@ -350,6 +351,8 @@ describe('the people on a tape', () => {
 
     await user.click(screen.getByRole('button', { name: 'Regenerate Tom Front' }))
     expect(regenerated).toEqual(['front'])
+    await user.click(screen.getByRole('button', { name: 'Regenerate Tom custom_pose' }))
+    expect(await screen.findByText(/regen failed|failed/i)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Generate age 8 (5 poses)' }))
     expect(posted[0]).toEqual({ identity_id: 1, target_age: 8 })

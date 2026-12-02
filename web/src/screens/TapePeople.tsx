@@ -211,6 +211,8 @@ function PeopleBoard({
             queryClient.setQueryData(keys.people(id), p)
             void queryClient.invalidateQueries({ queryKey: keys.known })
             void queryClient.invalidateQueries({ queryKey: keys.castReferences(id) })
+            void queryClient.invalidateQueries({ queryKey: keys.castAges(id) })
+            void queryClient.invalidateQueries({ queryKey: keys.castReferencePacks(id) })
             run.poll()
           }),
     })
@@ -648,7 +650,7 @@ function CastReferencePacksSection({ id }: { id: number }) {
               {missingTotal > 0 && (
                 <AsyncButton
                   size="sm"
-                  variant="default"
+                  variant="outline"
                   phase={genAll.phase}
                   error={genAll.error}
                   labels={{
@@ -736,7 +738,10 @@ function PackStrip({ sourceId, pack, personLabel }: { sourceId: number; pack: Re
   })
   return (
     <div className="grid gap-1.5">
-      <span className="type-body-sm text-muted-foreground">Age {Math.round(pack.target_age)}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="type-body-sm text-muted-foreground">Age {Math.round(pack.target_age)}</span>
+        {regen.error && <span className="type-body-sm text-destructive">{regen.error}</span>}
+      </div>
       <div className="grid grid-cols-5 gap-2">
         {pack.slots.map(slot => {
           const poseName = POSE_LABELS[slot.pose] ?? slot.pose
