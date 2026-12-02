@@ -26,10 +26,12 @@ does what.
 - **Cast** (stage `cast`): who is in each scene, from the tracks the person named, and where each named face is on
   each keyframe, which the describer is given (`describe`, preset `scene-describe-v4`)."""
 
+import concurrent.futures
 import dataclasses
 import datetime
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -354,6 +356,8 @@ def decisions(faces: Mapping[str, Sequence[int]], tag: str) -> dict[int, tuple[i
 # in job processes and always ask, so a name given here is never missed there.
 KEEP_S = 300.0
 _kept: dict[tuple[str, str, object], tuple[float, Any]] = {}
+_kept_locks: dict[tuple[str, str, object], threading.Lock] = {}
+_kept_meta_lock = threading.Lock()
 
 
 def _reuse(db: Session, what: str, key: object, make: Callable[[], Any]) -> Any:
@@ -365,9 +369,15 @@ def _reuse(db: Session, what: str, key: object, make: Callable[[], Any]) -> Any:
     hit = _kept.get(k)
     if hit is not None and time.monotonic() - hit[0] < KEEP_S:
         return hit[1]
-    value = make()
-    _kept[k] = (time.monotonic(), value)
-    return value
+    with _kept_meta_lock:
+        lock = _kept_locks.setdefault(k, threading.Lock())
+    with lock:
+        hit = _kept.get(k)
+        if hit is not None and time.monotonic() - hit[0] < KEEP_S:
+            return hit[1]
+        value = make()
+        _kept[k] = (time.monotonic(), value)
+        return value
 
 
 def forget() -> None:
@@ -381,8 +391,12 @@ def _forget_old() -> None:
         _kept.pop(k, None)
 
 
+def _identity_of(db: Session, who: int) -> fs.Identity:
+    return _reuse(db, "identity", who, lambda: fs.identity(who, app=APP))
+
+
 def name_of(db: Session, who: int) -> str | None:
-    return _reuse(db, "name", who, lambda: fs.identity(who, app=APP).name)
+    return _reuse(db, "name", who, lambda: _identity_of(db, who).name)
 
 
 def decide(
@@ -912,11 +926,16 @@ def cast_references(
     if kept is None:
         return CastReferences(capture_date=cd, people=[])
     faces: dict[str, list[int]] = kept.payload["faces"]
-    state = decide(faces, decisions(faces, kept.payload["tag"]), skipped(db, source, kept))
+    said: dict[int, tuple[int | None, str | None]] = _reuse(
+        db, "said", kept.id, lambda: decisions(faces, kept.payload["tag"])
+    )
+    state = decide(faces, said, skipped(db, source, kept))
     ident_ids = sorted(set(state.person.values()))
-    out_people: list[CastPersonReferences] = []
-    for pid in ident_ids:
-        ident = fs.identity(pid, app=APP)
+    if not ident_ids:
+        return CastReferences(capture_date=cd, people=[])
+
+    def _one_ref(pid: int) -> CastPersonReferences:
+        ident = _identity_of(db, pid)
         bundle = fs.select_references(
             pid,
             target_taken_at=target_ts,
@@ -936,15 +955,16 @@ def cast_references(
             )
             for r in bundle.references
         ]
-        out_people.append(
-            CastPersonReferences(
-                identity_id=pid,
-                name=ident.name,
-                allowed=bundle.allowed,
-                reason=bundle.reason,
-                references=refs,
-            )
+        return CastPersonReferences(
+            identity_id=pid,
+            name=ident.name,
+            allowed=bundle.allowed,
+            reason=bundle.reason,
+            references=refs,
         )
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(ident_ids))) as pool:
+        out_people = list(pool.map(_one_ref, ident_ids))
     return CastReferences(capture_date=cd, people=out_people)
 
 
@@ -1003,15 +1023,19 @@ def cast_ages(db: Session, source: Source) -> CastAges:
     if kept is None:
         return CastAges(missing_dob=[], people=[], by_chapter={}, by_scene={})
     faces: dict[str, list[int]] = kept.payload["faces"]
-    state = decide(faces, decisions(faces, kept.payload["tag"]), skipped(db, source, kept))
+    said: dict[int, tuple[int | None, str | None]] = _reuse(
+        db, "said", kept.id, lambda: decisions(faces, kept.payload["tag"])
+    )
+    state = decide(faces, said, skipped(db, source, kept))
     ident_ids = sorted(set(state.person.values()))
     if not ident_ids:
         return CastAges(missing_dob=[], people=[], by_chapter={}, by_scene={})
 
     dob_by_id: dict[int, str | None] = {}
     name_by_id: dict[int, str | None] = {}
-    for pid in ident_ids:
-        ident = fs.identity(pid, app=APP)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(ident_ids))) as pool:
+        idents = [fut.result() for fut in [pool.submit(_identity_of, db, pid) for pid in ident_ids]]
+    for pid, ident in zip(ident_ids, idents, strict=True):
         name_by_id[pid] = ident.name
         raw_dob = ident.fields.get("birth_date")
         dob_by_id[pid] = str(raw_dob).strip() if isinstance(raw_dob, str) and raw_dob.strip() else None
@@ -1276,9 +1300,13 @@ def cast_reference_packs(db: Session, source: Source) -> CastReferencePacks:
     ages = cast_ages(db, source)
     out_people: list[CastPersonPacks] = []
     running = False
-    for summary in ages.people:
+    if ages.people:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(ages.people))) as pool:
+            packs_by_person = [fut.result() for fut in [pool.submit(list_identity_packs, s.id) for s in ages.people]]
+    else:
+        packs_by_person = []
+    for summary, packs in zip(ages.people, packs_by_person, strict=True):
         targets = _target_ages_for(ages, summary.id, summary)
-        packs = list_identity_packs(summary.id)
         for pack in packs:
             if any(sl.status in ("queued", "running") for sl in pack.slots):
                 running = True
