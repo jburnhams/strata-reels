@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -56,7 +57,7 @@ def test_capture_date_override_lifecycle_and_timestamp(engine, tmp_path):
         assert people.capture_date_of(s, src) is None
 
 
-def test_capture_date_and_cast_references_http_routes(engine, tmp_path, tape_faces, monkeypatch):
+def test_capture_date_and_cast_references_http_routes(engine, tmp_path, tape_faces, http_server, monkeypatch):
     src = _make_source(engine, tmp_path)
     client = TestClient(create_app(run_jobs="off"))
 
@@ -85,32 +86,41 @@ def test_capture_date_and_cast_references_http_routes(engine, tmp_path, tape_fac
     assert all(img.get("capture_type") == "video_frame" for img in stored_imgs)
     assert all(img.get("taken_precision") == "day" for img in stored_imgs)
 
-    # Updating or clearing the video capture date sends ONE bulk PATCH /api/faces/images/dates request
-    bulk_calls: list[tuple[str, str, dict | None]] = []
+    # Updating or clearing the video capture date sends ONE real HTTP bulk PATCH /api/faces/images/dates request
+    http_server.route("PATCH", "/api/faces/images/dates", {"updated": len(stored_imgs), "missing": 0})
+    with monkeypatch.context() as mp:
+        mp.setenv("STRATA_MODELS_URL", http_server.url)
 
-    def fake_models_json(method: str, path: str, body: dict | None = None) -> dict:
-        bulk_calls.append((method, path, body))
-        return {"updated": len((body or {}).get("items", [])), "missing": 0}
+        r_upd = client.put(f"/api/sources/{src.id}/capture-date", json={"date": "1990-06", "precision": "month"})
+        assert r_upd.status_code == 200
+        assert len(http_server.requests) == 1
+        req = http_server.requests[0]
+        assert (req.method, req.path) == ("PATCH", "/api/faces/images/dates")
+        payload = json.loads(req.body)
+        assert payload["app"] == people.APP
+        assert len(payload["items"]) == len(stored_imgs)
+        expected_ts = datetime.datetime(1990, 6, 15, tzinfo=datetime.UTC).timestamp()
+        assert all(
+            it["taken_at"] == expected_ts
+            and it["taken_precision"] == "month"
+            and it["taken_source"] == "human"
+            and it["capture_type"] == "video_frame"
+            for it in payload["items"]
+        )
 
-    monkeypatch.setattr(people, "_models_json", fake_models_json)
-    r_upd = client.put(f"/api/sources/{src.id}/capture-date", json={"date": "1990-06", "precision": "month"})
-    assert r_upd.status_code == 200
-    assert len(bulk_calls) == 1
-    method, path, payload = bulk_calls[0]
-    assert (method, path) == ("PATCH", "/api/faces/images/dates")
-    assert payload is not None
-    assert payload["app"] == people.APP
-    assert len(payload["items"]) == len(stored_imgs)
-    expected_ts = datetime.datetime(1990, 6, 15, tzinfo=datetime.UTC).timestamp()
-    assert all(
-        it["taken_at"] == expected_ts
-        and it["taken_precision"] == "month"
-        and it["taken_source"] == "human"
-        and it["capture_type"] == "video_frame"
-        for it in payload["items"]
-    )
-    # Restore 1989-12-25 for the cast-references assertion below
-    client.put(f"/api/sources/{src.id}/capture-date", json={"date": "1989-12-25", "precision": "day"})
+        # Clearing the date sends one bulk PATCH with taken_at=None
+        r_clr = client.put(f"/api/sources/{src.id}/capture-date", json={"date": None, "precision": None})
+        assert r_clr.status_code == 200
+        assert len(http_server.requests) == 2
+        clr_payload = json.loads(http_server.requests[1].body)
+        assert len(clr_payload["items"]) == len(stored_imgs)
+        assert all(
+            it["taken_at"] is None and it["taken_precision"] is None and it["taken_source"] is None
+            for it in clr_payload["items"]
+        )
+
+        # Restore 1989-12-25 for the cast-references assertion below
+        client.put(f"/api/sources/{src.id}/capture-date", json={"date": "1989-12-25", "precision": "day"})
 
     # Mock select_references to verify cast_references forwards target_taken_at and maps ReferenceBundle
     seen_calls: list[dict] = []
