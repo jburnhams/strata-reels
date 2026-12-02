@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-02
 
+**Bulk-sync capture dates to `strata-models` and fix `capture_type` (branch `bulk-sync-capture-dates`)**
+Setting or clearing a video, chapter, scene, or cut capture date previously failed to update indexed face stills in `strata-models` because `_sync_capture_date_to_store` called `fs.index(...)` per still without `faces=` and passed invalid `capture_type="vhs_frame"` (correcting the December 1 changelog entry, which stated `capture_type="vhs_frame"`). Replaced per-still indexing with a single bulk `PATCH /api/faces/images/dates` request and corrected `capture_type` to `"video_frame"`.
+- `src/app/people.py`: `_sync_capture_date_to_store` now sends one bulk `PATCH /api/faces/images/dates` call for all indexed stills; `store` and `_sync_capture_date_to_store` now send `capture_type="video_frame"`.
+- `tests/unit/test_capture_date.py`: asserts `capture_type="video_frame"` and exercises updating and clearing capture dates via real local HTTP (`http_server`).
+
 **Hierarchical 4-level capture dates, cast age badges, and target-age 5-pose reference photo generation (branch `cast-reference-packs`)**
 Lets a person set or override when footage was recorded at all four levels (`video -> chapter -> scene -> cut`) with automatic cascading inheritance, computes each named person's age across the tape (flagging anyone missing a birth date), and adds one-click 5-angle (`front`, `±30°`, `±45°`) target-age reference photo generation on the source Faces tab via `strata-models`.
 - `src/app/dates.py` (**new**), `src/app/browse.py`, `src/app/people.py`, `src/app/server/app.py`: 4-level cascading capture-date overrides (`PUT /api/sources/{id}/scenes/{scene}/chapter-capture-date`, `.../capture-date`, `.../shots/{shot}/capture-date`), `GET /api/sources/{id}/cast-ages`, and `GET`/`POST /api/sources/{id}/cast-reference-packs`, `POST /api/people/{identity_id}/reference-packs/{pack_id}/regenerate`, `GET /api/people/{identity_id}/reference-packs/{pack_id}/images/{pose}`.
