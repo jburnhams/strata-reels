@@ -195,6 +195,12 @@ export const paths = {
   speakerCompare: '/api/sources/:id/speakers/compare',
   speakerLabels: '/api/sources/:id/speakers/labels',
   speakerTrack: '/api/sources/:id/speakers/:answer/tracks/:speaker',
+  stems: '/api/sources/:id/stems',
+  stemsSeparate: '/api/sources/:id/stems/separate',
+  stemsSpeakers: '/api/sources/:id/stems/speakers',
+  stemsFile: '/api/sources/:id/stems/file/*',
+  stemsIdentify: '/api/sources/:id/stems/identify',
+  stemsConfirm: '/api/sources/:id/stems/confirm',
   runs: '/api/workflows/tape/subjects',
   run: '/api/workflows/tape/subjects/:subject',
   runAgain: '/api/workflows/tape/subjects/:subject/run',
@@ -402,6 +408,90 @@ export const handlers = [
     mock.speakers[found.id] = { ...now, comparing: now.missing }
     mock.asked.add(found.id)
     return HttpResponse.json(shown(mock.speakers[found.id], revealed(request)), { status: 202 })
+  }),
+  http.get(at(paths.stems), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    return HttpResponse.json({
+      has_audio: true,
+      ready: false,
+      model: null,
+      duration: found.duration,
+      sample_rate: null,
+      stems: [],
+      speakers_ready: false,
+      speakers_degraded: false,
+      speaker_tracks: [],
+      identities: [],
+      has_turns: speakersOf(found.id).answers.length > 0,
+      separating: false,
+      extracting_speakers: false,
+    })
+  }),
+  http.post(at(paths.stemsSeparate), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    return HttpResponse.json(
+      {
+        has_audio: true,
+        ready: false,
+        model: null,
+        duration: found.duration,
+        sample_rate: null,
+        stems: [],
+        speakers_ready: false,
+        speakers_degraded: false,
+        speaker_tracks: [],
+        identities: [],
+        has_turns: speakersOf(found.id).answers.length > 0,
+        separating: true,
+        extracting_speakers: false,
+      },
+      { status: 202 },
+    )
+  }),
+  http.post(at(paths.stemsSpeakers), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    return HttpResponse.json(
+      {
+        has_audio: true,
+        ready: true,
+        model: 'bandit-v2-multi',
+        duration: found.duration,
+        sample_rate: 48000,
+        stems: [],
+        speakers_ready: false,
+        speakers_degraded: false,
+        speaker_tracks: [],
+        identities: [],
+        has_turns: true,
+        separating: false,
+        extracting_speakers: true,
+      },
+      { status: 202 },
+    )
+  }),
+  http.get(at(paths.stemsFile), () => new HttpResponse(proxyWebm, { headers: { 'Content-Type': 'audio/flac' } })),
+  http.post(at(paths.stemsIdentify), () => HttpResponse.json({ suggestions: {} })),
+  http.post(at(paths.stemsConfirm), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    return HttpResponse.json({
+      has_audio: true,
+      ready: true,
+      model: 'bandit-v2-multi',
+      duration: found.duration,
+      sample_rate: 48000,
+      stems: [],
+      speakers_ready: true,
+      speakers_degraded: false,
+      speaker_tracks: [],
+      identities: [],
+      has_turns: true,
+      separating: false,
+      extracting_speakers: false,
+    })
   }),
   http.get(at(paths.captureDate), () => HttpResponse.json(null)),
   http.put(at(paths.captureDate), async ({ request }) => {

@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-02
 
+**Audio stems & isolated speaker stems jobs, HTTP API, and Speakers-tab UI (branch `feat/audio-stems-ui`)**
+Wires Stage 4C's audio decomposition and speaker-stem engine into background jobs, typed HTTP endpoints, and the tape Speakers tab, and bumps `strata-python` to `>=0.4.2,<0.5` so `render.AudioStem` and `clients.voices` are live.
+- `pyproject.toml`, `uv.lock`: bump `strata-python[db]>=0.4.2,<0.5`.
+- `src/app/jobs.py`: add `audio-stems` and `speaker-stems` background job handlers and queue helpers (`separate_stems_later`, `extract_speakers_later`).
+- `src/app/stems.py`, `src/app/server/app.py`: add `StemsOut`, `StemFileOut`, `IdentifyOut` contracts and `GET /api/sources/{id}/stems`, `POST .../stems/separate`, `POST .../stems/speakers`, `GET .../stems/file/{stem_key}`, `POST .../stems/identify`, and `POST .../stems/confirm`.
+- `web/src/screens/TapeSpeakers.tsx`, `web/src/api.ts`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/handlers.ts`: add **Audio stems** panel on the Speakers tab with one-click stem separation, inline FLAC playback for `speech`, `music`, `sfx`, `residual`, and `speaker:*` tracks, voice-store identification, and one-click speaker confirmation.
+- `tests/unit/test_stems.py`, `tests/unit/test_server.py`: end-to-end HTTP + job queue tests for stems separation, speaker extraction, file streaming, identification, and confirmation.
+
 **Multi-track audio stem decomposition, speaker identification, and stem-mix rendering (branch `feat/audio-stems-remix`)**
 Stage 4C of the audio decomposition and multi-track remixing pipeline: decomposes a tape's soundtrack into lossless `speech`, `music`, `sfx`, and `residual` FLAC stems, extracts append-only per-speaker stems (`speaker:S1..Sn`) with overlap separation, links speakers to `strata-models`' shared voice store (`/api/voices/...`), and supports per-clip `stem_mix` rendering (activated once `strata-python` PR #124 with `render.AudioStem` is released).
 - `src/app/stems.py` **new**: `decompose()` (`Result(kind="audio-stems")`, verifying all 4 stems before caching), `build_speaker_stems()` (append-only `Result(kind="speaker-stems")`, `separate-speech` + `speaker-embedding` 2×2 permutation assignment only when both solo references exist), `identify_speakers()`, `confirm_speaker()` (`Override(kind="speaker-identity")` + voice store enrollment), and `resolve_clip_stems()`.

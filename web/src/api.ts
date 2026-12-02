@@ -36,6 +36,11 @@ export type PersonAgeAt = Schema<'PersonAgeAt'>
 export type PersonAgeSummary = Schema<'PersonAgeSummary'>
 export type Speakers = Schema<'Speakers'>
 export type Answer = Schema<'AnswerOut'>
+export type Stems = Schema<'StemsOut'>
+export type StemFile = Schema<'StemFileOut'>
+export type SpeakerIdentity = Schema<'SpeakerIdentityOut'>
+export type VoiceSuggestion = Schema<'VoiceSuggestionOut'>
+export type IdentifyResult = Schema<'IdentifyOut'>
 /** Someone the face store knows already, to add a group to. */
 export type Known = Schema<'Known'>
 export type Job = Schema<'Task'>
@@ -74,6 +79,7 @@ export const keys = {
   castAges: (id: number) => ['sources', id, 'cast-ages'] as const,
   castReferencePacks: (id: number) => ['sources', id, 'cast-reference-packs'] as const,
   speakers: (id: number) => ['sources', id, 'speakers'] as const,
+  stems: (id: number) => ['sources', id, 'stems'] as const,
   known: ['people'],
   jobs: ['jobs'],
   run: (id: number) => ['sources', id, 'run'] as const,

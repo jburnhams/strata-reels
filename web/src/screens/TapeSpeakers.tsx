@@ -43,7 +43,7 @@ import {
   useLeaveGuard,
   useLoad,
 } from 'strata-react'
-import { type Answer, api, keys, type Speakers } from '../api'
+import { type Answer, api, type IdentifyResult, keys, type Speakers, type Stems, type VoiceSuggestion } from '../api'
 
 /** How often the tab reads again while models are being asked. */
 const FOLLOW = 5000
@@ -77,6 +77,10 @@ export const answerName = (a: Pick<Answer, 'id' | 'model' | 'voices'>) =>
 
 /** Read again every few seconds while models are still being asked, and not otherwise. */
 export const followWhileComparing = (d: Pick<Speakers, 'comparing'> | undefined) => (d?.comparing ? FOLLOW : false)
+
+/** Read again every few seconds while audio or speaker stems are being separated. */
+export const followWhileStemsRunning = (d: Pick<Stems, 'separating' | 'extracting_speakers'> | undefined) =>
+  d?.separating || d?.extracting_speakers ? FOLLOW : false
 
 const toTurns = (d: Pick<Speakers, 'marks'>): SpeakerTurn[] => d.marks.map(t => ({ ...t }))
 
@@ -242,6 +246,7 @@ function SpeakersEditor({
         compare={compare}
         labels={api.url(`/api/sources/${id}/speakers/labels`)}
       />
+      <AudioStems id={id} />
     </div>
   )
 }
@@ -322,6 +327,156 @@ function Answers({
             ))}
           </NativeSelect>
           <MediaPlayer key={track.value} label={`Play ${track.label}`} kind="audio" src={api.url(track.value)} />
+        </div>
+      )}
+    </section>
+  )
+}
+
+function AudioStems({ id }: { id: number }) {
+  const queryClient = useQueryClient()
+  const [suggestions, setSuggestions] = useState<IdentifyResult['suggestions']>({})
+  const update = useCallback((fresh: Stems) => queryClient.setQueryData(keys.stems(id), fresh), [queryClient, id])
+  const load = useLoad({
+    queryKey: keys.stems(id),
+    queryFn: () => api.get('/api/sources/{source_id}/stems', { path: { source_id: id } }),
+    refetchInterval: q => followWhileStemsRunning(q.state.data),
+  })
+  const separate = useAsyncAction(() => api.post('/api/sources/{source_id}/stems/separate', { path: { source_id: id } }).then(update))
+  const extractSpeakers = useAsyncAction(() =>
+    api.post('/api/sources/{source_id}/stems/speakers', { path: { source_id: id }, json: { separate_overlaps: true } }).then(update),
+  )
+  const identify = useAsyncAction(() =>
+    api.post('/api/sources/{source_id}/stems/identify', { path: { source_id: id } }).then(res => setSuggestions(res.suggestions)),
+  )
+  const confirm = useAsyncAction((speakerLabel: string, match: VoiceSuggestion) => {
+    if (match.identity_id == null) return Promise.resolve()
+    return api
+      .post('/api/sources/{source_id}/stems/confirm', {
+        path: { source_id: id },
+        json: { speaker_label: speakerLabel, identity_id: match.identity_id, name: match.name ?? null },
+      })
+      .then(update)
+  })
+
+  if (load.status !== 'ready' || !load.data.has_audio) return null
+  const d = load.data
+  const confirmedBySpeaker = new Map(d.identities.map(x => [x.speaker, x]))
+
+  return (
+    <section aria-labelledby="stems-heading" className="grid gap-4 border-t border-border pt-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="grid gap-0.5">
+          <h3 id="stems-heading" className="type-heading">
+            Audio stems
+          </h3>
+          <p className="type-body-sm text-muted-foreground">
+            {d.ready
+              ? `Separated with ${d.model ?? 'separate-audio'}${d.sample_rate ? ` (${Math.round(d.sample_rate / 1000)} kHz FLAC)` : ''}.`
+              : 'Split the soundtrack into speech, music, sound effects, and lossless residual stems.'}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <AsyncButton
+            size="sm"
+            variant={d.ready ? 'outline' : 'default'}
+            phase={d.separating ? 'pending' : separate.phase}
+            error={separate.error}
+            labels={{
+              idle: d.ready ? 'Re-split stems' : 'Split audio into stems',
+              pending: 'Splitting stems…',
+              done: 'Queued',
+            }}
+            onClick={() => void separate.run()}
+          />
+          {d.ready && d.has_turns && (
+            <AsyncButton
+              size="sm"
+              variant={d.speakers_ready ? 'outline' : 'default'}
+              phase={d.extracting_speakers ? 'pending' : extractSpeakers.phase}
+              error={extractSpeakers.error}
+              labels={{
+                idle: d.speakers_ready ? 'Rebuild speaker stems' : 'Extract speaker stems',
+                pending: 'Extracting speakers…',
+                done: 'Queued',
+              }}
+              onClick={() => void extractSpeakers.run()}
+            />
+          )}
+        </div>
+      </div>
+
+      {d.stems.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {d.stems.map(stem => (
+            <div key={stem.name} className="grid gap-1.5 rounded-lg border border-border p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="type-label">{stem.label}</span>
+                {stem.level_db !== null && (
+                  <span className="type-body-sm tabular-nums text-muted-foreground">{stem.level_db.toFixed(1)} dB</span>
+                )}
+              </div>
+              <MediaPlayer key={stem.url} label={`Play ${stem.label} stem`} kind="audio" src={api.url(stem.url)} />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {d.speaker_tracks.length > 0 && (
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="grid gap-0.5">
+              <h4 className="type-label">Isolated speaker stems</h4>
+              {d.speakers_degraded && (
+                <p className="type-body-sm text-muted-foreground">
+                  Overlap separation was unavailable; overlapping speech uses balanced time-masking.
+                </p>
+              )}
+            </div>
+            <AsyncButton
+              size="sm"
+              variant="outline"
+              phase={identify.phase}
+              error={identify.error}
+              labels={{ idle: 'Identify voices', pending: 'Identifying…', done: 'Identified' }}
+              onClick={() => void identify.run()}
+            />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {d.speaker_tracks.map(track => {
+              const speakerLabel = track.name.replace(/^speaker:/, '')
+              const confirmed = confirmedBySpeaker.get(speakerLabel)
+              const matches = suggestions[speakerLabel] ?? []
+              return (
+                <div key={track.name} className="grid gap-2 rounded-lg border border-border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="type-label">{track.label}</span>
+                    {confirmed && (
+                      <span className="type-body-sm text-muted-foreground">
+                        Confirmed{confirmed.name ? `: ${confirmed.name}` : ` #${confirmed.identity_id}`}
+                      </span>
+                    )}
+                  </div>
+                  <MediaPlayer key={track.url} label={`Play ${track.label} stem`} kind="audio" src={api.url(track.url)} />
+                  {matches.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {matches.slice(0, 3).map(m => (
+                        <Button
+                          key={`${speakerLabel}-${m.identity_id ?? m.clip_id ?? m.similarity}`}
+                          size="sm"
+                          variant="ghost"
+                          disabled={m.identity_id == null || confirm.phase === 'pending'}
+                          onClick={() => void confirm.run(speakerLabel, m)}
+                        >
+                          Confirm {m.name ?? `#${m.identity_id}`} ({Math.round(m.similarity * 100)}%)
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         </div>
       )}
     </section>
