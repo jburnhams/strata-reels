@@ -280,6 +280,7 @@ def _apply_faded_slice(
     *,
     src_offset: int = 0,
     fade_samples: int = int(FADE_S * SAMPLE_RATE),
+    divisor: array.array[int] | None = None,
 ) -> None:
     n = min(end_idx - start_idx, len(dest) - start_idx, len(src) - src_offset)
     if n <= 0:
@@ -291,7 +292,9 @@ def _apply_faded_slice(
             w = 0.5 * (1.0 - math.cos(math.pi * i / fade))
         elif fade > 0 and i >= n - fade:
             w = 0.5 * (1.0 - math.cos(math.pi * (n - 1 - i) / fade))
-        dest[start_idx + i] = src[src_offset + i] * w
+        idx = start_idx + i
+        scale = (1.0 / divisor[idx]) if (divisor is not None and divisor[idx] > 1) else 1.0
+        dest[idx] = src[src_offset + i] * w * scale
 
 
 def build_speaker_stems(
@@ -359,6 +362,7 @@ def build_speaker_stems(
 
     # Resolve 2-speaker overlap spans once into per-speaker short clip paths (bounded memory; no full-tape copies).
     overlap_for_speaker: dict[str, list[tuple[float, float, str]]] = {spk: [] for spk in speakers_seen}
+    degraded = False
     if separate_overlaps:
         solo_refs = {spk: _longest_solo_turn(turns, spk) for spk in speakers_seen}
         for ov_s, ov_e, spk_a, spk_b in _overlap_spans(turns):
@@ -394,9 +398,23 @@ def build_speaker_stems(
                 overlap_for_speaker[spk_a].append((ov_s, ov_e, src_paths[idx_a]))
                 overlap_for_speaker[spk_b].append((ov_s, ov_e, src_paths[idx_b]))
             except (sm.Unavailable, sm.JobFailed, OSError, subprocess.SubprocessError) as e:
+                degraded = True
                 log.warning(
                     "%s: overlap separation [%.2f, %.2f] fell back to time-masking: %s", source_name, ov_s, ov_e, e
                 )
+
+    # Count active speakers per sample so unseparated overlaps split amplitude evenly (preserving unity sum when remixed).
+    active_count = array.array("B", [0]) * total
+    for start, end, _ in turns:
+        s_i = max(0, min(total, round(start * SAMPLE_RATE)))
+        e_i = max(s_i, min(total, round(end * SAMPLE_RATE)))
+        for idx in range(s_i, e_i):
+            if active_count[idx] < 255:
+                active_count[idx] += 1
+
+    if degraded:
+        params = {**params, "degraded": True}
+        cache_key = results.cache_key(SPEAKER_STEMS_KIND, [stems_cache_key], provenance, params)
 
     rel = _folder(cache_key, "speaker-stems")
     folder = os.path.join(settings.SETTINGS.home(), rel)
@@ -410,7 +428,7 @@ def build_speaker_stems(
                 continue
             s_i = max(0, min(total, round(start * SAMPLE_RATE)))
             e_i = max(s_i, min(total, round(end * SAMPLE_RATE)))
-            _apply_faded_slice(buf, speech, s_i, e_i, src_offset=s_i)
+            _apply_faded_slice(buf, speech, s_i, e_i, src_offset=s_i, divisor=active_count)
         for ov_s, ov_e, ov_path in overlap_for_speaker[spk]:
             try:
                 ov_buf = _read_f32_mono(ov_path, sample_rate=SAMPLE_RATE)
@@ -431,7 +449,7 @@ def build_speaker_stems(
         provenance,
         inputs=[stems_cache_key],
         parameters=params,
-        payload={"speaker_tracks": speaker_tracks, "sample_rate": SAMPLE_RATE},
+        payload={"speaker_tracks": speaker_tracks, "sample_rate": SAMPLE_RATE, "degraded": degraded},
         file=rel,
         job_id=job_id,
     )
