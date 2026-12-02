@@ -319,7 +319,8 @@ def build_speaker_stems(
 
     stems_cache_key = stems_result.cache_key
     source_name = source.name
-    norm_turns = [[round(float(s), 3), round(float(e), 3), str(spk)] for s, e, spk in turns]
+    turns = [(round(float(s), 3), round(float(e), 3), str(spk)) for s, e, spk in turns]
+    norm_turns = [[s, e, spk] for s, e, spk in turns]
     sep_now = sm.role_settings(SPEECH_SEP_ROLE) if separate_overlaps else None
     emb_now = sm.role_settings(SPEAKER_EMB_ROLE) if separate_overlaps else None
     params: dict[str, Any] = {
