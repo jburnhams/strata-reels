@@ -1089,6 +1089,21 @@ def cast_ages(db: Session, source: Source) -> CastAges:
                 )
             by_chapter[str(ci)] = entries_ch
 
+    # Per-cut (shot) dates: include cut-level date overrides for every shot a named person appears in
+    by_shot = dates.effective_by_shot(db, source)
+    if grouped_scenes is not None and by_shot:
+        for si, sc in enumerate(grouped_scenes.payload["scenes"]):
+            sc_pids = scene_people_ids.get(si, [])
+            sc_shots: list[Any] = list(sc.get("shots") or [])
+            for sh_idx in sc_shots:
+                eff_cut = by_shot.get(int(sh_idx))
+                if eff_cut is None or eff_cut.inherited_from != "cut":
+                    continue
+                for pid in sc_pids:
+                    y_cut, _ = _age_at_effective(dob_by_id[pid], eff_cut)
+                    if y_cut is not None:
+                        ages_seen[pid].append(y_cut)
+
     # Tape-level summary + missing DOB list
     missing: list[MissingDob] = []
     summaries: list[PersonAgeSummary] = []
@@ -1247,9 +1262,9 @@ def _target_ages_for(ages: CastAges, pid: int, summary: PersonAgeSummary) -> lis
         for entry in group:
             if entry.id == pid and entry.age_years is not None:
                 vals.add(max(1, round(entry.age_years)))
-    if not vals and summary.min_age_years is not None:
+    if summary.min_age_years is not None:
         vals.add(max(1, round(summary.min_age_years)))
-    if not vals and summary.max_age_years is not None:
+    if summary.max_age_years is not None:
         vals.add(max(1, round(summary.max_age_years)))
     return sorted(vals)
 

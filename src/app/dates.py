@@ -164,7 +164,11 @@ def set_chapter_date(
     starts = {int(c["scenes"][0]): str(c["start"]) for c in grouped.payload["chapters"]}
     if scene_index not in starts:
         raise ValueError(f"no chapter starts at scene {scene_index + 1} now")
-    return _put_at(db, source, CHAPTER_DATE, starts[scene_index], date, precision, author=author)
+    res = _put_at(db, source, CHAPTER_DATE, starts[scene_index], date, precision, author=author)
+    from app import people
+
+    people._sync_capture_date_to_store(db, source, people.capture_date_of(db, source))  # pyright: ignore[reportPrivateUsage]
+    return res
 
 
 def set_scene_date(
@@ -184,7 +188,11 @@ def set_scene_date(
     if not 0 <= scene_index < len(found):
         raise ValueError(f"scene {scene_index + 1} is out of range (1..{len(found)})")
     at = str(found[scene_index]["start"])
-    return _put_at(db, source, SCENE_DATE, at, date, precision, author=author)
+    res = _put_at(db, source, SCENE_DATE, at, date, precision, author=author)
+    from app import people
+
+    people._sync_capture_date_to_store(db, source, people.capture_date_of(db, source))  # pyright: ignore[reportPrivateUsage]
+    return res
 
 
 def set_cut_date(
@@ -204,7 +212,11 @@ def set_cut_date(
     if not 0 <= shot_index < len(all_shots):
         raise ValueError(f"shot {shot_index + 1} is out of range (1..{len(all_shots)})")
     at = str(all_shots[shot_index]["start"])
-    return _put_at(db, source, CUT_DATE, at, date, precision, author=author)
+    res = _put_at(db, source, CUT_DATE, at, date, precision, author=author)
+    from app import people
+
+    people._sync_capture_date_to_store(db, source, people.capture_date_of(db, source))  # pyright: ignore[reportPrivateUsage]
+    return res
 
 
 def effective_by_shot(db: Session, source: Source) -> dict[int, EffectiveDate | None]:
