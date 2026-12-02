@@ -118,6 +118,8 @@ export function correctedScenes(marks = mock.marks, titles = mock.titles): Scene
       reasons: mark === undefined ? (was?.reasons ?? []) : [...(was?.reasons ?? []), 'you started a chapter here'],
       name: was?.name ?? null,
       title: titles[scenes[0]] ?? null,
+      capture_date: null,
+      effective_capture_date: null,
     }
   })
   return {
@@ -177,9 +179,15 @@ export const paths = {
   chapterMark: '/api/sources/:id/scenes/:scene/chapter-mark',
   sceneMark: '/api/sources/:id/shots/:shot/scene-mark',
   chapterTitle: '/api/sources/:id/scenes/:scene/chapter-title',
+  chapterCaptureDate: '/api/sources/:id/scenes/:scene/chapter-capture-date',
+  sceneCaptureDate: '/api/sources/:id/scenes/:scene/capture-date',
+  cutCaptureDate: '/api/sources/:id/shots/:shot/capture-date',
   people: '/api/sources/:id/people',
   captureDate: '/api/sources/:id/capture-date',
   castReferences: '/api/sources/:id/cast-references',
+  castAges: '/api/sources/:id/cast-ages',
+  castReferencePacks: '/api/sources/:id/cast-reference-packs',
+  regeneratePackSlot: '/api/people/:identityId/reference-packs/:packId/regenerate',
   faceCrop: '/api/files/:signature/face-crops/:id/:face',
   known: '/api/people',
   speakers: '/api/sources/:id/speakers',
@@ -402,6 +410,48 @@ export const handlers = [
     return HttpResponse.json({ date: body.date, precision: body.precision ?? 'year', source: 'human' })
   }),
   http.get(at(paths.castReferences), () => HttpResponse.json({ capture_date: null, people: [] })),
+  http.get(at(paths.castAges), () => HttpResponse.json({ missing_dob: [], people: [], by_chapter: {}, by_scene: {} })),
+  http.get(at(paths.castReferencePacks), () => HttpResponse.json({ people: [], running: false })),
+  http.post(at(paths.castReferencePacks), () => HttpResponse.json({ people: [], running: false })),
+  http.post(at(paths.regeneratePackSlot), ({ params }) =>
+    HttpResponse.json({
+      id: String(params.packId),
+      identity_id: Number(params.identityId),
+      target_age: 30,
+      gender: null,
+      pinned: false,
+      slots: [],
+    }),
+  ),
+  http.put(at(paths.chapterCaptureDate), async ({ params, request }) => {
+    const scene = Number(params.scene)
+    const b = (await request.json()) as { date?: string | null; precision?: string | null }
+    const d = correctedScenes()
+    const eff = b.date ? { date: b.date, precision: b.precision ?? 'day', source: 'human', inherited_from: 'chapter' as const } : null
+    if (d.chapters) {
+      d.chapters = d.chapters.map(c => (c.scenes[0] === scene ? { ...c, capture_date: eff, effective_capture_date: eff } : c))
+    }
+    return HttpResponse.json(d)
+  }),
+  http.put(at(paths.sceneCaptureDate), async ({ params, request }) => {
+    const scene = Number(params.scene)
+    const b = (await request.json()) as { date?: string | null; precision?: string | null }
+    const d = correctedScenes()
+    const eff = b.date ? { date: b.date, precision: b.precision ?? 'day', source: 'human', inherited_from: 'scene' as const } : null
+    d.scenes = d.scenes.map(s => (s.index === scene ? { ...s, capture_date: eff, effective_capture_date: eff } : s))
+    return HttpResponse.json(d)
+  }),
+  http.put(at(paths.cutCaptureDate), async ({ params, request }) => {
+    const shot = Number(params.shot)
+    const b = (await request.json()) as { date?: string | null; precision?: string | null }
+    const d = correctedScenes()
+    const eff = b.date ? { date: b.date, precision: b.precision ?? 'day', source: 'human', inherited_from: 'cut' as const } : null
+    d.scenes = d.scenes.map(s => ({
+      ...s,
+      cuts: s.cuts.map(c => (c.shot === shot ? { ...c, capture_date: eff, effective_capture_date: eff } : c)),
+    }))
+    return HttpResponse.json(d)
+  }),
   http.get(at(paths.transcript), ({ params }) =>
     Number(params.id) === tapeId
       ? HttpResponse.json(tapeTranscript)

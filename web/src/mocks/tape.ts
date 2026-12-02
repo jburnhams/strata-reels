@@ -238,6 +238,7 @@ export const tapeScenes: Scenes = {
   waiting: null,
   regrouping: false,
   resplitting: false,
+  capture_date: null,
   chapters: [
     {
       index: 0,
@@ -255,6 +256,8 @@ export const tapeScenes: Scenes = {
         model: 'qwen3.5-9b-vl',
       },
       title: null,
+      capture_date: null,
+      effective_capture_date: null,
     },
     {
       index: 1,
@@ -272,6 +275,8 @@ export const tapeScenes: Scenes = {
         model: 'qwen3.5-9b-vl',
       },
       title: null,
+      capture_date: null,
+      effective_capture_date: null,
     },
     {
       index: 2,
@@ -289,6 +294,8 @@ export const tapeScenes: Scenes = {
         model: 'qwen3.5-9b-vl',
       },
       title: null,
+      capture_date: null,
+      effective_capture_date: null,
     },
   ],
   scenes: plan.map((p, index) => {
@@ -307,6 +314,8 @@ export const tapeScenes: Scenes = {
         end: Math.round((p.start + (k + 1) * long) * 10) / 10,
         frame: frames.length ? { time: at, url: `/api/sources/${tapeId}/thumbnails/${thumbName(at)}` } : null,
         mark: null,
+        capture_date: null,
+        effective_capture_date: null,
       }
     })
     return {
@@ -323,6 +332,8 @@ export const tapeScenes: Scenes = {
       faces: p.faces,
       speech: p.speech,
       mark: null,
+      capture_date: null,
+      effective_capture_date: null,
     }
   }),
 }
@@ -372,6 +383,7 @@ export const waitingScenes = (id: number): Scenes => ({
   chapters: null,
   regrouping: false,
   resplitting: false,
+  capture_date: null,
 })
 
 /** `GET /api/sources/5/transcript`: what is said, phrase by phrase, with one doubtful stretch of hiss. */

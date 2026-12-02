@@ -27,9 +27,13 @@ export type FaceGroup = Schema<'Group'>
 export type FaceMember = Schema<'Member'>
 export type Person = Schema<'Person'>
 export type CaptureDate = Schema<'CaptureDate'>
+export type EffectiveDate = Schema<'EffectiveDate'>
 export type CastReference = Schema<'CastReference'>
 export type CastPersonReferences = Schema<'CastPersonReferences'>
 export type CastReferences = Schema<'CastReferences'>
+export type CastAges = Schema<'CastAges'>
+export type PersonAgeAt = Schema<'PersonAgeAt'>
+export type PersonAgeSummary = Schema<'PersonAgeSummary'>
 export type Speakers = Schema<'Speakers'>
 export type Answer = Schema<'AnswerOut'>
 /** Someone the face store knows already, to add a group to. */
@@ -50,6 +54,10 @@ export type Revision = Schema<'RevisionOut'>
 export type Clip = Schema<'Clip'>
 /** A version rendered to a file (src/app/renders.py): its job's state, then the file and its manifest. */
 export type Render = Schema<'RenderOut'>
+export type CastReferencePacks = Schema<'CastReferencePacks'>
+export type CastPersonPacks = Schema<'CastPersonPacks'>
+export type ReferencePack = Schema<'ReferencePack'>
+export type ReferencePackSlot = Schema<'ReferencePackSlot'>
 
 export const api = createTypedApi<paths>()
 
@@ -63,6 +71,8 @@ export const keys = {
   people: (id: number) => ['sources', id, 'people'] as const,
   captureDate: (id: number) => ['sources', id, 'capture-date'] as const,
   castReferences: (id: number) => ['sources', id, 'cast-references'] as const,
+  castAges: (id: number) => ['sources', id, 'cast-ages'] as const,
+  castReferencePacks: (id: number) => ['sources', id, 'cast-reference-packs'] as const,
   speakers: (id: number) => ['sources', id, 'speakers'] as const,
   known: ['people'],
   jobs: ['jobs'],

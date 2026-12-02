@@ -90,6 +90,9 @@ import {
   MediaPlayer,
   type MediaSpanData,
   PageHeader,
+  PartialDateField,
+  type PartialDatePrecision,
+  type PartialDateValue,
   Popover,
   Skeleton,
   Status,
@@ -109,6 +112,7 @@ import {
 import {
   api,
   type Chapter,
+  type EffectiveDate,
   FINISHED,
   keys,
   type Scene,
@@ -404,8 +408,11 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
   const corrections = useMemo<Corrections>(() => {
     const shown = (d: Scenes) => {
       queryClient.setQueryData(keys.scenes(source.id), d)
+      void queryClient.invalidateQueries({ queryKey: keys.castAges(source.id) })
+      void queryClient.invalidateQueries({ queryKey: keys.castReferencePacks(source.id) })
       poll()
     }
+    const dateJson = (v: PartialDateValue) => ({ date: v?.date ?? null, precision: v?.precision ?? null })
     return {
       mark: (scene, start) =>
         api
@@ -416,6 +423,27 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
       rename: (scene, title) =>
         api
           .put('/api/sources/{source_id}/scenes/{scene}/chapter-title', { path: { source_id: source.id, scene }, json: { title } })
+          .then(shown),
+      chapterDate: (scene, value) =>
+        api
+          .put('/api/sources/{source_id}/scenes/{scene}/chapter-capture-date', {
+            path: { source_id: source.id, scene },
+            json: dateJson(value),
+          })
+          .then(shown),
+      sceneDate: (scene, value) =>
+        api
+          .put('/api/sources/{source_id}/scenes/{scene}/capture-date', {
+            path: { source_id: source.id, scene },
+            json: dateJson(value),
+          })
+          .then(shown),
+      cutDate: (shot, value) =>
+        api
+          .put('/api/sources/{source_id}/shots/{shot}/capture-date', {
+            path: { source_id: source.id, shot },
+            json: dateJson(value),
+          })
           .then(shown),
     }
   }, [queryClient, poll, source.id])
@@ -556,6 +584,8 @@ function SceneList({
           // A scene inside a chapter can start one; the first of a chapter is joined from the chapter's header.
           onMark={marking && s.index > 0 && (i > 0 || s.mark !== null) ? corrections.mark : undefined}
           onSplit={corrections.split}
+          onSceneDate={corrections.sceneDate}
+          onCutDate={corrections.cutDate}
         />
       ))}
     </ol>
@@ -582,6 +612,9 @@ type Corrections = {
   /** The person's title for the chapter that starts at scene `scene` (not its place in the list, which a regroup
    *  renumbers), or null for the namer's. */
   rename: (scene: number, title: string | null) => Promise<void>
+  chapterDate: (scene: number, value: PartialDateValue) => Promise<void>
+  sceneDate: (scene: number, value: PartialDateValue) => Promise<void>
+  cutDate: (shot: number, value: PartialDateValue) => Promise<void>
 }
 
 /** The chapters' check: the gate waiting for the person, or when they confirmed them; regrouping says so first. */
@@ -680,6 +713,13 @@ function ChapterItem({
             {`Download chapter ${chapter.index + 1}`}
           </ButtonLink>
           <RenameChapter chapter={chapter} rename={corrections.rename} />
+          <DatePopover
+            label={`Date of chapter ${chapter.index + 1}`}
+            triggerLabel={`Date chapter ${chapter.index + 1}`}
+            own={chapter.capture_date}
+            effective={chapter.effective_capture_date}
+            save={value => corrections.chapterDate(chapter.scenes[0], value)}
+          />
           {chapter.index > 0 && first && first.mark === null && (
             <MarkButton
               label={`Join chapter ${chapter.index + 1} to chapter ${chapter.index}`}
@@ -761,6 +801,72 @@ function RenameChapter({ chapter, rename }: { chapter: Chapter; rename: Correcti
   )
 }
 
+function toDateValue(cd: EffectiveDate | null | undefined): PartialDateValue {
+  if (!cd) return null
+  return { date: cd.date, precision: cd.precision as PartialDatePrecision }
+}
+
+function DatePopover({
+  label,
+  triggerLabel,
+  own,
+  effective,
+  save,
+}: {
+  label: string
+  triggerLabel: string
+  own: EffectiveDate | null | undefined
+  effective: EffectiveDate | null | undefined
+  save: (value: PartialDateValue) => Promise<void>
+}) {
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState<PartialDateValue>(() => toDateValue(own))
+  const action = useAsyncAction(async (next: PartialDateValue) => {
+    await save(next)
+    setOpen(false)
+  })
+  const hint = own
+    ? `Override set here (${own.date}).`
+    : effective
+      ? `Inherited from ${effective.inherited_from} (${effective.date}).`
+      : 'Year, month or exact day (e.g. 1989-12-25 or 19891225).'
+  return (
+    <Popover
+      label={label}
+      open={open}
+      onOpenChange={o => {
+        setOpen(o)
+        setDraft(toDateValue(own ?? effective))
+      }}
+      trigger={
+        <Button size="sm" variant="outline">
+          {effective ? `${triggerLabel}: ${effective.date}` : triggerLabel}
+        </Button>
+      }
+    >
+      <form
+        onSubmit={e => {
+          e.preventDefault()
+          void action.run(draft)
+        }}
+        className="grid gap-3"
+      >
+        <Field label={label} hint={hint} error={action.error}>
+          <PartialDateField value={draft} onChange={setDraft} />
+        </Field>
+        <div className="flex flex-wrap gap-2">
+          <AsyncButton type="submit" size="sm" phase={action.phase} labels={{ idle: 'Save date', pending: 'Saving…', done: 'Saved' }} />
+          {own && (
+            <Button size="sm" variant="ghost" onClick={() => void action.run(null)}>
+              Clear override
+            </Button>
+          )}
+        </div>
+      </form>
+    </Popover>
+  )
+}
+
 // Memoised: only the scene being played gets a `time`, so the playhead re-draws one scene.
 const SceneItem = memo(function SceneItem({
   sourceId,
@@ -771,6 +877,8 @@ const SceneItem = memo(function SceneItem({
   onSeek,
   onMark,
   onSplit,
+  onSceneDate,
+  onCutDate,
 }: {
   sourceId: number
   scene: Scene
@@ -782,6 +890,8 @@ const SceneItem = memo(function SceneItem({
   onMark?: Corrections['mark']
   /** The person's word on a cut inside or at the start of this scene (stable: the page's one `corrections.split`). */
   onSplit: Corrections['split']
+  onSceneDate: Corrections['sceneDate']
+  onCutDate: Corrections['cutDate']
 }) {
   const [shotsOpen, setShotsOpen] = useState(false)
   const name = sceneName(scene)
@@ -826,6 +936,13 @@ const SceneItem = memo(function SceneItem({
         >
           {`Download ${name.toLowerCase()}`}
         </ButtonLink>
+        <DatePopover
+          label={`Date of ${name.toLowerCase()}`}
+          triggerLabel={`Date ${name.toLowerCase()}`}
+          own={scene.capture_date}
+          effective={scene.effective_capture_date}
+          save={value => onSceneDate(scene.index, value)}
+        />
         <span>{format.count(scene.shots, 'shot')}</span>
         {scene.people?.length ? <span>{describeCast(scene.people)}</span> : faces && <span>{faces}</span>}
         {scene.confidence !== null && scene.confidence < UNSURE && (
@@ -843,7 +960,7 @@ const SceneItem = memo(function SceneItem({
         <blockquote className="border-l-2 border-border pl-3 type-body-sm text-muted-foreground">“{scene.speech}”</blockquote>
       ) : null}
       <Disclosure summary={`The shots of ${name.toLowerCase()}`} open={shotsOpen} onOpenChange={setShotsOpen}>
-        <SceneShots sourceId={sourceId} scene={scene} onSeek={onSeek} onSplit={onSplit} />
+        <SceneShots sourceId={sourceId} scene={scene} onSeek={onSeek} onSplit={onSplit} onCutDate={onCutDate} />
       </Disclosure>
       <Disclosure summary={`What ${name.toLowerCase()} shows, and why`} open={open} onOpenChange={onOpenChange}>
         <SceneDetail scene={scene} />
@@ -860,11 +977,13 @@ function SceneShots({
   scene,
   onSeek,
   onSplit,
+  onCutDate,
 }: {
   sourceId: number
   scene: Scene
   onSeek: (t: number, play?: boolean) => void
   onSplit: Corrections['split']
+  onCutDate: Corrections['cutDate']
 }) {
   return (
     <ol aria-label={`Shots of ${sceneName(scene).toLowerCase()}`} className="grid gap-3">
@@ -896,6 +1015,13 @@ function SceneShots({
             >
               {`Download ${label.toLowerCase()}`}
             </ButtonLink>
+            <DatePopover
+              label={`Date of ${label.toLowerCase()} in ${sceneName(scene).toLowerCase()}`}
+              triggerLabel={`Date ${label.toLowerCase()}`}
+              own={c.capture_date}
+              effective={c.effective_capture_date}
+              save={value => onCutDate(c.shot, value)}
+            />
             {marked && <Status tone="info">{marked}</Status>}
             {/* keyed by what each does, so a mark's "Saved" does not carry over to the button that replaces it */}
             {first && scene.index === 0 ? null : c.mark !== null ? (

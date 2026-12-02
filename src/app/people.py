@@ -46,7 +46,8 @@ from strata_python.clients import models as sm
 from strata_python.contracts import ApiModel
 from strata_python.links import Links
 
-from app import derived, overrides, results, scenes, settings, shots
+from app import dates, derived, overrides, results, scenes, settings, shots
+from app.dates import EffectiveDate
 from app.models import Override, Result, Source
 
 ROLE = "face-tracks"
@@ -191,12 +192,17 @@ def store(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
     results.release(db)  # a call to the face store per still, hundreds of them: no transaction held across them
     fs.set_tag(TAG, opt_in=True)
     cd = capture_date_of(db, source)
-    taken_at = capture_timestamp(cd)
+    fallback_taken_at = capture_timestamp(cd)
+    shot_dates = dates.effective_by_shot(db, source)
     w, h = still_size(got.width, got.height)
     kx, ky = w / got.width if got.width else 1.0, h / got.height if got.height else 1.0
     folder = os.path.join(derived.path_of(tracked), "stills")
     by_track: dict[str, list[int]] = {}
     for t in got.tracks:
+        eff_cd = shot_dates.get(t.shot) if t.shot is not None else None
+        t_taken_at = dates.to_timestamp(eff_cd.date) if eff_cd is not None else fallback_taken_at
+        t_prec = eff_cd.precision if eff_cd is not None else (cd.precision if cd is not None else None)
+        t_source = eff_cd.source if eff_cd is not None else (cd.source if cd is not None else None)
         faces: list[int] = []
         for st in t.stills:
             if not st.image or not st.embedding or len(st.bbox) != 4:
@@ -219,10 +225,10 @@ def store(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
                 model=model,
                 width=w,
                 height=h,
-                taken_at=taken_at,
+                taken_at=t_taken_at,
                 capture_type="vhs_frame",
-                taken_precision=cd.precision if cd is not None else None,
-                taken_source=cd.source if cd is not None else None,
+                taken_precision=t_prec,
+                taken_source=t_source,
             )
             faces += [f.id for f in img.faces[:1]]
         if faces:
@@ -821,15 +827,22 @@ def capture_date_of(db: Session, source: Source) -> CaptureDate | None:
 
 
 def _sync_capture_date_to_store(db: Session, source: Source, cd: CaptureDate | None) -> None:
-    """Propagate updated capture-date metadata to stills already indexed in strata-models (best-effort)."""
+    """Propagate updated capture-date metadata (including hierarchical chapter/scene/cut dates) to indexed stills."""
     tracked = current_tracks(db, source)
-    if tracked is None or current_store(db, source) is None:
+    if tracked is None or tracked.file is None or current_store(db, source) is None:
+        return
+    if not os.path.isfile(_file(tracked)):
         return
     got = tracks_of(tracked)
-    taken_at = capture_timestamp(cd)
+    by_shot = dates.effective_by_shot(db, source)
+    fallback_ts = capture_timestamp(cd)
     w, h = still_size(got.width, got.height)
     folder = os.path.join(derived.path_of(tracked), "stills")
     for t in got.tracks:
+        eff = by_shot.get(t.shot) if t.shot is not None else None
+        taken_at = dates.to_timestamp(eff.date) if eff is not None else fallback_ts
+        prec = eff.precision if eff is not None else (cd.precision if cd else None)
+        src_kind = eff.source if eff is not None else (cd.source if cd else None)
         for st in t.stills:
             if not st.image or not st.embedding or len(st.bbox) != 4:
                 continue
@@ -841,8 +854,8 @@ def _sync_capture_date_to_store(db: Session, source: Source, cd: CaptureDate | N
                 width=w,
                 height=h,
                 taken_at=taken_at,
-                taken_precision=cd.precision if cd else None,
-                taken_source=cd.source if cd else None,
+                taken_precision=prec,
+                taken_source=src_kind,
                 capture_type="vhs_frame",
             )
 
@@ -933,3 +946,372 @@ def cast_references(
             )
         )
     return CastReferences(capture_date=cd, people=out_people)
+
+
+class MissingDob(ApiModel):
+    """A named cast member on this tape who does not yet have a birth date recorded in strata-models."""
+
+    id: int
+    name: str | None
+
+
+class PersonAgeAt(ApiModel):
+    """A cast member's computed age at one chapter or scene of the tape."""
+
+    id: int
+    name: str | None
+    age_years: float | None = None
+    age_band: str | None = None
+    missing_dob: bool = False
+    effective_date: EffectiveDate | None = None
+
+
+class PersonAgeSummary(ApiModel):
+    """A cast member's DOB status and age range across all dated levels of the tape."""
+
+    id: int
+    name: str | None
+    birth_date: str | None = None
+    missing_dob: bool = False
+    min_age_years: float | None = None
+    max_age_years: float | None = None
+    age_band: str | None = None
+
+
+class CastAges(ApiModel):
+    """Computed ages for named cast members across video, chapters and scenes, plus everyone missing a DOB."""
+
+    missing_dob: list[MissingDob]
+    people: list[PersonAgeSummary]
+    by_chapter: dict[str, list[PersonAgeAt]]
+    by_scene: dict[str, list[PersonAgeAt]]
+
+
+def _age_at_effective(birth_date: str | None, eff: EffectiveDate | None) -> tuple[float | None, str | None]:
+    if not birth_date or eff is None:
+        return None, None
+    ts = dates.to_timestamp(eff.date)
+    years = fs.age_at(birth_date, ts)
+    if years is None:
+        return None, None
+    return round(years, 1), fs.age_band(years)
+
+
+def cast_ages(db: Session, source: Source) -> CastAges:
+    """Compute ages for every named cast member across video, chapters and scenes, flagging anyone without a DOB."""
+    kept = current_store(db, source)
+    if kept is None:
+        return CastAges(missing_dob=[], people=[], by_chapter={}, by_scene={})
+    faces: dict[str, list[int]] = kept.payload["faces"]
+    state = decide(faces, decisions(faces, kept.payload["tag"]), skipped(db, source, kept))
+    ident_ids = sorted(set(state.person.values()))
+    if not ident_ids:
+        return CastAges(missing_dob=[], people=[], by_chapter={}, by_scene={})
+
+    dob_by_id: dict[int, str | None] = {}
+    name_by_id: dict[int, str | None] = {}
+    for pid in ident_ids:
+        ident = fs.identity(pid, app=APP)
+        name_by_id[pid] = ident.name
+        raw_dob = ident.fields.get("birth_date")
+        dob_by_id[pid] = str(raw_dob).strip() if isinstance(raw_dob, str) and raw_dob.strip() else None
+
+    vdate = dates.video_date(db, source)
+    c_dates = dates.level_dates(db, source, "chapter")
+    s_dates = dates.level_dates(db, source, "scene")
+    grouped_scenes = scenes.current(db, source)
+    from app import chapters
+
+    grouped_chapters = chapters.current(db, source)
+    cast_res = current_cast(db, source)
+
+    chapter_date_for_scene: dict[int, EffectiveDate | None] = {}
+    by_chapter: dict[str, list[PersonAgeAt]] = {}
+    by_scene: dict[str, list[PersonAgeAt]] = {}
+    ages_seen: dict[int, list[float]] = {pid: [] for pid in ident_ids}
+
+    if grouped_chapters is not None:
+        for ch in grouped_chapters.payload["chapters"]:
+            c_cd = c_dates.get(str(ch["start"]))
+            for si in ch["scenes"]:
+                chapter_date_for_scene[int(si)] = c_cd
+
+    # Per-scene ages
+    scene_people_ids: dict[int, list[int]] = {}
+    if grouped_scenes is not None and cast_res is not None:
+        for si, sc in enumerate(grouped_scenes.payload["scenes"]):
+            eff_sc = dates.resolve(vdate, chapter_date_for_scene.get(si), s_dates.get(str(sc["start"])))
+            in_sc = in_scene(cast_res.payload, sc["start"])
+            pids = [int(p["id"]) for p in in_sc if int(p["id"]) in name_by_id]
+            scene_people_ids[si] = pids
+            entries: list[PersonAgeAt] = []
+            for pid in pids:
+                dob = dob_by_id[pid]
+                years, band = _age_at_effective(dob, eff_sc)
+                if years is not None:
+                    ages_seen[pid].append(years)
+                entries.append(
+                    PersonAgeAt(
+                        id=pid,
+                        name=name_by_id[pid],
+                        age_years=years,
+                        age_band=band,
+                        missing_dob=dob is None,
+                        effective_date=eff_sc,
+                    )
+                )
+            by_scene[str(si)] = entries
+
+    # Per-chapter ages (union of people seen in that chapter's scenes)
+    if grouped_chapters is not None:
+        for ci, ch in enumerate(grouped_chapters.payload["chapters"]):
+            eff_ch = dates.resolve(vdate, c_dates.get(str(ch["start"])))
+            seen_ch: list[int] = []
+            for si in ch["scenes"]:
+                for pid in scene_people_ids.get(int(si), []):
+                    if pid not in seen_ch:
+                        seen_ch.append(pid)
+            entries_ch: list[PersonAgeAt] = []
+            for pid in seen_ch:
+                dob = dob_by_id[pid]
+                years, band = _age_at_effective(dob, eff_ch)
+                if years is not None:
+                    ages_seen[pid].append(years)
+                entries_ch.append(
+                    PersonAgeAt(
+                        id=pid,
+                        name=name_by_id[pid],
+                        age_years=years,
+                        age_band=band,
+                        missing_dob=dob is None,
+                        effective_date=eff_ch,
+                    )
+                )
+            by_chapter[str(ci)] = entries_ch
+
+    # Per-cut (shot) dates: restrict each cut-level date override to people with a named track in that shot
+    by_shot = dates.effective_by_shot(db, source)
+    tracks_res = current_tracks(db, source)
+    if tracks_res is not None and by_shot:
+        pids_by_shot: dict[int, set[int]] = {}
+        for tr in tracks_res.payload.get("tracks", []):
+            pid = state.person.get(str(tr["id"]))
+            if pid is not None and pid in name_by_id:
+                pids_by_shot.setdefault(int(tr["shot"]), set()).add(pid)
+        for sh_idx, eff_cut in by_shot.items():
+            if eff_cut is None or eff_cut.inherited_from != "cut":
+                continue
+            for pid in sorted(pids_by_shot.get(sh_idx, ())):
+                y_cut, _ = _age_at_effective(dob_by_id[pid], eff_cut)
+                if y_cut is not None:
+                    ages_seen[pid].append(y_cut)
+
+    # Tape-level summary + missing DOB list
+    missing: list[MissingDob] = []
+    summaries: list[PersonAgeSummary] = []
+    for pid in ident_ids:
+        dob = dob_by_id[pid]
+        if dob is None:
+            missing.append(MissingDob(id=pid, name=name_by_id[pid]))
+        vals = ages_seen[pid]
+        if not vals and vdate is not None:
+            y, _ = _age_at_effective(dob, vdate)
+            if y is not None:
+                vals = [y]
+        min_a = min(vals) if vals else None
+        max_a = max(vals) if vals else None
+        summaries.append(
+            PersonAgeSummary(
+                id=pid,
+                name=name_by_id[pid],
+                birth_date=dob,
+                missing_dob=dob is None,
+                min_age_years=min_a,
+                max_age_years=max_a,
+                age_band=fs.age_band(min_a) if min_a is not None else None,
+            )
+        )
+    return CastAges(missing_dob=missing, people=summaries, by_chapter=by_chapter, by_scene=by_scene)
+
+
+class ReferencePackSlot(ApiModel):
+    """One pose angle in a target-age multi-pose reference pack from strata-models."""
+
+    pose: str
+    target_yaw: float | None = None
+    status: str
+    image_url: str | None = None
+    detected_yaw: float | None = None
+    error: str | None = None
+
+
+class ReferencePack(ApiModel):
+    """A 5-angle target-age reference pack for one identity in strata-models."""
+
+    id: str
+    identity_id: int
+    target_age: float
+    gender: str | None = None
+    pinned: bool = False
+    slots: list[ReferencePackSlot]
+
+
+class CastPersonPacks(ApiModel):
+    """Target ages needed on this tape and existing/generating reference packs for one named person."""
+
+    identity_id: int
+    name: str | None = None
+    missing_dob: bool = False
+    target_ages: list[int]
+    missing_ages: list[int]
+    packs: list[ReferencePack]
+
+
+class CastReferencePacks(ApiModel):
+    """Target-age multi-pose reference packs for every named person on this tape."""
+
+    people: list[CastPersonPacks]
+    running: bool = False
+
+
+def _models_url(path: str) -> str:
+    url = sm.url().rstrip("/") + path
+    if not url.startswith(("http://", "https://")):
+        raise ValueError(f"invalid strata-models URL: {url!r}")
+    return url
+
+
+def _models_json(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    url = _models_url(path)
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)  # noqa: S310
+    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
+        return json.loads(resp.read())
+
+
+def _models_bytes(path: str) -> tuple[bytes, str]:
+    url = _models_url(path)
+    with urllib.request.urlopen(url, timeout=30) as resp:  # noqa: S310
+        ct = resp.headers.get("Content-Type") or "image/png"
+        return resp.read(), ct
+
+
+def _parse_pack(raw: Mapping[str, Any]) -> ReferencePack:
+    iid = int(raw["identity_id"])
+    pid = str(raw["id"])
+    slots: list[ReferencePackSlot] = []
+    raw_slots: list[Mapping[str, Any]] = list(raw.get("slots") or [])
+    for sl in raw_slots:
+        pose = str(sl["pose"])
+        has_img = sl.get("status") == "done" and bool(sl.get("portrait_url") or sl.get("crop_url"))
+        slots.append(
+            ReferencePackSlot(
+                pose=pose,
+                target_yaw=float(sl["target_yaw"]) if sl.get("target_yaw") is not None else None,
+                status=str(sl.get("status") or "queued"),
+                image_url=f"/api/people/{iid}/reference-packs/{pid}/images/{pose}" if has_img else None,
+                detected_yaw=float(sl["detected_yaw"]) if sl.get("detected_yaw") is not None else None,
+                error=str(sl["error"]) if sl.get("error") else None,
+            )
+        )
+    return ReferencePack(
+        id=pid,
+        identity_id=iid,
+        target_age=float(raw.get("target_age") or 0.0),
+        gender=str(raw["gender"]) if raw.get("gender") else None,
+        pinned=bool(raw.get("pinned", False)),
+        slots=slots,
+    )
+
+
+def list_identity_packs(identity_id: int) -> list[ReferencePack]:
+    data = _models_json("GET", f"/api/identities/{int(identity_id)}/reference-packs")
+    raw_items: list[Mapping[str, Any]] = list(data.get("items") or [])
+    return [_parse_pack(item) for item in raw_items]
+
+
+def create_identity_pack(
+    identity_id: int,
+    *,
+    target_age: float,
+    gender: str | None = None,
+) -> ReferencePack:
+    body: dict[str, Any] = {"target_age": float(target_age)}
+    if gender:
+        body["gender"] = gender
+    return _parse_pack(_models_json("POST", f"/api/identities/{int(identity_id)}/reference-packs", body))
+
+
+def regenerate_reference_pack_slot(identity_id: int, pack_id: str, *, pose: str) -> ReferencePack:
+    raw = _models_json(
+        "POST",
+        f"/api/identities/{int(identity_id)}/reference-packs/{pack_id}/regenerate",
+        {"pose": pose},
+    )
+    return _parse_pack(raw)
+
+
+def reference_pack_image(identity_id: int, pack_id: str, pose: str, *, variant: str = "portrait") -> tuple[bytes, str]:
+    return _models_bytes(
+        f"/api/identities/{int(identity_id)}/reference-packs/{pack_id}/images/{pose}?variant={variant}"
+    )
+
+
+def _target_ages_for(ages: CastAges, pid: int, summary: PersonAgeSummary) -> list[int]:
+    vals: set[int] = set()
+    for group in (*ages.by_scene.values(), *ages.by_chapter.values()):
+        for entry in group:
+            if entry.id == pid and entry.age_years is not None:
+                vals.add(max(1, round(entry.age_years)))
+    if summary.min_age_years is not None:
+        vals.add(max(1, round(summary.min_age_years)))
+    if summary.max_age_years is not None:
+        vals.add(max(1, round(summary.max_age_years)))
+    return sorted(vals)
+
+
+def cast_reference_packs(db: Session, source: Source) -> CastReferencePacks:
+    """For every named person on this tape, compute needed target ages and fetch matching 5-pose packs from strata-models."""
+    ages = cast_ages(db, source)
+    out_people: list[CastPersonPacks] = []
+    running = False
+    for summary in ages.people:
+        targets = _target_ages_for(ages, summary.id, summary)
+        packs = list_identity_packs(summary.id)
+        for pack in packs:
+            if any(sl.status in ("queued", "running") for sl in pack.slots):
+                running = True
+        missing = [age for age in targets if not any(abs(p.target_age - age) <= 0.6 for p in packs)]
+        out_people.append(
+            CastPersonPacks(
+                identity_id=summary.id,
+                name=summary.name,
+                missing_dob=summary.missing_dob,
+                target_ages=targets,
+                missing_ages=missing,
+                packs=packs,
+            )
+        )
+    return CastReferencePacks(people=out_people, running=running)
+
+
+def generate_cast_reference_packs(
+    db: Session,
+    source: Source,
+    *,
+    identity_id: int | None = None,
+    target_age: float | None = None,
+    gender: str | None = None,
+) -> CastReferencePacks:
+    """Queue 5-pose target-age reference packs in strata-models for one person/age, or for all missing cast ages."""
+    if identity_id is not None and target_age is not None:
+        create_identity_pack(identity_id, target_age=target_age, gender=gender)
+        return cast_reference_packs(db, source)
+    current = cast_reference_packs(db, source)
+    for person in current.people:
+        if identity_id is not None and person.identity_id != identity_id:
+            continue
+        for age in person.missing_ages:
+            create_identity_pack(person.identity_id, target_age=float(age), gender=gender)
+    return cast_reference_packs(db, source)

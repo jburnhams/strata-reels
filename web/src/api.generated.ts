@@ -122,6 +122,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/people/{identity_id}/reference-packs/{pack_id}/images/{pose}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Pack Image */
+        get: operations["get_pack_image_api_people__identity_id__reference_packs__pack_id__images__pose__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people/{identity_id}/reference-packs/{pack_id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Regenerate Pack Slot */
+        post: operations["post_regenerate_pack_slot_api_people__identity_id__reference_packs__pack_id__regenerate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reels": {
         parameters: {
             query?: never;
@@ -398,6 +432,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/cast-ages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cast Ages */
+        get: operations["get_cast_ages_api_sources__source_id__cast_ages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/cast-reference-packs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cast Reference Packs */
+        get: operations["get_cast_reference_packs_api_sources__source_id__cast_reference_packs_get"];
+        put?: never;
+        /** Post Cast Reference Packs */
+        post: operations["post_cast_reference_packs_api_sources__source_id__cast_reference_packs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/cast-references": {
         parameters: {
             query?: never;
@@ -518,6 +587,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/scenes/{scene}/capture-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Scene Capture Date */
+        put: operations["put_scene_capture_date_api_sources__source_id__scenes__scene__capture_date_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/scenes/{scene}/chapter-capture-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Chapter Capture Date */
+        put: operations["put_chapter_capture_date_api_sources__source_id__scenes__scene__chapter_capture_date_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/scenes/{scene}/chapter-mark": {
         parameters: {
             query?: never;
@@ -562,6 +665,23 @@ export interface paths {
         /** Get Scene Clip */
         get: operations["get_scene_clip_api_sources__source_id__scenes__scene__clip_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/shots/{shot}/capture-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Cut Capture Date */
+        put: operations["put_cut_capture_date_api_sources__source_id__shots__shot__capture_date_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -951,6 +1071,45 @@ export interface components {
             precision?: string | null;
         };
         /**
+         * CastAges
+         * @description Computed ages for named cast members across video, chapters and scenes, plus everyone missing a DOB.
+         */
+        CastAges: {
+            /** By Chapter */
+            by_chapter: {
+                [key: string]: components["schemas"]["PersonAgeAt"][];
+            };
+            /** By Scene */
+            by_scene: {
+                [key: string]: components["schemas"]["PersonAgeAt"][];
+            };
+            /** Missing Dob */
+            missing_dob: components["schemas"]["MissingDob"][];
+            /** People */
+            people: components["schemas"]["PersonAgeSummary"][];
+        };
+        /**
+         * CastPersonPacks
+         * @description Target ages needed on this tape and existing/generating reference packs for one named person.
+         */
+        CastPersonPacks: {
+            /** Identity Id */
+            identity_id: number;
+            /** Missing Ages */
+            missing_ages: number[];
+            /**
+             * Missing Dob
+             * @default false
+             */
+            missing_dob: boolean;
+            /** Name */
+            name: string | null;
+            /** Packs */
+            packs: components["schemas"]["ReferencePack"][];
+            /** Target Ages */
+            target_ages: number[];
+        };
+        /**
          * CastPersonReferences
          * @description One named cast member's consent state and ranked reference bundle from strata-models.
          */
@@ -995,6 +1154,19 @@ export interface components {
             weight: number;
         };
         /**
+         * CastReferencePacks
+         * @description Target-age multi-pose reference packs for every named person on this tape.
+         */
+        CastReferencePacks: {
+            /** People */
+            people: components["schemas"]["CastPersonPacks"][];
+            /**
+             * Running
+             * @default false
+             */
+            running: boolean;
+        };
+        /**
          * CastReferences
          * @description Restoration reference bundles for every named person on the tape, targeted to the tape's capture date.
          */
@@ -1009,11 +1181,15 @@ export interface components {
          *     boundary that starts it is and why, and its name (`None` before the name step has run for it).
          */
         Chapter: {
+            /** @description date override set on this chapter, if any */
+            capture_date: components["schemas"]["EffectiveDate"] | null;
             /**
              * Confidence
              * @description that the boundary before it starts a chapter; None for the first
              */
             confidence: number | null;
+            /** @description resolved date for this chapter (chapter -> video) */
+            effective_capture_date: components["schemas"]["EffectiveDate"] | null;
             /** End */
             end: number;
             /**
@@ -1164,6 +1340,10 @@ export interface components {
          *     on whether a scene starts at it.
          */
         Cut: {
+            /** @description date override set on this cut, if any */
+            capture_date: components["schemas"]["EffectiveDate"] | null;
+            /** @description resolved date for this cut (cut -> scene -> chapter -> video) */
+            effective_capture_date: components["schemas"]["EffectiveDate"] | null;
             /** End */
             end: number;
             /** @description its keyframe; None before the keyframes are made */
@@ -1238,6 +1418,26 @@ export interface components {
             who: components["schemas"]["Who"][];
         };
         /**
+         * EffectiveDate
+         * @description A capture date at one level of a tape, with which level it came from.
+         */
+        EffectiveDate: {
+            /** Date */
+            date: string;
+            /**
+             * Inherited From
+             * @enum {string}
+             */
+            inherited_from: "video" | "chapter" | "scene" | "cut";
+            /** Precision */
+            precision: string;
+            /**
+             * Source
+             * @default human
+             */
+            source: string;
+        };
+        /**
          * Folder
          * @description A folder the app uses, and the disk it is on (None when the folder does not exist yet).
          */
@@ -1263,6 +1463,18 @@ export interface components {
             time: number;
             /** Url */
             url: string;
+        };
+        /**
+         * GeneratePackIn
+         * @description Trigger 5-pose target-age reference pack generation for one person/age, or for all missing cast ages.
+         */
+        GeneratePackIn: {
+            /** Gender */
+            gender?: string | null;
+            /** Identity Id */
+            identity_id?: number | null;
+            /** Target Age */
+            target_age?: number | null;
         };
         /**
          * Group
@@ -1386,6 +1598,16 @@ export interface components {
             /** Track */
             track: string;
         };
+        /**
+         * MissingDob
+         * @description A named cast member on this tape who does not yet have a birth date recorded in strata-models.
+         */
+        MissingDob: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string | null;
+        };
         /** Page[Task] */
         Page_Task_: {
             /** Items */
@@ -1470,6 +1692,49 @@ export interface components {
             seconds: number;
             /** Tracks */
             tracks: number;
+        };
+        /**
+         * PersonAgeAt
+         * @description A cast member's computed age at one chapter or scene of the tape.
+         */
+        PersonAgeAt: {
+            /** Age Band */
+            age_band: string | null;
+            /** Age Years */
+            age_years: number | null;
+            effective_date: components["schemas"]["EffectiveDate"] | null;
+            /** Id */
+            id: number;
+            /**
+             * Missing Dob
+             * @default false
+             */
+            missing_dob: boolean;
+            /** Name */
+            name: string | null;
+        };
+        /**
+         * PersonAgeSummary
+         * @description A cast member's DOB status and age range across all dated levels of the tape.
+         */
+        PersonAgeSummary: {
+            /** Age Band */
+            age_band: string | null;
+            /** Birth Date */
+            birth_date: string | null;
+            /** Id */
+            id: number;
+            /** Max Age Years */
+            max_age_years: number | null;
+            /** Min Age Years */
+            min_age_years: number | null;
+            /**
+             * Missing Dob
+             * @default false
+             */
+            missing_dob: boolean;
+            /** Name */
+            name: string | null;
         };
         /** Picture */
         Picture: {
@@ -1609,6 +1874,53 @@ export interface components {
         /** ReelsSettings */
         ReelsSettings: Record<string, never>;
         /**
+         * ReferencePack
+         * @description A 5-angle target-age reference pack for one identity in strata-models.
+         */
+        ReferencePack: {
+            /** Gender */
+            gender: string | null;
+            /** Id */
+            id: string;
+            /** Identity Id */
+            identity_id: number;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+            /** Slots */
+            slots: components["schemas"]["ReferencePackSlot"][];
+            /** Target Age */
+            target_age: number;
+        };
+        /**
+         * ReferencePackSlot
+         * @description One pose angle in a target-age multi-pose reference pack from strata-models.
+         */
+        ReferencePackSlot: {
+            /** Detected Yaw */
+            detected_yaw: number | null;
+            /** Error */
+            error: string | null;
+            /** Image Url */
+            image_url: string | null;
+            /** Pose */
+            pose: string;
+            /** Status */
+            status: string;
+            /** Target Yaw */
+            target_yaw: number | null;
+        };
+        /**
+         * RegenerateSlotIn
+         * @description Regenerate one pose angle in an existing target-age reference pack.
+         */
+        RegenerateSlotIn: {
+            /** Pose */
+            pose: string;
+        };
+        /**
          * RenderOut
          * @description A render of a revision: its job's state while it is made, then its file. `url` downloads it once `done`.
          */
@@ -1706,6 +2018,8 @@ export interface components {
          *     where that job has not run yet).
          */
         Scene: {
+            /** @description date override set on this scene, if any */
+            capture_date: components["schemas"]["EffectiveDate"] | null;
             /**
              * Confidence
              * @description that the cut before it starts a scene; None for the first
@@ -1717,6 +2031,8 @@ export interface components {
              */
             cuts: components["schemas"]["Cut"][];
             description: components["schemas"]["Description"] | null;
+            /** @description resolved date for this scene (scene -> chapter -> video) */
+            effective_capture_date: components["schemas"]["EffectiveDate"] | null;
             /** End */
             end: number;
             /**
@@ -1763,6 +2079,8 @@ export interface components {
          */
         Scenes: {
             analysis: components["schemas"]["Analysis"];
+            /** @description video-level capture date override, if any */
+            capture_date: components["schemas"]["EffectiveDate"] | null;
             /**
              * Chapters
              * @description None before the scenes are grouped into chapters
@@ -2285,6 +2603,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Known"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_pack_image_api_people__identity_id__reference_packs__pack_id__images__pose__get: {
+        parameters: {
+            query?: {
+                variant?: string;
+            };
+            header?: never;
+            path: {
+                identity_id: number;
+                pack_id: string;
+                pose: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_regenerate_pack_slot_api_people__identity_id__reference_packs__pack_id__regenerate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identity_id: number;
+                pack_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegenerateSlotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferencePack"];
                 };
             };
             /** @description Validation Error */
@@ -2921,6 +3310,103 @@ export interface operations {
             };
         };
     };
+    get_cast_ages_api_sources__source_id__cast_ages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CastAges"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cast_reference_packs_api_sources__source_id__cast_reference_packs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CastReferencePacks"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_cast_reference_packs_api_sources__source_id__cast_reference_packs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GeneratePackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CastReferencePacks"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_cast_references_api_sources__source_id__cast_references_get: {
         parameters: {
             query?: {
@@ -3173,6 +3659,78 @@ export interface operations {
             };
         };
     };
+    put_scene_capture_date_api_sources__source_id__scenes__scene__capture_date_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                scene: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureDateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_chapter_capture_date_api_sources__source_id__scenes__scene__chapter_capture_date_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                scene: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureDateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     put_chapter_mark_api_sources__source_id__scenes__scene__chapter_mark_put: {
         parameters: {
             query?: never;
@@ -3263,6 +3821,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_cut_capture_date_api_sources__source_id__shots__shot__capture_date_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                shot: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureDateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scenes"];
+                };
             };
             /** @description Validation Error */
             422: {

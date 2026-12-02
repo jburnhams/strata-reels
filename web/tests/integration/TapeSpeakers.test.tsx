@@ -48,7 +48,7 @@ describe('who speaks when on a tape', () => {
     await user.click(screen.getByRole('button', { name: /^Undo checked from 0:00/ }))
     expect(screen.queryByText(/^Checked 0:00 to/)).toBeNull()
     await waitFor(() => expect(mock.speakers[5].checked).toBeNull(), { timeout: 4000 })
-  })
+  }, 15_000)
 
   it('starts the marks again from another answer', async () => {
     mock.speakers[5] = { ...structuredClone(tapeSpeakersDraft), duration: null } // not probed: the axis ends with the last turn

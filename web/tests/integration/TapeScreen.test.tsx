@@ -334,7 +334,7 @@ describe('a tape', () => {
         within(within(shots).getAllByRole('listitem')[0])
           .getAllByRole('button')
           .map(b => b.textContent),
-      ).toEqual(['Play shot 1'])
+      ).toEqual(['Play shot 1', 'Date shot 1'])
       await user.click(within(shots).getByRole('button', { name: 'Play shot 2' }))
       await user.click(within(shots).getByRole('button', { name: 'Start a new scene at shot 2' }))
       expect(await within(shots).findByText('You started a scene here')).toBeInTheDocument()
@@ -443,6 +443,58 @@ describe('a tape', () => {
       const shotLink = within(shots).getByRole('link', { name: 'Download shot 1' })
       expect(shotLink).toHaveAttribute('href', expect.stringContaining('/api/sources/5/shots/0/clip'))
       expect(shotLink).toHaveAttribute('download')
+    })
+
+    it('overrides and clears capture dates at chapter, scene and shot level', async () => {
+      const inherited = { date: '1989-12-25', precision: 'day', source: 'human', inherited_from: 'video' }
+      server.use(
+        http.get('*/api/sources/:id/scenes', () =>
+          HttpResponse.json({
+            ...tapeScenes,
+            capture_date: inherited,
+            chapters: tapeScenes.chapters?.map(c => ({ ...c, capture_date: null, effective_capture_date: inherited })) ?? null,
+            scenes: tapeScenes.scenes.map(s => ({
+              ...s,
+              capture_date: null,
+              effective_capture_date: inherited,
+              cuts: s.cuts.map(c => ({ ...c, capture_date: null, effective_capture_date: inherited })),
+            })),
+          }),
+        ),
+      )
+      const { user } = openApp('/sources/5')
+      const list = await screen.findByRole('list', { name: 'Chapters' })
+
+      // Chapter date override (shows inherited hint first, then own override + Clear override)
+      await user.click(within(list).getByRole('button', { name: /Date chapter 1: 1989-12-25/ }))
+      const chInput = await screen.findByRole('textbox', { name: 'Date of chapter 1' })
+      expect(screen.getByText(/Inherited from video/)).toBeInTheDocument()
+      await user.clear(chInput)
+      await user.type(chInput, '199108')
+      await user.click(screen.getByRole('button', { name: 'Save date' }))
+      await waitFor(() => expect(within(list).getByRole('button', { name: /Date chapter 1: 1991-08/ })).toBeInTheDocument())
+      await user.click(within(list).getByRole('button', { name: /Date chapter 1: 1991-08/ }))
+      expect(await screen.findByText(/Override set here/)).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Clear override' }))
+      await waitFor(() => expect(within(list).getByRole('button', { name: 'Date chapter 1' })).toBeInTheDocument())
+
+      // Scene date override
+      await user.click(within(list).getByRole('button', { name: /Date scene 1/ }))
+      const scInput = await screen.findByRole('textbox', { name: 'Date of scene 1' })
+      await user.clear(scInput)
+      await user.type(scInput, '19910814')
+      await user.click(screen.getByRole('button', { name: 'Save date' }))
+      await waitFor(() => expect(within(list).getByRole('button', { name: /Date scene 1: 1991-08-14/ })).toBeInTheDocument())
+
+      // Cut (shot) date override
+      await user.click(within(list).getByRole('button', { name: 'The shots of scene 1' }))
+      const shots = within(list).getByRole('list', { name: 'Shots of scene 1' })
+      await user.click(within(shots).getByRole('button', { name: /Date shot 1/ }))
+      const cutInput = await screen.findByRole('textbox', { name: 'Date of shot 1 in scene 1' })
+      await user.clear(cutInput)
+      await user.type(cutInput, '19920101')
+      await user.click(screen.getByRole('button', { name: 'Save date' }))
+      await waitFor(() => expect(within(shots).getByRole('button', { name: /Date shot 1: 1992-01-01/ })).toBeInTheDocument())
     })
   })
 })
