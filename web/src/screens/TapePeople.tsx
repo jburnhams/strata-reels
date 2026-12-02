@@ -277,7 +277,7 @@ function TapeCaptureDate({ id }: { id: number }) {
       <h3 id="capture-date-heading" className="type-heading">
         When this tape was recorded
       </h3>
-      <DataView state={load} skeleton={<Skeleton className="h-14 w-full max-w-md" />} isEmpty={() => false}>
+      <DataView state={load} skeleton={<Skeleton className="h-14 w-full max-w-md" />} isEmpty={() => false} empty={null}>
         {cd => <TapeCaptureDateForm id={id} loaded={toPartialDate(cd)} />}
       </DataView>
     </section>
