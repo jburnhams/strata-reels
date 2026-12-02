@@ -585,10 +585,13 @@ Answer = Literal["name", "not-faces", "skip"]
 
 def _told(db: Session, kept: Result, ids: Sequence[int], who: int | None, status: str) -> None:
     """An answer given here, into the tab's kept decisions (when it has them), so the next read shows it at once."""
-    hit = _kept.get((str(db.get_bind().engine.url), "said", kept.id))
+    url = str(db.get_bind().engine.url)
+    hit = _kept.get((url, "said", kept.id))
     if hit is not None:
         for f in ids:
             hit[1][f] = (who, status)
+    for k in [k for k in _kept if k[0] == url and k[1] == "cast_references"]:
+        _kept.pop(k, None)
 
 
 def answer(
@@ -925,47 +928,51 @@ def cast_references(
     kept = current_store(db, source)
     if kept is None:
         return CastReferences(capture_date=cd, people=[])
-    faces: dict[str, list[int]] = kept.payload["faces"]
-    said: dict[int, tuple[int | None, str | None]] = _reuse(
-        db, "said", kept.id, lambda: decisions(faces, kept.payload["tag"])
-    )
-    state = decide(faces, said, skipped(db, source, kept))
-    ident_ids = sorted(set(state.person.values()))
-    if not ident_ids:
-        return CastReferences(capture_date=cd, people=[])
 
-    def _one_ref(pid: int) -> CastPersonReferences:
-        ident = _identity_of(db, pid)
-        bundle = fs.select_references(
-            pid,
-            target_taken_at=target_ts,
-            k=k,
-            exclude_day_window_s=86400.0 if target_ts is not None else None,
+    def _build() -> CastReferences:
+        faces: dict[str, list[int]] = kept.payload["faces"]
+        said: dict[int, tuple[int | None, str | None]] = _reuse(
+            db, "said", kept.id, lambda: decisions(faces, kept.payload["tag"])
         )
-        refs = [
-            CastReference(
-                face_id=r.face_id,
-                image_id=r.image_id,
-                crop=crop_link(source, r.face_id) or "",
-                taken_at=r.taken_at,
-                age_gap_years=r.age_gap_years,
-                iod_px=r.iod_px,
-                norm=r.norm,
-                weight=r.weight,
+        state = decide(faces, said, skipped(db, source, kept))
+        ident_ids = sorted(set(state.person.values()))
+        if not ident_ids:
+            return CastReferences(capture_date=cd, people=[])
+
+        def _one_ref(pid: int) -> CastPersonReferences:
+            ident = _identity_of(db, pid)
+            bundle = fs.select_references(
+                pid,
+                target_taken_at=target_ts,
+                k=k,
             )
-            for r in bundle.references
-        ]
-        return CastPersonReferences(
-            identity_id=pid,
-            name=ident.name,
-            allowed=bundle.allowed,
-            reason=bundle.reason,
-            references=refs,
-        )
+            refs = [
+                CastReference(
+                    face_id=r.face_id,
+                    image_id=r.image_id,
+                    crop=crop_link(source, r.face_id) or "",
+                    taken_at=r.taken_at,
+                    age_gap_years=r.age_gap_years,
+                    iod_px=r.iod_px,
+                    norm=r.norm,
+                    weight=r.weight,
+                )
+                for r in bundle.references
+            ]
+            return CastPersonReferences(
+                identity_id=pid,
+                name=ident.name,
+                allowed=bundle.allowed,
+                reason=bundle.reason,
+                references=refs,
+            )
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(ident_ids))) as pool:
-        out_people = list(pool.map(_one_ref, ident_ids))
-    return CastReferences(capture_date=cd, people=out_people)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(ident_ids))) as pool:
+            out_people = list(pool.map(_one_ref, ident_ids))
+        return CastReferences(capture_date=cd, people=out_people)
+
+    cache_key = (kept.id, cd.date if cd else None, cd.precision if cd else None, k)
+    return _reuse(db, "cast_references", cache_key, _build)
 
 
 class MissingDob(ApiModel):

@@ -159,3 +159,9 @@ def test_capture_date_and_cast_references_http_routes(engine, tmp_path, tape_fac
     assert p0["references"][0]["crop"].startswith("/api/files/")
     assert seen_calls[0]["k"] == 3
     assert seen_calls[0]["target_taken_at"] == datetime.datetime(1989, 12, 25, tzinfo=datetime.UTC).timestamp()
+    assert "exclude_day_window_s" not in seen_calls[0]
+
+    # Second call with identical capture date & k is served from `_reuse` cache without re-querying strata-models
+    refs_cached = client.get(f"/api/sources/{src.id}/cast-references?k=3")
+    assert refs_cached.status_code == 200
+    assert len(seen_calls) == 1
