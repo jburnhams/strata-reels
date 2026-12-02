@@ -531,19 +531,19 @@ function Named({ id, people }: { id: number; people: Person[] }) {
     queryKey: keys.castAges(id),
     queryFn: () => api.get('/api/sources/{source_id}/cast-ages', { path: { source_id: id } }),
   })
-  const ages = agesLoad.status === 'ready' ? agesLoad.data : null
-  const ageById = new Map((ages?.people ?? []).map(a => [a.id, a]))
-  const missingNames = (ages?.missing_dob ?? []).map(m => personName(m))
+  const ageById = new Map((agesLoad.status === 'ready' ? agesLoad.data.people : []).map(a => [a.id, a]))
   return (
     <section aria-labelledby="named-heading" className="grid max-w-2xl gap-4">
       <h3 id="named-heading" className="type-heading">
         Named on this tape
       </h3>
-      {missingNames.length > 0 && (
-        <div>
-          <Status tone="warning">{`Missing birth date: ${missingNames.join(', ')}`}</Status>
-        </div>
-      )}
+      <DataView state={agesLoad} skeleton={<Skeleton className="h-6 w-48" />} empty={null} isEmpty={ages => ages.missing_dob.length === 0}>
+        {ages => (
+          <div>
+            <Status tone="warning">{`Missing birth date: ${ages.missing_dob.map(m => personName(m)).join(', ')}`}</Status>
+          </div>
+        )}
+      </DataView>
       <ul className="grid gap-3">
         {people.map(p => {
           const info = ageById.get(p.id)
@@ -632,39 +632,44 @@ function CastReferencePacksSection({ id }: { id: number }) {
     })
     queryClient.setQueryData(keys.castReferencePacks(id), next)
   })
-  if (load.status !== 'ready' || load.data.people.length === 0) return null
-  const missingTotal = load.data.people.reduce((n, p) => n + p.missing_ages.length, 0)
   return (
-    <div className="grid gap-4 border-t border-border pt-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="grid gap-0.5">
-          <h4 className="type-label">Target-age reference photos</h4>
-          <p className="type-body-sm text-muted-foreground">
-            5-angle studio-clean portraits at each person’s age on this tape, used to guide video restoration.
-          </p>
-        </div>
-        {missingTotal > 0 && (
-          <AsyncButton
-            size="sm"
-            variant="default"
-            phase={genAll.phase}
-            error={genAll.error}
-            labels={{
-              idle: `Generate all missing (${missingTotal})`,
-              pending: 'Starting…',
-              done: 'Queued',
-              error: 'Try again',
-            }}
-            onClick={() => void genAll.run()}
-          />
-        )}
-      </div>
-      <ul className="grid gap-4">
-        {load.data.people.map(person => (
-          <CastPersonPacksRow key={person.identity_id} sourceId={id} person={person} />
-        ))}
-      </ul>
-    </div>
+    <DataView state={load} skeleton={<Skeleton className="h-24 w-full" />} empty={null} isEmpty={data => data.people.length === 0}>
+      {data => {
+        const missingTotal = data.people.reduce((n, p) => n + p.missing_ages.length, 0)
+        return (
+          <div className="grid gap-4 border-t border-border pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="grid gap-0.5">
+                <h4 className="type-label">Target-age reference photos</h4>
+                <p className="type-body-sm text-muted-foreground">
+                  5-angle studio-clean portraits at each person’s age on this tape, used to guide video restoration.
+                </p>
+              </div>
+              {missingTotal > 0 && (
+                <AsyncButton
+                  size="sm"
+                  variant="default"
+                  phase={genAll.phase}
+                  error={genAll.error}
+                  labels={{
+                    idle: `Generate all missing (${missingTotal})`,
+                    pending: 'Starting…',
+                    done: 'Queued',
+                    error: 'Try again',
+                  }}
+                  onClick={() => void genAll.run()}
+                />
+              )}
+            </div>
+            <ul className="grid gap-4">
+              {data.people.map(person => (
+                <CastPersonPacksRow key={person.identity_id} sourceId={id} person={person} />
+              ))}
+            </ul>
+          </div>
+        )
+      }}
+    </DataView>
   )
 }
 
@@ -673,15 +678,11 @@ function CastPersonPacksRow({ sourceId, person }: { sourceId: number; person: Ca
   const [busyAge, setBusyAge] = useState<number | null>(null)
   const genAge = useAsyncAction(async (age: number) => {
     setBusyAge(age)
-    try {
-      const next = await api.post('/api/sources/{source_id}/cast-reference-packs', {
-        path: { source_id: sourceId },
-        json: { identity_id: person.identity_id, target_age: age },
-      })
-      queryClient.setQueryData(keys.castReferencePacks(sourceId), next)
-    } finally {
-      setBusyAge(null)
-    }
+    const next = await api.post('/api/sources/{source_id}/cast-reference-packs', {
+      path: { source_id: sourceId },
+      json: { identity_id: person.identity_id, target_age: age },
+    })
+    queryClient.setQueryData(keys.castReferencePacks(sourceId), next)
   })
   const label = person.name ?? `Person ${person.identity_id}`
   return (

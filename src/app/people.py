@@ -827,15 +827,22 @@ def capture_date_of(db: Session, source: Source) -> CaptureDate | None:
 
 
 def _sync_capture_date_to_store(db: Session, source: Source, cd: CaptureDate | None) -> None:
-    """Propagate updated capture-date metadata to stills already indexed in strata-models (best-effort)."""
+    """Propagate updated capture-date metadata (including hierarchical chapter/scene/cut dates) to indexed stills."""
     tracked = current_tracks(db, source)
-    if tracked is None or current_store(db, source) is None:
+    if tracked is None or tracked.file is None or current_store(db, source) is None:
+        return
+    if not os.path.isfile(_file(tracked)):
         return
     got = tracks_of(tracked)
-    taken_at = capture_timestamp(cd)
+    by_shot = dates.effective_by_shot(db, source)
+    fallback_ts = capture_timestamp(cd)
     w, h = still_size(got.width, got.height)
     folder = os.path.join(derived.path_of(tracked), "stills")
     for t in got.tracks:
+        eff = by_shot.get(t.shot) if t.shot is not None else None
+        taken_at = dates.to_timestamp(eff.date) if eff is not None else fallback_ts
+        prec = eff.precision if eff is not None else (cd.precision if cd else None)
+        src_kind = eff.source if eff is not None else (cd.source if cd else None)
         for st in t.stills:
             if not st.image or not st.embedding or len(st.bbox) != 4:
                 continue
@@ -847,8 +854,8 @@ def _sync_capture_date_to_store(db: Session, source: Source, cd: CaptureDate | N
                 width=w,
                 height=h,
                 taken_at=taken_at,
-                taken_precision=cd.precision if cd else None,
-                taken_source=cd.source if cd else None,
+                taken_precision=prec,
+                taken_source=src_kind,
                 capture_type="vhs_frame",
             )
 

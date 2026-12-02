@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-02
+
+**Hierarchical 4-level capture dates, cast age badges, and target-age 5-pose reference photo generation (branch `cast-reference-packs`)**
+Lets a person set or override when footage was recorded at all four levels (`video -> chapter -> scene -> cut`) with automatic cascading inheritance, computes each named person's age across the tape (flagging anyone missing a birth date), and adds one-click 5-angle (`front`, `±30°`, `±45°`) target-age reference photo generation on the source Faces tab via `strata-models`.
+- `src/app/dates.py` (**new**), `src/app/browse.py`, `src/app/people.py`, `src/app/server/app.py`: 4-level cascading capture-date overrides (`PUT /api/sources/{id}/scenes/{scene}/chapter-capture-date`, `.../capture-date`, `.../shots/{shot}/capture-date`), `GET /api/sources/{id}/cast-ages`, and `GET`/`POST /api/sources/{id}/cast-reference-packs`, `POST /api/people/{identity_id}/reference-packs/{pack_id}/regenerate`, `GET /api/people/{identity_id}/reference-packs/{pack_id}/images/{pose}`.
+- `web/src/screens/TapeScreen.tsx`, `web/src/screens/TapePeople.tsx`, `web/src/api.ts`, `web/openapi.json`, `web/src/api.generated.ts`: chapter/scene/cut `Date` popovers, `Missing birth date` + `Age N` / `No DOB` badges, and **Target-age reference photos** section with live 3s polling and per-pose regeneration.
+- `tests/unit/test_hierarchical_dates.py` (**new**), `tests/unit/test_cast_reference_packs.py` (**new**), `web/tests/integration/TapePeople.test.tsx`, `web/tests/integration/TapeScreen.test.tsx`.
+
 ## 2026-12-01
 
 **Tape capture date override and C4 cast restoration references (branch `tape-date-and-cast-refs`)**

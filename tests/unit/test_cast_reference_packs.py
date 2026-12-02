@@ -214,24 +214,53 @@ def test_models_http_helpers_and_routes(engine: Engine, tmp_path, monkeypatch):
 
     src = _seed_source_with_cast(engine, tmp_path)
     monkeypatch.setattr(
-        people,
-        "cast_reference_packs",
-        lambda _db, _src: people.CastReferencePacks(people=[], running=False),
+        fs,
+        "identity",
+        lambda pid, **_kw: fs.Identity(
+            id=pid,
+            name="Alice" if pid == 1 else "Bob",
+            faces=10,
+            fields={"birth_date": "1980-06-15"} if pid == 1 else {},
+            global_fields={},
+            apps={},
+            merged_into=None,
+        ),
+    )
+    monkeypatch.setattr(
+        fs,
+        "images",
+        lambda *_a, **_kw: [
+            fs.IndexedImage(
+                id=1,
+                app=people.APP,
+                ref="r1",
+                path=None,
+                url=None,
+                width=100,
+                height=100,
+                tags=("tag1",),
+                faces=(
+                    fs.StoredFace(
+                        id=101, image_id=1, box=(0, 0, 10, 10), det_score=0.95, identity_id=1, status="confirmed"
+                    ),
+                ),
+            )
+        ],
     )
     monkeypatch.setattr(
         people,
-        "generate_cast_reference_packs",
-        lambda _db, _src, **_kw: people.CastReferencePacks(people=[], running=True),
+        "_models_json",
+        lambda method, path, body=None: (
+            {"items": [_fake_pack(1, "pack_a", 10.0, status="done")]}
+            if method == "GET"
+            else _fake_pack(1, "pack_a", float((body or {}).get("target_age") or 10.0), status="queued")
+        ),
     )
-    monkeypatch.setattr(
-        people,
-        "regenerate_reference_pack_slot",
-        lambda iid, pid, *, pose: people._parse_pack(_fake_pack(iid, pid, 10.0, status="queued")),
-    )
-    monkeypatch.setattr(people, "reference_pack_image", lambda *_a, **_kw: (b"PNG", "image/png"))
+    monkeypatch.setattr(people, "_models_bytes", lambda _p: (b"PNG", "image/png"))
 
     with TestClient(create_app()) as client:
-        assert client.get(f"/api/sources/{src.id}/cast-reference-packs").status_code == 200
+        r_get = client.get(f"/api/sources/{src.id}/cast-reference-packs")
+        assert r_get.status_code == 200
         assert client.post(f"/api/sources/{src.id}/cast-reference-packs", json={}).status_code == 200
         assert client.post("/api/people/1/reference-packs/pack_a/regenerate", json={"pose": "front"}).status_code == 200
         img_r = client.get("/api/people/1/reference-packs/pack_a/images/front")
