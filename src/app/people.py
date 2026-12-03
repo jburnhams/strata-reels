@@ -409,7 +409,7 @@ def _estimate_dob(db: Session, who: int) -> str | None:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 - the service's URL
+            with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - the service's URL
                 data = json.loads(r.read())
         except Exception:
             return None
@@ -1074,13 +1074,24 @@ def cast_ages(db: Session, source: Source) -> CastAges:
     name_by_id: dict[int, str | None] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(ident_ids))) as pool:
         idents = [fut.result() for fut in [pool.submit(_identity_of, db, pid) for pid in ident_ids]]
+    missing_pids: list[int] = []
     for pid, ident in zip(ident_ids, idents, strict=True):
         name_by_id[pid] = ident.name
         raw_dob = ident.fields.get("birth_date")
         dob = str(raw_dob).strip() if isinstance(raw_dob, str) and raw_dob.strip() else None
-        if dob is None:
-            dob = _estimate_dob(db, pid)
         dob_by_id[pid] = dob
+        if dob is None:
+            missing_pids.append(pid)
+    if missing_pids:
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(missing_pids)))
+        try:
+            futs = {pool.submit(_estimate_dob, db, pid): pid for pid in missing_pids}
+            done, _ = concurrent.futures.wait(futs, timeout=15.0)
+            for fut in done:
+                if not fut.cancelled() and fut.exception() is None:
+                    dob_by_id[futs[fut]] = fut.result()
+        finally:
+            pool.shutdown(wait=False)
 
     vdate = dates.video_date(db, source)
     c_dates = dates.level_dates(db, source, "chapter")
