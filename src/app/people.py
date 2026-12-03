@@ -358,6 +358,7 @@ KEEP_S = 300.0
 _kept: dict[tuple[str, str, object], tuple[float, Any]] = {}
 _kept_locks: dict[tuple[str, str, object], threading.Lock] = {}
 _kept_meta_lock = threading.Lock()
+_cast_ref_gen: dict[str, int] = {}
 
 
 def _reuse(db: Session, what: str, key: object, make: Callable[[], Any]) -> Any:
@@ -383,6 +384,7 @@ def _reuse(db: Session, what: str, key: object, make: Callable[[], Any]) -> Any:
 def forget() -> None:
     """Drop everything kept: the next read asks the face store again."""
     _kept.clear()
+    _cast_ref_gen.clear()
 
 
 def _forget_old() -> None:
@@ -393,6 +395,31 @@ def _forget_old() -> None:
 
 def _identity_of(db: Session, who: int) -> fs.Identity:
     return _reuse(db, "identity", who, lambda: fs.identity(who, app=APP))
+
+
+def _estimate_dob(db: Session, who: int) -> str | None:
+    """Ask strata-models to infer a circa birth year from dated confirmed faces when a person has no DOB."""
+
+    def _ask() -> str | None:
+        endpoint = f"{sm.url().rstrip('/')}/api/identities/{int(who)}/estimate-birth-date"
+        req = urllib.request.Request(  # noqa: S310 - the service's URL
+            endpoint,
+            data=json.dumps({"app": APP, "save": True}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - the service's URL
+                data = json.loads(r.read())
+        except Exception:
+            return None
+        dob = data.get("birth_date")
+        if isinstance(dob, str) and dob.strip():
+            _kept.pop((str(db.get_bind().engine.url), "identity", who), None)
+            return dob.strip()
+        return None
+
+    return _reuse(db, "estimate_dob", who, _ask)
 
 
 def name_of(db: Session, who: int) -> str | None:
@@ -585,10 +612,15 @@ Answer = Literal["name", "not-faces", "skip"]
 
 def _told(db: Session, kept: Result, ids: Sequence[int], who: int | None, status: str) -> None:
     """An answer given here, into the tab's kept decisions (when it has them), so the next read shows it at once."""
-    hit = _kept.get((str(db.get_bind().engine.url), "said", kept.id))
+    url = str(db.get_bind().engine.url)
+    hit = _kept.get((url, "said", kept.id))
     if hit is not None:
         for f in ids:
             hit[1][f] = (who, status)
+    with _kept_meta_lock:
+        _cast_ref_gen[url] = _cast_ref_gen.get(url, 0) + 1
+    for k in [k for k in _kept if k[0] == url and k[1] == "cast_references"]:
+        _kept.pop(k, None)
 
 
 def answer(
@@ -925,47 +957,54 @@ def cast_references(
     kept = current_store(db, source)
     if kept is None:
         return CastReferences(capture_date=cd, people=[])
-    faces: dict[str, list[int]] = kept.payload["faces"]
-    said: dict[int, tuple[int | None, str | None]] = _reuse(
-        db, "said", kept.id, lambda: decisions(faces, kept.payload["tag"])
-    )
-    state = decide(faces, said, skipped(db, source, kept))
-    ident_ids = sorted(set(state.person.values()))
-    if not ident_ids:
-        return CastReferences(capture_date=cd, people=[])
 
-    def _one_ref(pid: int) -> CastPersonReferences:
-        ident = _identity_of(db, pid)
-        bundle = fs.select_references(
-            pid,
-            target_taken_at=target_ts,
-            k=k,
-            exclude_day_window_s=86400.0 if target_ts is not None else None,
+    def _build() -> CastReferences:
+        faces: dict[str, list[int]] = kept.payload["faces"]
+        said: dict[int, tuple[int | None, str | None]] = _reuse(
+            db, "said", kept.id, lambda: decisions(faces, kept.payload["tag"])
         )
-        refs = [
-            CastReference(
-                face_id=r.face_id,
-                image_id=r.image_id,
-                crop=crop_link(source, r.face_id) or "",
-                taken_at=r.taken_at,
-                age_gap_years=r.age_gap_years,
-                iod_px=r.iod_px,
-                norm=r.norm,
-                weight=r.weight,
+        state = decide(faces, said, skipped(db, source, kept))
+        ident_ids = sorted(set(state.person.values()))
+        if not ident_ids:
+            return CastReferences(capture_date=cd, people=[])
+
+        def _one_ref(pid: int) -> CastPersonReferences:
+            ident = _identity_of(db, pid)
+            bundle = fs.select_references(
+                pid,
+                target_taken_at=target_ts,
+                k=k,
             )
-            for r in bundle.references
-        ]
-        return CastPersonReferences(
-            identity_id=pid,
-            name=ident.name,
-            allowed=bundle.allowed,
-            reason=bundle.reason,
-            references=refs,
-        )
+            refs = [
+                CastReference(
+                    face_id=r.face_id,
+                    image_id=r.image_id,
+                    crop=crop_link(source, r.face_id) or "",
+                    taken_at=r.taken_at,
+                    age_gap_years=r.age_gap_years,
+                    iod_px=r.iod_px,
+                    norm=r.norm,
+                    weight=r.weight,
+                )
+                for r in bundle.references
+            ]
+            return CastPersonReferences(
+                identity_id=pid,
+                name=ident.name,
+                allowed=bundle.allowed,
+                reason=bundle.reason,
+                references=refs,
+            )
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(ident_ids))) as pool:
-        out_people = list(pool.map(_one_ref, ident_ids))
-    return CastReferences(capture_date=cd, people=out_people)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(ident_ids))) as pool:
+            out_people = list(pool.map(_one_ref, ident_ids))
+        return CastReferences(capture_date=cd, people=out_people)
+
+    url = str(db.get_bind().engine.url)
+    with _kept_meta_lock:
+        gen = _cast_ref_gen.get(url, 0)
+    cache_key = (kept.id, cd.date if cd else None, cd.precision if cd else None, k, gen)
+    return _reuse(db, "cast_references", cache_key, _build)
 
 
 class MissingDob(ApiModel):
@@ -1035,10 +1074,24 @@ def cast_ages(db: Session, source: Source) -> CastAges:
     name_by_id: dict[int, str | None] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(ident_ids))) as pool:
         idents = [fut.result() for fut in [pool.submit(_identity_of, db, pid) for pid in ident_ids]]
+    missing_pids: list[int] = []
     for pid, ident in zip(ident_ids, idents, strict=True):
         name_by_id[pid] = ident.name
         raw_dob = ident.fields.get("birth_date")
-        dob_by_id[pid] = str(raw_dob).strip() if isinstance(raw_dob, str) and raw_dob.strip() else None
+        dob = str(raw_dob).strip() if isinstance(raw_dob, str) and raw_dob.strip() else None
+        dob_by_id[pid] = dob
+        if dob is None:
+            missing_pids.append(pid)
+    if missing_pids:
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(missing_pids)))
+        try:
+            futs = {pool.submit(_estimate_dob, db, pid): pid for pid in missing_pids}
+            done, _ = concurrent.futures.wait(futs, timeout=15.0)
+            for fut in done:
+                if not fut.cancelled() and fut.exception() is None:
+                    dob_by_id[futs[fut]] = fut.result()
+        finally:
+            pool.shutdown(wait=False)
 
     vdate = dates.video_date(db, source)
     c_dates = dates.level_dates(db, source, "chapter")
