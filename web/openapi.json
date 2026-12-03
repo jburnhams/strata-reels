@@ -851,6 +851,17 @@
      "speaker_label": {
       "title": "Speaker Label",
       "type": "string"
+     },
+     "speaker_stems_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Speaker Stems Key"
      }
     },
     "required": [
@@ -1399,8 +1410,19 @@
     "type": "object"
    },
    "IdentifyOut": {
-    "description": "Voice-store match suggestions keyed by speaker label (e.g. `S1`).",
+    "description": "Voice-store match suggestions keyed by speaker label (e.g. `S1`), tied to `speaker_stems_key`.",
     "properties": {
+     "speaker_stems_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Speaker Stems Key"
+     },
      "suggestions": {
       "additionalProperties": {
        "items": {
@@ -1413,6 +1435,7 @@
      }
     },
     "required": [
+     "speaker_stems_key",
      "suggestions"
     ],
     "title": "IdentifyOut",
@@ -3470,6 +3493,17 @@
       "title": "Separating",
       "type": "boolean"
      },
+     "speaker_stems_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Speaker Stems Key"
+     },
      "speaker_tracks": {
       "items": {
        "$ref": "#/components/schemas/StemFileOut"
@@ -3501,6 +3535,7 @@
      "sample_rate",
      "stems",
      "speakers_ready",
+     "speaker_stems_key",
      "speakers_degraded",
      "speaker_tracks",
      "identities",

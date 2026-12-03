@@ -482,13 +482,32 @@ def test_stems_jobs_and_http_api(client, tmp_path, monkeypatch):
     monkeypatch.setattr(sm, "request", fake_request)
     r_id = client.post(f"/api/sources/{sid}/stems/identify")
     assert r_id.status_code == 200
-    assert r_id.json()["suggestions"]["S1"][0]["name"] == "Mum"
+    id_body = r_id.json()
+    assert id_body["speaker_stems_key"] == body2["speaker_stems_key"]
+    assert id_body["suggestions"]["S1"][0]["name"] == "Mum"
+    assert "?v=" in body2["speaker_tracks"][0]["url"]
+
+    # Stale speaker_stems_key is rejected with 400
+    r_stale = client.post(
+        f"/api/sources/{sid}/stems/confirm",
+        json={"speaker_label": "S1", "identity_id": 7, "name": "Mum", "speaker_stems_key": "stale-key"},
+    )
+    assert r_stale.status_code == 400
 
     r_conf = client.post(
         f"/api/sources/{sid}/stems/confirm",
-        json={"speaker_label": "S1", "identity_id": 7, "name": "Mum"},
+        json={
+            "speaker_label": "S1",
+            "identity_id": 7,
+            "name": "Mum",
+            "speaker_stems_key": body2["speaker_stems_key"],
+        },
     )
     assert r_conf.status_code == 200
     conf_body = r_conf.json()
     assert conf_body["identities"] == [{"speaker": "S1", "identity_id": 7, "name": "Mum"}]
     assert conf_body["speaker_tracks"][0]["label"] == "Mum (S1)"
+
+    # URL encoding handles speaker names containing '#' and '?'
+    assert "%23" in stems._stem_url(sid, "speaker:Mum #1?", "v1")  # pyright: ignore[reportPrivateUsage]
+    assert "%3F" in stems._stem_url(sid, "speaker:Mum #1?", "v1")  # pyright: ignore[reportPrivateUsage]

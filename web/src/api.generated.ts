@@ -1403,6 +1403,8 @@ export interface components {
             name?: string | null;
             /** Speaker Label */
             speaker_label: string;
+            /** Speaker Stems Key */
+            speaker_stems_key?: string | null;
         };
         /**
          * ConstraintIn
@@ -1629,9 +1631,11 @@ export interface components {
         };
         /**
          * IdentifyOut
-         * @description Voice-store match suggestions keyed by speaker label (e.g. `S1`).
+         * @description Voice-store match suggestions keyed by speaker label (e.g. `S1`), tied to `speaker_stems_key`.
          */
         IdentifyOut: {
+            /** Speaker Stems Key */
+            speaker_stems_key: string | null;
             /** Suggestions */
             suggestions: {
                 [key: string]: components["schemas"]["VoiceSuggestionOut"][];
@@ -2402,6 +2406,8 @@ export interface components {
             sample_rate: number | null;
             /** Separating */
             separating: boolean;
+            /** Speaker Stems Key */
+            speaker_stems_key: string | null;
             /** Speaker Tracks */
             speaker_tracks: components["schemas"]["StemFileOut"][];
             /** Speakers Degraded */

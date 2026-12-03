@@ -1,3 +1,4 @@
+import { HttpResponse, http } from 'msw'
 import { asyncButtonPhase, expectOneFilledButton } from 'strata-react/testing'
 import { describe, expect, it } from 'vitest'
 import { speakerMarksFailing, speakersComparing, speakersMarked, speakersOne } from '../../src/mocks/handlers'
@@ -140,5 +141,64 @@ describe('who speaks when on a tape', () => {
     mock.speakers[5] = speakersWaiting()
     openApp('/sources/5?view=speakers')
     expect(await screen.findByText('Nobody heard yet')).toBeInTheDocument()
+  })
+
+  it('splits audio into stems, extracts speaker stems, identifies voices, and confirms an identity', async () => {
+    const { user } = openApp('/sources/5?view=speakers')
+
+    const split = await screen.findByRole('button', { name: 'Split audio into stems' })
+    await user.click(split)
+    expect(await screen.findByText('Separated with bandit-v2-multi (48 kHz FLAC).', {}, { timeout: 8000 })).toBeInTheDocument()
+    expect(screen.getByText('-14.2 dB')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Extract speaker stems' }))
+    expect(await screen.findByText('Isolated speaker stems', {}, { timeout: 8000 })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Identify voices' }))
+    const confirmBtn = await screen.findByRole('button', { name: 'Confirm Mum (91%)' })
+    await user.click(confirmBtn)
+    expect(await screen.findByText('Confirmed: Mum')).toBeInTheDocument()
+  }, 20000)
+
+  it('shows degraded overlap note, confirmation errors, unnamed identities, and hides stems without audio', async () => {
+    mock.stems[5] = {
+      has_audio: true,
+      ready: true,
+      model: 'bandit-v2-multi',
+      duration: 120,
+      sample_rate: 48000,
+      stems: [{ name: 'speech', label: 'Speech', url: '/api/sources/5/stems/file/speech?v=a1', level_db: null }],
+      speakers_ready: true,
+      speaker_stems_key: 'spk-deg',
+      speakers_degraded: true,
+      speaker_tracks: [{ name: 'speaker:S1', label: 'S1', url: '/api/sources/5/stems/file/speaker%3AS1?v=spk-deg', level_db: null }],
+      identities: [{ speaker: 'S1', identity_id: 9, name: null }],
+      has_turns: true,
+      separating: false,
+      extracting_speakers: false,
+    }
+    server.use(
+      http.post('*/api/sources/:id/stems/identify', () =>
+        HttpResponse.json({
+          speaker_stems_key: 'spk-deg',
+          suggestions: { S1: [{ identity_id: 9, name: null, similarity: 0.82, clip_id: 4, source_kind: 'studio' }] },
+        }),
+      ),
+      http.post('*/api/sources/:id/stems/confirm', () => HttpResponse.json({ detail: 'voice store offline' }, { status: 400 })),
+    )
+
+    const { user, unmount } = openApp('/sources/5?view=speakers')
+    expect(await screen.findByText(/Overlap separation was unavailable/)).toBeInTheDocument()
+    expect(screen.getByText('Confirmed #9')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Identify voices' }))
+    await user.click(await screen.findByRole('button', { name: 'Confirm #9 (82%)' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('voice store offline')
+    unmount()
+
+    mock.stems[5] = { ...mock.stems[5], has_audio: false }
+    openApp('/sources/5?view=speakers')
+    expect(await screen.findByRole('heading', { name: "The models' answers" })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Audio stems' })).not.toBeInTheDocument()
   })
 })

@@ -232,6 +232,7 @@ class ConfirmSpeakerIn(BaseModel):
     speaker_label: str
     identity_id: int
     name: str | None = None
+    speaker_stems_key: str | None = None
 
 
 WHO = "person"  # the apps have no logins yet: the same word the shared workflow routes record
@@ -484,7 +485,9 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.post("/api/sources/{source_id}/stems/identify")
     def post_stems_identify(source_id: int, s: DbSession) -> stems.IdentifyOut:
         source = one(s, source_id)
-        raw = stems.identify_speakers(s, source)
+        spk_res = stems.active_speaker_stems(s, source)
+        spk_key = None if spk_res is None else spk_res.cache_key
+        raw = stems.identify_speakers(s, source, speaker_stems_result=spk_res) if spk_res is not None else {}
         suggestions = {
             label: [
                 stems.VoiceSuggestionOut(
@@ -498,7 +501,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             ]
             for label, matches in raw.items()
         }
-        return stems.IdentifyOut(suggestions=suggestions)
+        return stems.IdentifyOut(speaker_stems_key=spk_key, suggestions=suggestions)
 
     @app.post("/api/sources/{source_id}/stems/confirm")
     def post_stems_confirm(source_id: int, b: ConfirmSpeakerIn, s: DbSession) -> stems.StemsOut:
@@ -510,6 +513,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             identity_id=b.identity_id,
             name=b.name,
             author=WHO,
+            expected_speaker_stems_key=b.speaker_stems_key,
         )
         return stems_of(s, source)
 
