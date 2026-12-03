@@ -358,6 +358,7 @@ KEEP_S = 300.0
 _kept: dict[tuple[str, str, object], tuple[float, Any]] = {}
 _kept_locks: dict[tuple[str, str, object], threading.Lock] = {}
 _kept_meta_lock = threading.Lock()
+_cast_ref_gen: dict[str, int] = {}
 
 
 def _reuse(db: Session, what: str, key: object, make: Callable[[], Any]) -> Any:
@@ -383,6 +384,7 @@ def _reuse(db: Session, what: str, key: object, make: Callable[[], Any]) -> Any:
 def forget() -> None:
     """Drop everything kept: the next read asks the face store again."""
     _kept.clear()
+    _cast_ref_gen.clear()
 
 
 def _forget_old() -> None:
@@ -615,6 +617,8 @@ def _told(db: Session, kept: Result, ids: Sequence[int], who: int | None, status
     if hit is not None:
         for f in ids:
             hit[1][f] = (who, status)
+    with _kept_meta_lock:
+        _cast_ref_gen[url] = _cast_ref_gen.get(url, 0) + 1
     for k in [k for k in _kept if k[0] == url and k[1] == "cast_references"]:
         _kept.pop(k, None)
 
@@ -996,7 +1000,10 @@ def cast_references(
             out_people = list(pool.map(_one_ref, ident_ids))
         return CastReferences(capture_date=cd, people=out_people)
 
-    cache_key = (kept.id, cd.date if cd else None, cd.precision if cd else None, k)
+    url = str(db.get_bind().engine.url)
+    with _kept_meta_lock:
+        gen = _cast_ref_gen.get(url, 0)
+    cache_key = (kept.id, cd.date if cd else None, cd.precision if cd else None, k, gen)
     return _reuse(db, "cast_references", cache_key, _build)
 
 
