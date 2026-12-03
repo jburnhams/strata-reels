@@ -7,7 +7,7 @@
 // state: `server.use(sourcesError)` in a test, `msw.use(sourcesError)` in a story's beforeEach,
 // `states: { error: [sourcesError] }` in the visual config.
 import { delay, HttpResponse, http } from 'msw'
-import type { Chapter, People, ReelDetail, Render, Revision, Scenes, Source, Speakers, WorkflowRun } from '../api'
+import type { Chapter, People, ReelDetail, Render, Revision, Scenes, Source, Speakers, Stems, WorkflowRun } from '../api'
 import { initialSources, systemModelsDown as modelsDown, systemNearlyFull as nearlyFull, readSource, systemStatus } from './fixtures'
 import { clipsOf, initialReels, initialRenders, listed, renderOf, revisionOf } from './reels'
 import { shown, speakersWaiting, tapeSpeakersDraft, tapeSpeakersMarked, tapeSpeakersOne } from './speakers'
@@ -56,6 +56,10 @@ export const mock = {
   speakers: {} as Record<number, Speakers>,
   /** Tapes whose models were asked: they have answered by the next read, as the `speakers` job does a while later. */
   asked: new Set<number>(),
+  /** Each tape's audio/speaker stems state, updated by POST /stems/separate, /stems/speakers, and /stems/confirm. */
+  stems: {} as Record<number, Stems>,
+  stemsSeparating: new Set<number>(),
+  stemsExtracting: new Set<number>(),
 }
 
 /** Puts the tape where its people wait to be named: three groups to answer, the describe step waiting for them. */
@@ -78,6 +82,9 @@ export function resetMock() {
   mock.known = structuredClone(knownPeople)
   mock.speakers = {}
   mock.asked = new Set()
+  mock.stems = {}
+  mock.stemsSeparating = new Set()
+  mock.stemsExtracting = new Set()
 }
 
 /** A reel's numbers again after a change, as `reels.detail` counts them. */
@@ -195,6 +202,12 @@ export const paths = {
   speakerCompare: '/api/sources/:id/speakers/compare',
   speakerLabels: '/api/sources/:id/speakers/labels',
   speakerTrack: '/api/sources/:id/speakers/:answer/tracks/:speaker',
+  stems: '/api/sources/:id/stems',
+  stemsSeparate: '/api/sources/:id/stems/separate',
+  stemsSpeakers: '/api/sources/:id/stems/speakers',
+  stemsFile: '/api/sources/:id/stems/file/*',
+  stemsIdentify: '/api/sources/:id/stems/identify',
+  stemsConfirm: '/api/sources/:id/stems/confirm',
   runs: '/api/workflows/tape/subjects',
   run: '/api/workflows/tape/subjects/:subject',
   runAgain: '/api/workflows/tape/subjects/:subject/run',
@@ -402,6 +415,131 @@ export const handlers = [
     mock.speakers[found.id] = { ...now, comparing: now.missing }
     mock.asked.add(found.id)
     return HttpResponse.json(shown(mock.speakers[found.id], revealed(request)), { status: 202 })
+  }),
+  http.get(at(paths.stems), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    const base: Stems = mock.stems[found.id] ?? {
+      has_audio: true,
+      ready: false,
+      model: null,
+      duration: found.duration,
+      sample_rate: null,
+      stems: [],
+      speakers_ready: false,
+      speaker_stems_key: null,
+      speakers_degraded: false,
+      speaker_tracks: [],
+      identities: [],
+      has_turns: speakersOf(found.id).answers.length > 0,
+      separating: false,
+      extracting_speakers: false,
+    }
+    if (mock.stemsSeparating.delete(found.id)) {
+      mock.stems[found.id] = {
+        ...base,
+        ready: true,
+        model: 'bandit-v2-multi',
+        sample_rate: 48000,
+        separating: false,
+        stems: [
+          { name: 'speech', label: 'Speech', url: `/api/sources/${found.id}/stems/file/speech?v=aud1`, level_db: -14.2 },
+          { name: 'music', label: 'Music', url: `/api/sources/${found.id}/stems/file/music?v=aud1`, level_db: -22.5 },
+          { name: 'sfx', label: 'Sound effects', url: `/api/sources/${found.id}/stems/file/sfx?v=aud1`, level_db: -28.0 },
+          { name: 'residual', label: 'Residual', url: `/api/sources/${found.id}/stems/file/residual?v=aud1`, level_db: -38.4 },
+        ],
+      }
+    } else if (mock.stemsExtracting.delete(found.id)) {
+      mock.stems[found.id] = {
+        ...base,
+        speakers_ready: true,
+        speaker_stems_key: 'spk1',
+        speakers_degraded: false,
+        extracting_speakers: false,
+        speaker_tracks: [
+          { name: 'speaker:S1', label: 'S1', url: `/api/sources/${found.id}/stems/file/speaker%3AS1?v=spk1`, level_db: null },
+          { name: 'speaker:S2', label: 'S2', url: `/api/sources/${found.id}/stems/file/speaker%3AS2?v=spk1`, level_db: null },
+        ],
+      }
+    }
+    return HttpResponse.json(mock.stems[found.id] ?? base)
+  }),
+  http.post(at(paths.stemsSeparate), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    const next: Stems = {
+      ...(mock.stems[found.id] ?? {
+        has_audio: true,
+        ready: false,
+        model: null,
+        duration: found.duration,
+        sample_rate: null,
+        stems: [],
+        speakers_ready: false,
+        speaker_stems_key: null,
+        speakers_degraded: false,
+        speaker_tracks: [],
+        identities: [],
+        has_turns: speakersOf(found.id).answers.length > 0,
+        separating: false,
+        extracting_speakers: false,
+      }),
+      separating: true,
+    }
+    mock.stems[found.id] = next
+    mock.stemsSeparating.add(found.id)
+    return HttpResponse.json(next, { status: 202 })
+  }),
+  http.post(at(paths.stemsSpeakers), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    const cur = mock.stems[found.id]
+    if (!cur?.ready) return refused(`${found.name} has no audio stems yet`)
+    const next: Stems = { ...cur, extracting_speakers: true }
+    mock.stems[found.id] = next
+    mock.stemsExtracting.add(found.id)
+    return HttpResponse.json(next, { status: 202 })
+  }),
+  http.get(at(paths.stemsFile), () => new HttpResponse(proxyWebm, { headers: { 'Content-Type': 'audio/flac' } })),
+  http.post(at(paths.stemsIdentify), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    const cur = mock.stems[found.id]
+    return HttpResponse.json({
+      speaker_stems_key: cur?.speaker_stems_key ?? null,
+      suggestions: cur?.speakers_ready
+        ? {
+            S1: [{ identity_id: 7, name: 'Mum', similarity: 0.91, clip_id: 3, source_kind: 'studio' }],
+          }
+        : {},
+    })
+  }),
+  http.post(at(paths.stemsConfirm), async ({ params, request }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    const body = (await request.json()) as {
+      speaker_label: string
+      identity_id: number
+      name?: string | null
+      speaker_stems_key?: string | null
+    }
+    const cur = mock.stems[found.id]
+    if (!cur || (body.speaker_stems_key && body.speaker_stems_key !== cur.speaker_stems_key)) {
+      return refused(`${found.name}: speaker stems changed since identification`)
+    }
+    const nextIdentities = [
+      ...cur.identities.filter(i => i.speaker !== body.speaker_label),
+      { speaker: body.speaker_label, identity_id: body.identity_id, name: body.name ?? null },
+    ]
+    const next: Stems = {
+      ...cur,
+      identities: nextIdentities,
+      speaker_tracks: cur.speaker_tracks.map(t =>
+        t.name === `speaker:${body.speaker_label}` && body.name ? { ...t, label: `${body.name} (${body.speaker_label})` } : t,
+      ),
+    }
+    mock.stems[found.id] = next
+    return HttpResponse.json(next)
   }),
   http.get(at(paths.captureDate), () => HttpResponse.json(null)),
   http.put(at(paths.captureDate), async ({ request }) => {

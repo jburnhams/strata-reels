@@ -27,10 +27,12 @@ import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
+from urllib.parse import quote
 
 from sqlalchemy.orm import Session
 from strata_python import media
 from strata_python.clients import models as sm
+from strata_python.contracts import ApiModel
 
 from app import derived, overrides, results, settings
 from app.models import Override, Result, Source
@@ -81,6 +83,17 @@ def current_speaker_stems(db: Session, source: Source) -> Result | None:
         return None
     paths = stem_paths(found)
     return found if all(str(k) in paths for k in tracks) else None
+
+
+def active_speaker_stems(db: Session, source: Source, *, audio_res: Result | None = None) -> Result | None:
+    """The source's current `speaker-stems` result ONLY if it belongs to the current `audio-stems` result."""
+    base = audio_res if audio_res is not None else current(db, source)
+    if base is None:
+        return None
+    spk_res = current_speaker_stems(db, source)
+    if spk_res is None or base.cache_key not in (spk_res.inputs or ()):
+        return None
+    return spk_res
 
 
 def stem_paths(result: Result) -> dict[str, str]:
@@ -469,10 +482,11 @@ def identify_speakers(
     k: int = 3,
 ) -> dict[str, list[dict[str, Any]]]:
     """Identify each `speaker:*` stem against `strata-models`' shared voice store (`/api/voices/identify`)."""
-    res = speaker_stems_result or current_speaker_stems(db, source)
+    res = speaker_stems_result or active_speaker_stems(db, source)
     if res is None:
         return {}
     paths = stem_paths(res)
+    results.release(db)
     suggestions: dict[str, list[dict[str, Any]]] = {}
     for stem_key, path in paths.items():
         if not stem_key.startswith("speaker:"):
@@ -527,12 +541,17 @@ def confirm_speaker(
     name: str | None = None,
     author: str = "human",
     speaker_stems_result: Result | None = None,
+    expected_speaker_stems_key: str | None = None,
 ) -> Override:
     """Confirm that `speaker_label` (e.g. `S1`) on `source` is `identity_id`: records a tape `Override` scoped to
     the active `speaker-stems` result and enrolls + confirms the separated speaker stem in `strata-models`' shared
     voice store."""
-    res = speaker_stems_result or current_speaker_stems(db, source)
+    res = speaker_stems_result or active_speaker_stems(db, source)
     active_key = None if res is None else res.cache_key
+    if expected_speaker_stems_key is not None and active_key != expected_speaker_stems_key:
+        raise ValueError(
+            f"{source.name}: speaker stems changed since identification; identify voices again before confirming"
+        )
     prev = _identity_override(db, source)
     stored_speakers: dict[str, dict[str, Any]] = {}
     if prev is not None:
@@ -632,3 +651,186 @@ def resolve_clip_stems(
         )
     combined_key = f"{res.cache_key}+{spk_res.cache_key}" if use_speakers and spk_res is not None else res.cache_key
     return combined_key, resolved
+
+
+# --- API contracts and view helpers -----------------------------------------------------------------------------------
+
+_STEM_LABELS: dict[str, str] = {
+    "speech": "Speech",
+    "music": "Music",
+    "sfx": "Sound effects",
+    "residual": "Residual",
+}
+
+
+class StemFileOut(ApiModel):
+    """One downloadable/playable audio stem (`speech`, `music`, `sfx`, `residual`, or `speaker:<label>`)."""
+
+    name: str
+    label: str
+    url: str
+    level_db: float | None = None
+
+
+class SpeakerIdentityOut(ApiModel):
+    """Human-confirmed speaker-to-identity mapping on the active `speaker-stems` result."""
+
+    speaker: str
+    identity_id: int
+    name: str | None = None
+
+
+class VoiceSuggestionOut(ApiModel):
+    """One candidate identity match returned by `strata-models`' `/api/voices/identify`."""
+
+    identity_id: int | None = None
+    name: str | None = None
+    similarity: float
+    clip_id: int | None = None
+    source_kind: str | None = None
+
+
+class IdentifyOut(ApiModel):
+    """Voice-store match suggestions keyed by speaker label (e.g. `S1`), tied to `speaker_stems_key`."""
+
+    speaker_stems_key: str | None = None
+    suggestions: dict[str, list[VoiceSuggestionOut]]
+
+
+class StemsOut(ApiModel):
+    """Current audio decomposition & per-speaker stem state for a tape."""
+
+    has_audio: bool
+    ready: bool
+    model: str | None = None
+    duration: float | None = None
+    sample_rate: int | None = None
+    stems: list[StemFileOut]
+    speakers_ready: bool
+    speaker_stems_key: str | None = None
+    speakers_degraded: bool
+    speaker_tracks: list[StemFileOut]
+    identities: list[SpeakerIdentityOut]
+    has_turns: bool
+    separating: bool
+    extracting_speakers: bool
+
+
+def current_turns(db: Session, source: Source) -> list[tuple[float, float, str]]:
+    """Speaker turns to extract per-speaker stems from: human marks if saved (excluding `?`), otherwise the default
+    diarization answer (or first available diarization answer)."""
+    from app import speakers
+
+    marks = speakers.marks_of(db, source)
+    if marks is not None:
+        return [(t.start, t.end, t.speaker) for t in marks.turns if t.speaker != speakers.UNCLEAR]
+    ans = speakers.answers(db, source)
+    if not ans:
+        return []
+    primary = next((r for r in ans if r.kind == speakers.KIND), ans[0])
+    return [(t.start, t.end, t.speaker) for t in speakers.turns_of(primary) if t.speaker != speakers.UNCLEAR]
+
+
+def _stem_url(source_id: int, key: str, version: str) -> str:
+    return f"/api/sources/{source_id}/stems/file/{quote(key, safe='')}?v={quote(version, safe='')}"
+
+
+def status(
+    db: Session,
+    source: Source,
+    *,
+    separating: bool = False,
+    extracting_speakers: bool = False,
+) -> StemsOut:
+    """Summarize the tape's current `audio-stems` and `speaker-stems` results for the API/UI."""
+    from app import speech
+
+    has_audio = speech.has_sound(source)
+    audio_res = current(db, source) if has_audio else None
+    spk_res = active_speaker_stems(db, source, audio_res=audio_res)
+
+    stems_out: list[StemFileOut] = []
+    model: str | None = None
+    duration: float | None = None
+    sample_rate: int | None = None
+    if audio_res is not None:
+        model = audio_res.model
+        raw_dur = audio_res.payload.get("duration")
+        duration = float(raw_dur) if raw_dur is not None else None
+        raw_sr = audio_res.payload.get("sample_rate")
+        sample_rate = int(raw_sr) if raw_sr is not None else None
+        levels = cast("dict[str, Any]", audio_res.payload.get("levels_db") or {})
+        paths = stem_paths(audio_res)
+        for key in ALL_STEMS:
+            if key not in paths:
+                continue
+            lvl = levels.get(key)
+            stems_out.append(
+                StemFileOut(
+                    name=key,
+                    label=_STEM_LABELS.get(key, key),
+                    url=_stem_url(source.id, key, audio_res.cache_key),
+                    level_db=round(float(lvl), 1) if lvl is not None else None,
+                )
+            )
+
+    speaker_tracks: list[StemFileOut] = []
+    speakers_degraded = False
+    identities_out: list[SpeakerIdentityOut] = []
+    if spk_res is not None:
+        speakers_degraded = bool(spk_res.payload.get("degraded"))
+        spk_paths = stem_paths(spk_res)
+        confirmed = speaker_identities(db, source, speaker_stems_result=spk_res)
+        for key in sorted(k for k in spk_paths if k.startswith("speaker:")):
+            label = key.removeprefix("speaker:")
+            info = confirmed.get(label)
+            display = f"{info['name']} ({label})" if info and info.get("name") else label
+            speaker_tracks.append(
+                StemFileOut(
+                    name=key,
+                    label=display,
+                    url=_stem_url(source.id, key, spk_res.cache_key),
+                )
+            )
+        for spk_label, info in sorted(confirmed.items()):
+            identities_out.append(
+                SpeakerIdentityOut(
+                    speaker=spk_label,
+                    identity_id=int(info["identity_id"]),
+                    name=str(info["name"]) if info.get("name") is not None else None,
+                )
+            )
+
+    return StemsOut(
+        has_audio=has_audio,
+        ready=audio_res is not None,
+        model=model,
+        duration=duration,
+        sample_rate=sample_rate,
+        stems=stems_out,
+        speakers_ready=spk_res is not None,
+        speaker_stems_key=None if spk_res is None else spk_res.cache_key,
+        speakers_degraded=speakers_degraded,
+        speaker_tracks=speaker_tracks,
+        identities=identities_out,
+        has_turns=bool(current_turns(db, source)) if has_audio else False,
+        separating=separating,
+        extracting_speakers=extracting_speakers,
+    )
+
+
+def file_path(db: Session, source: Source, stem_key: str) -> str:
+    """Resolve a stem key (`speech`, `music`, `sfx`, `residual`, or `speaker:<label>`) to its FLAC file on disk.
+    Raises `KeyError` if the stem is not available."""
+    audio_res = current(db, source)
+    if audio_res is None:
+        raise KeyError(f"{source.name} has no audio stems yet")
+    paths = stem_paths(audio_res)
+    if stem_key in paths:
+        return paths[stem_key]
+    spk_res = active_speaker_stems(db, source, audio_res=audio_res)
+    if spk_res is not None:
+        spk_paths = stem_paths(spk_res)
+        if stem_key in spk_paths:
+            return spk_paths[stem_key]
+    raise KeyError(f"{source.name} has no stem {stem_key!r}")

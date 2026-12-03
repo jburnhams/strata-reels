@@ -37,6 +37,7 @@ def test_landing_page_and_built_static_index(tmp_path, monkeypatch: pytest.Monke
 
 
 def test_no_settings_yet_the_system_page_and_server_main(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("STRATA_MODELS_URL", "http://127.0.0.1:1")
     assert client.get("/api/settings").json() == {}
     assert client.put("/api/settings", json={}).json() == {}
     s = client.get("/api/system").json()

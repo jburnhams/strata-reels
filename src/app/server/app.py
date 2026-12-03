@@ -116,6 +116,8 @@ from app import (
     settings,
     sources,
     speakers,
+    speech,
+    stems,
     system,
 )
 
@@ -216,6 +218,21 @@ class MarksIn(BaseModel):
     turns: list[tuple[float, float, str]]
     drafted_from: str | None = None
     checked: tuple[float, float] | None = None
+
+
+class SpeakerStemsIn(BaseModel):
+    """Request to extract per-speaker stems from the tape's `audio-stems` speech track."""
+
+    separate_overlaps: bool = True
+
+
+class ConfirmSpeakerIn(BaseModel):
+    """Confirm that an anonymous speaker label (e.g. `S1`) belongs to `identity_id`."""
+
+    speaker_label: str
+    identity_id: int
+    name: str | None = None
+    speaker_stems_key: str | None = None
 
 
 WHO = "person"  # the apps have no logins yet: the same word the shared workflow routes record
@@ -425,6 +442,80 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             raise KeyError(f"{source.name} has no answer {result_id}")
         path = speakers.track_path(r, speaker)
         return FileResponse(path, media_type="audio/flac", headers={"Cache-Control": IMMUTABLE})
+
+    def stems_of(s: Session, source: sources.Source) -> stems.StemsOut:
+        q = jobs.queue(records.engine())
+        return stems.status(
+            s,
+            source,
+            separating=jobs.separating_stems(q, source),
+            extracting_speakers=jobs.extracting_speakers(q, source),
+        )
+
+    @app.get("/api/sources/{source_id}/stems")
+    def get_stems(source_id: int, s: DbSession) -> stems.StemsOut:
+        return stems_of(s, one(s, source_id))
+
+    @app.post("/api/sources/{source_id}/stems/separate", status_code=202)
+    def post_stems_separate(source_id: int, s: DbSession) -> stems.StemsOut:
+        source = one(s, source_id)
+        if source.sha256 is None:
+            raise ValueError(f"{source.name} has no content hash yet: audio separation waits for the hash job")
+        if not speech.has_sound(source):
+            raise ValueError(f"{source.name} has no sound: nothing to separate")
+        jobs.separate_stems_later(jobs.queue(records.engine()), source)
+        return stems_of(s, source)
+
+    @app.post("/api/sources/{source_id}/stems/speakers", status_code=202)
+    def post_stems_speakers(source_id: int, s: DbSession, b: SpeakerStemsIn | None = None) -> stems.StemsOut:
+        source = one(s, source_id)
+        if stems.current(s, source) is None:
+            raise ValueError(f"{source.name} has no audio stems yet: separate audio before extracting speaker stems")
+        if not stems.current_turns(s, source):
+            raise ValueError(f"{source.name} has no speaker turns yet: diarize or mark speakers first")
+        separate_overlaps = True if b is None else b.separate_overlaps
+        jobs.extract_speakers_later(jobs.queue(records.engine()), source, separate_overlaps=separate_overlaps)
+        return stems_of(s, source)
+
+    @app.get("/api/sources/{source_id}/stems/file/{stem_key:path}", response_class=FileResponse)
+    def get_stem_file(source_id: int, stem_key: str, s: DbSession) -> FileResponse:
+        path = stems.file_path(s, one(s, source_id), stem_key)
+        return FileResponse(path, media_type="audio/flac", headers={"Cache-Control": REVALIDATE})
+
+    @app.post("/api/sources/{source_id}/stems/identify")
+    def post_stems_identify(source_id: int, s: DbSession) -> stems.IdentifyOut:
+        source = one(s, source_id)
+        spk_res = stems.active_speaker_stems(s, source)
+        spk_key = None if spk_res is None else spk_res.cache_key
+        raw = stems.identify_speakers(s, source, speaker_stems_result=spk_res) if spk_res is not None else {}
+        suggestions = {
+            label: [
+                stems.VoiceSuggestionOut(
+                    identity_id=int(m["identity_id"]) if m.get("identity_id") is not None else None,
+                    name=str(m["name"]) if m.get("name") is not None else None,
+                    similarity=float(m.get("similarity", 0.0)),
+                    clip_id=int(m["clip_id"]) if m.get("clip_id") is not None else None,
+                    source_kind=str(m["source_kind"]) if m.get("source_kind") is not None else None,
+                )
+                for m in matches
+            ]
+            for label, matches in raw.items()
+        }
+        return stems.IdentifyOut(speaker_stems_key=spk_key, suggestions=suggestions)
+
+    @app.post("/api/sources/{source_id}/stems/confirm")
+    def post_stems_confirm(source_id: int, b: ConfirmSpeakerIn, s: DbSession) -> stems.StemsOut:
+        source = one(s, source_id)
+        stems.confirm_speaker(
+            s,
+            source,
+            speaker_label=b.speaker_label,
+            identity_id=b.identity_id,
+            name=b.name,
+            author=WHO,
+            expected_speaker_stems_key=b.speaker_stems_key,
+        )
+        return stems_of(s, source)
 
     @app.get("/api/sources/{source_id}/transcript")
     def get_transcript(source_id: int, s: DbSession) -> browse.Transcript:

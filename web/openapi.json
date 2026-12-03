@@ -830,6 +830,47 @@
     "title": "Clip",
     "type": "object"
    },
+   "ConfirmSpeakerIn": {
+    "description": "Confirm that an anonymous speaker label (e.g. `S1`) belongs to `identity_id`.",
+    "properties": {
+     "identity_id": {
+      "title": "Identity Id",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "speaker_label": {
+      "title": "Speaker Label",
+      "type": "string"
+     },
+     "speaker_stems_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Speaker Stems Key"
+     }
+    },
+    "required": [
+     "speaker_label",
+     "identity_id"
+    ],
+    "title": "ConfirmSpeakerIn",
+    "type": "object"
+   },
    "ConstraintIn": {
     "description": "A pin or ban names a scene (from 0, the tape's scenes now), a lock a clip of one of the reel's revisions.",
     "properties": {
@@ -1366,6 +1407,38 @@
      }
     },
     "title": "HTTPValidationError",
+    "type": "object"
+   },
+   "IdentifyOut": {
+    "description": "Voice-store match suggestions keyed by speaker label (e.g. `S1`), tied to `speaker_stems_key`.",
+    "properties": {
+     "speaker_stems_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Speaker Stems Key"
+     },
+     "suggestions": {
+      "additionalProperties": {
+       "items": {
+        "$ref": "#/components/schemas/VoiceSuggestionOut"
+       },
+       "type": "array"
+      },
+      "title": "Suggestions",
+      "type": "object"
+     }
+    },
+    "required": [
+     "speaker_stems_key",
+     "suggestions"
+    ],
+    "title": "IdentifyOut",
     "type": "object"
    },
    "InScene": {
@@ -3059,6 +3132,49 @@
     "title": "SourceIn",
     "type": "object"
    },
+   "SpeakerIdentityOut": {
+    "description": "Human-confirmed speaker-to-identity mapping on the active `speaker-stems` result.",
+    "properties": {
+     "identity_id": {
+      "title": "Identity Id",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "speaker": {
+      "title": "Speaker",
+      "type": "string"
+     }
+    },
+    "required": [
+     "speaker",
+     "identity_id",
+     "name"
+    ],
+    "title": "SpeakerIdentityOut",
+    "type": "object"
+   },
+   "SpeakerStemsIn": {
+    "description": "Request to extract per-speaker stems from the tape's `audio-stems` speech track.",
+    "properties": {
+     "separate_overlaps": {
+      "default": true,
+      "title": "Separate Overlaps",
+      "type": "boolean"
+     }
+    },
+    "title": "SpeakerStemsIn",
+    "type": "object"
+   },
    "Speakers": {
     "description": "The speakers screen: the person's marks (or, before any, the draft they would start from), every answer, and\nhow far each is from the marks.",
     "properties": {
@@ -3276,6 +3392,158 @@
      "last"
     ],
     "title": "StageRun",
+    "type": "object"
+   },
+   "StemFileOut": {
+    "description": "One downloadable/playable audio stem (`speech`, `music`, `sfx`, `residual`, or `speaker:<label>`).",
+    "properties": {
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "level_db": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Level Db"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "url": {
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "label",
+     "url",
+     "level_db"
+    ],
+    "title": "StemFileOut",
+    "type": "object"
+   },
+   "StemsOut": {
+    "description": "Current audio decomposition & per-speaker stem state for a tape.",
+    "properties": {
+     "duration": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration"
+     },
+     "extracting_speakers": {
+      "title": "Extracting Speakers",
+      "type": "boolean"
+     },
+     "has_audio": {
+      "title": "Has Audio",
+      "type": "boolean"
+     },
+     "has_turns": {
+      "title": "Has Turns",
+      "type": "boolean"
+     },
+     "identities": {
+      "items": {
+       "$ref": "#/components/schemas/SpeakerIdentityOut"
+      },
+      "title": "Identities",
+      "type": "array"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "ready": {
+      "title": "Ready",
+      "type": "boolean"
+     },
+     "sample_rate": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sample Rate"
+     },
+     "separating": {
+      "title": "Separating",
+      "type": "boolean"
+     },
+     "speaker_stems_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Speaker Stems Key"
+     },
+     "speaker_tracks": {
+      "items": {
+       "$ref": "#/components/schemas/StemFileOut"
+      },
+      "title": "Speaker Tracks",
+      "type": "array"
+     },
+     "speakers_degraded": {
+      "title": "Speakers Degraded",
+      "type": "boolean"
+     },
+     "speakers_ready": {
+      "title": "Speakers Ready",
+      "type": "boolean"
+     },
+     "stems": {
+      "items": {
+       "$ref": "#/components/schemas/StemFileOut"
+      },
+      "title": "Stems",
+      "type": "array"
+     }
+    },
+    "required": [
+     "has_audio",
+     "ready",
+     "model",
+     "duration",
+     "sample_rate",
+     "stems",
+     "speakers_ready",
+     "speaker_stems_key",
+     "speakers_degraded",
+     "speaker_tracks",
+     "identities",
+     "has_turns",
+     "separating",
+     "extracting_speakers"
+    ],
+    "title": "StemsOut",
     "type": "object"
    },
    "StrataReelsSystemInfo": {
@@ -3701,6 +3969,68 @@
      "field_order"
     ],
     "title": "Video",
+    "type": "object"
+   },
+   "VoiceSuggestionOut": {
+    "description": "One candidate identity match returned by `strata-models`' `/api/voices/identify`.",
+    "properties": {
+     "clip_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Clip Id"
+     },
+     "identity_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Identity Id"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "similarity": {
+      "title": "Similarity",
+      "type": "number"
+     },
+     "source_kind": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Kind"
+     }
+    },
+    "required": [
+     "identity_id",
+     "name",
+     "similarity",
+     "clip_id",
+     "source_kind"
+    ],
+    "title": "VoiceSuggestionOut",
     "type": "object"
    },
    "VoiceTrack": {
@@ -6321,6 +6651,269 @@
      }
     },
     "summary": "Get Speaker Track"
+   }
+  },
+  "/api/sources/{source_id}/stems": {
+   "get": {
+    "operationId": "get_stems_api_sources__source_id__stems_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StemsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Stems"
+   }
+  },
+  "/api/sources/{source_id}/stems/confirm": {
+   "post": {
+    "operationId": "post_stems_confirm_api_sources__source_id__stems_confirm_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConfirmSpeakerIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StemsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Stems Confirm"
+   }
+  },
+  "/api/sources/{source_id}/stems/file/{stem_key}": {
+   "get": {
+    "operationId": "get_stem_file_api_sources__source_id__stems_file__stem_key__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "stem_key",
+      "required": true,
+      "schema": {
+       "title": "Stem Key",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Stem File"
+   }
+  },
+  "/api/sources/{source_id}/stems/identify": {
+   "post": {
+    "operationId": "post_stems_identify_api_sources__source_id__stems_identify_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IdentifyOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Stems Identify"
+   }
+  },
+  "/api/sources/{source_id}/stems/separate": {
+   "post": {
+    "operationId": "post_stems_separate_api_sources__source_id__stems_separate_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StemsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Stems Separate"
+   }
+  },
+  "/api/sources/{source_id}/stems/speakers": {
+   "post": {
+    "operationId": "post_stems_speakers_api_sources__source_id__stems_speakers_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/SpeakerStemsIn"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "B"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StemsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Stems Speakers"
    }
   },
   "/api/sources/{source_id}/thumbnails/{name}": {

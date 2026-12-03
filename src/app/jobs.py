@@ -66,7 +66,7 @@ from strata_python.tasks.queue import Handler, Job, Queue, Worker
 from strata_python.workflow import Context, Pipeline, gate, request_key, step
 from strata_python.workflow.store import DbStore, enqueue
 
-from app import chapters, db, derived, describe, people, scenes, shots, speakers, speech
+from app import chapters, db, derived, describe, people, scenes, shots, speakers, speech, stems
 from app.models import JOBS, STAGES, Result, Source
 
 log = logging.getLogger(__name__)
@@ -414,7 +414,81 @@ def comparing(q: Queue, source: Source | int) -> bool:
     return bool(q.page(state=("queued", "running"), kind=COMPARE, domain=f"speakers:{sid}", limit=1).items)
 
 
-HANDLERS: dict[str, Handler] = {TAPE.kind: advance_tape, "render": render_reel, COMPARE: compare_speakers}
+AUDIO_STEMS = "audio-stems"
+SPEAKER_STEMS = "speaker-stems"
+
+
+def separate_audio_stems(job: Job) -> dict[str, Any]:
+    """The `audio-stems` job: split a tape's soundtrack into `speech`, `music`, `sfx`, and `residual` FLAC stems."""
+    with Session(_records(), expire_on_commit=False) as s:
+        source = s.get(Source, int(job.options["source"]))
+        if source is None:
+            raise KeyError(f"there is no source {job.options['source']}")
+        _same_footage(source.path, source.fingerprint)
+        r, new = stems.decompose(s, source, job_id=job.id)
+        return {"result": r.id, "key": r.cache_key, "new": new}
+
+
+def separate_stems_later(q: Queue, source: Source | int) -> int:
+    """Queue the `audio-stems` job for a tape; returns the queued/running job id (deduped per source)."""
+    sid = source if isinstance(source, int) else source.id
+    return q.enqueue(AUDIO_STEMS, {"source": sid}, domain=f"audio-stems:{sid}", dedupe=True)
+
+
+def separating_stems(q: Queue, source: Source | int) -> bool:
+    """Whether an `audio-stems` job for the tape is queued or running."""
+    sid = source if isinstance(source, int) else source.id
+    return bool(q.page(state=("queued", "running"), kind=AUDIO_STEMS, domain=f"audio-stems:{sid}", limit=1).items)
+
+
+def extract_speaker_stems(job: Job) -> dict[str, Any]:
+    """The `speaker-stems` job: build per-speaker FLAC stems from the tape's `audio-stems` speech track and turns."""
+    with Session(_records(), expire_on_commit=False) as s:
+        source = s.get(Source, int(job.options["source"]))
+        if source is None:
+            raise KeyError(f"there is no source {job.options['source']}")
+        audio_res = stems.current(s, source)
+        if audio_res is None:
+            raise ValueError(f"{source.name} has no audio stems yet: separate audio before extracting speaker stems")
+        turns = stems.current_turns(s, source)
+        if not turns:
+            raise ValueError(f"{source.name} has no speaker turns yet: diarize or mark speakers first")
+        separate_overlaps = bool(job.options.get("separate_overlaps", True))
+        r, new = stems.build_speaker_stems(
+            s,
+            source,
+            stems_result=audio_res,
+            turns=turns,
+            separate_overlaps=separate_overlaps,
+            job_id=job.id,
+        )
+        return {"result": r.id, "key": r.cache_key, "new": new, "degraded": bool(r.payload.get("degraded"))}
+
+
+def extract_speakers_later(q: Queue, source: Source | int, *, separate_overlaps: bool = True) -> int:
+    """Queue the `speaker-stems` job for a tape; returns the queued/running job id (deduped per source)."""
+    sid = source if isinstance(source, int) else source.id
+    return q.enqueue(
+        SPEAKER_STEMS,
+        {"source": sid, "separate_overlaps": bool(separate_overlaps)},
+        domain=f"speaker-stems:{sid}",
+        dedupe=True,
+    )
+
+
+def extracting_speakers(q: Queue, source: Source | int) -> bool:
+    """Whether a `speaker-stems` job for the tape is queued or running."""
+    sid = source if isinstance(source, int) else source.id
+    return bool(q.page(state=("queued", "running"), kind=SPEAKER_STEMS, domain=f"speaker-stems:{sid}", limit=1).items)
+
+
+HANDLERS: dict[str, Handler] = {
+    TAPE.kind: advance_tape,
+    "render": render_reel,
+    COMPARE: compare_speakers,
+    AUDIO_STEMS: separate_audio_stems,
+    SPEAKER_STEMS: extract_speaker_stems,
+}
 
 
 def stages_of(job: Job) -> dict[str, str]:

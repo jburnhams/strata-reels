@@ -376,3 +376,138 @@ def test_stems_errors_completeness_and_overlap_fallback(engine, tmp_path, monkey
         assert stems.current(s, src) is None
         with pytest.raises(ValueError, match="no speech stem"):
             stems.build_speaker_stems(s, src, stems_result=res, turns=[(0.0, 1.0, "S1")])
+
+
+def test_stems_jobs_and_http_api(client, tmp_path, monkeypatch):
+    from app import jobs, speakers
+
+    _patch_audio_io(monkeypatch)
+    tape = tmp_path / "tape.mkv"
+    tape.write_bytes(b"\0" * 100)
+    with Session(jobs.records()) as s:
+        src, _ = sources.add(s, str(tape), probe=answer(TAPE))
+        src.sha256 = "cd" * 32
+        s.commit()
+        sid = src.id
+
+    # Before separation: not ready, no turns
+    r = client.get(f"/api/sources/{sid}/stems")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["has_audio"] is True
+    assert body["ready"] is False
+    assert body["has_turns"] is False
+    assert body["separating"] is False
+    assert client.get(f"/api/sources/{sid}/stems/file/speech").status_code == 404
+    assert client.post(f"/api/sources/{sid}/stems/speakers").status_code == 400
+
+    # Queue audio-stems job via HTTP and run it through jobs.work()
+    speech_src = _make_fake_pcm_file(str(tmp_path / "speech.flac"), 440.0, duration=2.0)
+    music_src = _make_fake_pcm_file(str(tmp_path / "music.flac"), 220.0, duration=2.0)
+    sfx_src = _make_fake_pcm_file(str(tmp_path / "sfx.flac"), 880.0, duration=2.0)
+    res_src = _make_fake_pcm_file(str(tmp_path / "residual.flac"), 110.0, duration=2.0)
+    monkeypatch.setattr(sm, "role_settings", lambda role: None)
+    monkeypatch.setattr(
+        sm,
+        "run_with_provenance",
+        lambda *a, **kw: (
+            {
+                "stems": {"speech": speech_src, "music": music_src, "sfx": sfx_src, "residual": res_src},
+                "levels_db": {"speech": -12.34, "music": -20.0, "sfx": -30.5, "residual": -40.0},
+                "duration": 2.0,
+                "sample_rate": 48000,
+            },
+            sm.Provenance(model="bandit-v2-multi", options={}, settings_hash="h1", job_id=10),
+        ),
+    )
+
+    r_sep = client.post(f"/api/sources/{sid}/stems/separate")
+    assert r_sep.status_code == 202
+    assert r_sep.json()["separating"] is True
+    q = jobs.queue(jobs.records())
+    ran = jobs.work(q)
+    assert len(ran) == 1
+    assert ran[0].state == "done"
+
+    body = client.get(f"/api/sources/{sid}/stems").json()
+    assert body["ready"] is True
+    assert body["model"] == "bandit-v2-multi"
+    assert [st["name"] for st in body["stems"]] == ["speech", "music", "sfx", "residual"]
+    assert body["stems"][0]["level_db"] == -12.3
+    assert client.get(f"/api/sources/{sid}/stems/file/speech").status_code == 200
+    assert client.get(f"/api/sources/{sid}/stems/file/nope").status_code == 404
+
+    # Still refused for speaker stems until turns exist
+    assert client.post(f"/api/sources/{sid}/stems/speakers").status_code == 400
+
+    # Save speaker marks, then queue speaker-stems job
+    with Session(jobs.records()) as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        speakers.save_marks(
+            s,
+            src,
+            [speakers.sp.Turn(0.0, 1.0, "S1"), speakers.sp.Turn(1.0, 2.0, "S2")],
+            drafted_from=None,
+            checked=None,
+            author="person",
+        )
+
+    r_spk = client.post(f"/api/sources/{sid}/stems/speakers", json={"separate_overlaps": False})
+    assert r_spk.status_code == 202
+    assert r_spk.json()["extracting_speakers"] is True
+    ran2 = jobs.work(q)
+    assert len(ran2) == 1
+    assert ran2[0].state == "done"
+
+    body2 = client.get(f"/api/sources/{sid}/stems").json()
+    assert body2["speakers_ready"] is True
+    assert [t["name"] for t in body2["speaker_tracks"]] == ["speaker:S1", "speaker:S2"]
+    assert client.get(f"/api/sources/{sid}/stems/file/speaker:S1").status_code == 200
+
+    # Identify and confirm a speaker via HTTP
+    def fake_request(method: str, path: str, payload: dict[str, Any] | None = None, **kw: Any) -> dict[str, Any]:
+        if path == "/api/voices/identify":
+            return {
+                "matches": [
+                    {"identity_id": 7, "name": "Mum", "similarity": 0.91, "clip_id": 3, "source_kind": "studio"}
+                ]
+            }
+        if path == "/api/voices/clips":
+            return {"id": 99}
+        if path == "/api/voices/assign":
+            return {"ok": True}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(sm, "request", fake_request)
+    r_id = client.post(f"/api/sources/{sid}/stems/identify")
+    assert r_id.status_code == 200
+    id_body = r_id.json()
+    assert id_body["speaker_stems_key"] == body2["speaker_stems_key"]
+    assert id_body["suggestions"]["S1"][0]["name"] == "Mum"
+    assert "?v=" in body2["speaker_tracks"][0]["url"]
+
+    # Stale speaker_stems_key is rejected with 400
+    r_stale = client.post(
+        f"/api/sources/{sid}/stems/confirm",
+        json={"speaker_label": "S1", "identity_id": 7, "name": "Mum", "speaker_stems_key": "stale-key"},
+    )
+    assert r_stale.status_code == 400
+
+    r_conf = client.post(
+        f"/api/sources/{sid}/stems/confirm",
+        json={
+            "speaker_label": "S1",
+            "identity_id": 7,
+            "name": "Mum",
+            "speaker_stems_key": body2["speaker_stems_key"],
+        },
+    )
+    assert r_conf.status_code == 200
+    conf_body = r_conf.json()
+    assert conf_body["identities"] == [{"speaker": "S1", "identity_id": 7, "name": "Mum"}]
+    assert conf_body["speaker_tracks"][0]["label"] == "Mum (S1)"
+
+    # URL encoding handles speaker names containing '#' and '?'
+    assert "%23" in stems._stem_url(sid, "speaker:Mum #1?", "v1")  # pyright: ignore[reportPrivateUsage]
+    assert "%3F" in stems._stem_url(sid, "speaker:Mum #1?", "v1")  # pyright: ignore[reportPrivateUsage]

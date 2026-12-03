@@ -18,7 +18,7 @@
 //   while it runs. The label track downloads as Audacity's, for strata-models' eval or a check by ear there.
 import { keepPreviousData, useQueryClient } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AsyncButton,
   Button,
@@ -43,7 +43,7 @@ import {
   useLeaveGuard,
   useLoad,
 } from 'strata-react'
-import { type Answer, api, keys, type Speakers } from '../api'
+import { type Answer, api, type IdentifyResult, keys, type Speakers, type Stems } from '../api'
 
 /** How often the tab reads again while models are being asked. */
 const FOLLOW = 5000
@@ -78,6 +78,10 @@ export const answerName = (a: Pick<Answer, 'id' | 'model' | 'voices'>) =>
 /** Read again every few seconds while models are still being asked, and not otherwise. */
 export const followWhileComparing = (d: Pick<Speakers, 'comparing'> | undefined) => (d?.comparing ? FOLLOW : false)
 
+/** Read again every few seconds while audio or speaker stems are being separated. */
+export const followWhileStemsRunning = (d: Pick<Stems, 'separating' | 'extracting_speakers'> | undefined) =>
+  d?.separating || d?.extracting_speakers ? FOLLOW : false
+
 const toTurns = (d: Pick<Speakers, 'marks'>): SpeakerTurn[] => d.marks.map(t => ({ ...t }))
 
 export function TapeSpeakers({
@@ -91,6 +95,7 @@ export function TapeSpeakers({
   onSeek: (t: number, play?: boolean) => void
 }) {
   const [reveal, setReveal] = useState(false)
+  const flushMarksRef = useRef<(() => Promise<void>) | null>(null)
   const key = [...keys.speakers(id), reveal]
   // A save or a compare answers the tab as it is now: written into the read, so its `comparing` starts the reads again
   // while models are asked, and the scores show without another request.
@@ -104,25 +109,39 @@ export function TapeSpeakers({
     placeholderData: keepPreviousData,
   })
   return (
-    <DataView
-      state={load}
-      isEmpty={d => d.answers.length === 0 && !d.saved}
-      skeleton={
-        <div className="grid gap-4" aria-hidden>
-          <Skeleton className="h-5 w-2/3" />
-          <Skeleton className="h-48 w-full" />
-          <Skeleton className="h-32 w-full" />
-        </div>
-      }
-      empty={
-        <EmptyState title="Nobody heard yet">
-          The voices are told apart by the analysis step "Tell the voices apart", and the marks start from its answer. A tape with no sound
-          has none to tell apart.
-        </EmptyState>
-      }
-    >
-      {d => <SpeakersEditor id={id} data={d} reveal={reveal} onReveal={setReveal} onFresh={shown} time={time} onSeek={onSeek} />}
-    </DataView>
+    <div className="grid min-w-0 gap-6">
+      <DataView
+        state={load}
+        isEmpty={d => d.answers.length === 0 && !d.saved}
+        skeleton={
+          <div className="grid gap-4" aria-hidden>
+            <Skeleton className="h-5 w-2/3" />
+            <Skeleton className="h-48 w-full" />
+            <Skeleton className="h-32 w-full" />
+          </div>
+        }
+        empty={
+          <EmptyState title="Nobody heard yet">
+            The voices are told apart by the analysis step "Tell the voices apart", and the marks start from its answer. A tape with no
+            sound has none to tell apart.
+          </EmptyState>
+        }
+      >
+        {d => (
+          <SpeakersEditor
+            id={id}
+            data={d}
+            reveal={reveal}
+            onReveal={setReveal}
+            onFresh={shown}
+            time={time}
+            onSeek={onSeek}
+            flushMarksRef={flushMarksRef}
+          />
+        )}
+      </DataView>
+      <AudioStems id={id} flushMarksRef={flushMarksRef} />
+    </div>
   )
 }
 
@@ -134,6 +153,7 @@ function SpeakersEditor({
   onFresh,
   time,
   onSeek,
+  flushMarksRef,
 }: {
   id: number
   data: Speakers
@@ -142,6 +162,7 @@ function SpeakersEditor({
   onFresh: (fresh: Speakers) => void
   time: number
   onSeek: (t: number, play?: boolean) => void
+  flushMarksRef: RefObject<(() => Promise<void>) | null>
 }) {
   // The marks are the person's from here on: the server's copy is read once, and every later read only brings scores.
   const [marks, setMarks] = useState<Marks>(() => ({ turns: toTurns(data), drafted: data.drafted_from, checked: data.checked }))
@@ -181,6 +202,12 @@ function SpeakersEditor({
         .then(onFresh),
   })
   useLeaveGuard(save.state.status !== 'saved')
+  useEffect(() => {
+    flushMarksRef.current = () => save.saveNow()
+    return () => {
+      flushMarksRef.current = null
+    }
+  }, [flushMarksRef, save.saveNow])
   const onChange = useCallback((edit: NonNullable<TurnEdit>) => change(edit.step, m => ({ ...m, turns: edit.turns })), [change])
   const references = useMemo<SpeakerReference[]>(
     () => scores.answers.map(a => ({ id: a.id, label: a.model ? `${a.id}: ${a.model}` : `Answer ${a.id}`, turns: a.turns })),
@@ -322,6 +349,204 @@ function Answers({
             ))}
           </NativeSelect>
           <MediaPlayer key={track.value} label={`Play ${track.label}`} kind="audio" src={api.url(track.value)} />
+        </div>
+      )}
+    </section>
+  )
+}
+
+function AudioStems({ id, flushMarksRef }: { id: number; flushMarksRef: RefObject<(() => Promise<void>) | null> }) {
+  const queryClient = useQueryClient()
+  const update = useCallback((fresh: Stems) => queryClient.setQueryData(keys.stems(id), fresh), [queryClient, id])
+  const load = useLoad({
+    queryKey: keys.stems(id),
+    queryFn: () => api.get('/api/sources/{source_id}/stems', { path: { source_id: id } }),
+    refetchInterval: q => followWhileStemsRunning(q.state.data),
+  })
+  return (
+    <DataView
+      state={load}
+      isEmpty={d => !d.has_audio}
+      empty={null}
+      skeleton={
+        <div className="grid gap-3 border-t border-border pt-6" aria-hidden>
+          <Skeleton className="h-5 w-1/3" />
+          <Skeleton className="h-20 w-full" />
+        </div>
+      }
+    >
+      {d => <AudioStemsBody id={id} data={d} onFresh={update} flushMarksRef={flushMarksRef} />}
+    </DataView>
+  )
+}
+
+function AudioStemsBody({
+  id,
+  data: d,
+  onFresh,
+  flushMarksRef,
+}: {
+  id: number
+  data: Stems
+  onFresh: (fresh: Stems) => void
+  flushMarksRef: RefObject<(() => Promise<void>) | null>
+}) {
+  const [identified, setIdentified] = useState<{ key: string | null; suggestions: IdentifyResult['suggestions'] }>({
+    key: null,
+    suggestions: {},
+  })
+  const separate = useAsyncAction(() => api.post('/api/sources/{source_id}/stems/separate', { path: { source_id: id } }).then(onFresh))
+  const extractSpeakers = useAsyncAction(async () => {
+    await flushMarksRef.current?.()
+    setIdentified({ key: null, suggestions: {} })
+    const fresh = await api.post('/api/sources/{source_id}/stems/speakers', {
+      path: { source_id: id },
+      json: { separate_overlaps: true },
+    })
+    onFresh(fresh)
+  })
+  const identify = useAsyncAction(async () => {
+    const res = await api.post('/api/sources/{source_id}/stems/identify', { path: { source_id: id } })
+    setIdentified({ key: res.speaker_stems_key, suggestions: res.suggestions })
+  })
+  const confirm = useAsyncAction((speakerLabel: string, identityId: number, name: string | null) =>
+    api
+      .post('/api/sources/{source_id}/stems/confirm', {
+        path: { source_id: id },
+        json: {
+          speaker_label: speakerLabel,
+          identity_id: identityId,
+          name,
+          speaker_stems_key: d.speaker_stems_key,
+        },
+      })
+      .then(onFresh),
+  )
+
+  const confirmedBySpeaker = new Map(d.identities.map(x => [x.speaker, x]))
+  const activeSuggestions = identified.key === d.speaker_stems_key ? identified.suggestions : {}
+
+  return (
+    <section aria-labelledby="stems-heading" className="grid gap-4 border-t border-border pt-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="grid gap-0.5">
+          <h3 id="stems-heading" className="type-heading">
+            Audio stems
+          </h3>
+          <p className="type-body-sm text-muted-foreground">
+            {d.ready
+              ? `Separated with ${d.model} (${Math.round(Number(d.sample_rate) / 1000)} kHz FLAC).`
+              : 'Split the soundtrack into speech, music, sound effects, and lossless residual stems.'}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <AsyncButton
+            size="sm"
+            variant="outline"
+            phase={d.separating ? 'pending' : separate.phase}
+            error={separate.error}
+            labels={{
+              idle: d.ready ? 'Re-split stems' : 'Split audio into stems',
+              pending: 'Splitting stems…',
+              done: 'Queued',
+            }}
+            onClick={() => void separate.run()}
+          />
+          {d.ready && d.has_turns && (
+            <AsyncButton
+              size="sm"
+              variant="outline"
+              phase={d.extracting_speakers ? 'pending' : extractSpeakers.phase}
+              error={extractSpeakers.error}
+              labels={{
+                idle: d.speakers_ready ? 'Rebuild speaker stems' : 'Extract speaker stems',
+                pending: 'Extracting speakers…',
+                done: 'Queued',
+              }}
+              onClick={() => void extractSpeakers.run()}
+            />
+          )}
+        </div>
+      </div>
+
+      {d.stems.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {d.stems.map(stem => (
+            <div key={stem.name} className="grid gap-1.5 rounded-lg border border-border p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="type-label">{stem.label}</span>
+                {stem.level_db !== null && (
+                  <span className="type-body-sm tabular-nums text-muted-foreground">{stem.level_db.toFixed(1)} dB</span>
+                )}
+              </div>
+              <MediaPlayer key={stem.url} label={`Play ${stem.label} stem`} kind="audio" src={api.url(stem.url)} />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {d.speaker_tracks.length > 0 && (
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="grid gap-0.5">
+              <h4 className="type-label">Isolated speaker stems</h4>
+              {d.speakers_degraded && (
+                <p className="type-body-sm text-muted-foreground">
+                  Overlap separation was unavailable; overlapping speech uses balanced time-masking.
+                </p>
+              )}
+            </div>
+            <AsyncButton
+              size="sm"
+              variant="outline"
+              phase={identify.phase}
+              error={identify.error}
+              labels={{ idle: 'Identify voices', pending: 'Identifying…', done: 'Identified' }}
+              onClick={() => void identify.run()}
+            />
+          </div>
+          {confirm.error && (
+            <p role="alert" className="type-body-sm text-destructive">
+              {confirm.error}
+            </p>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            {d.speaker_tracks.map(track => {
+              const speakerLabel = track.name.replace(/^speaker:/, '')
+              const confirmed = confirmedBySpeaker.get(speakerLabel)
+              const matches = (activeSuggestions[speakerLabel] ?? []).filter(
+                (m): m is typeof m & { identity_id: number } => m.identity_id !== null,
+              )
+              return (
+                <div key={track.name} className="grid gap-2 rounded-lg border border-border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="type-label">{track.label}</span>
+                    {confirmed && (
+                      <span className="type-body-sm text-muted-foreground">
+                        Confirmed{confirmed.name ? `: ${confirmed.name}` : ` #${confirmed.identity_id}`}
+                      </span>
+                    )}
+                  </div>
+                  <MediaPlayer key={track.url} label={`Play ${track.label} stem`} kind="audio" src={api.url(track.url)} />
+                  {matches.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {matches.slice(0, 3).map(m => (
+                        <Button
+                          key={`${speakerLabel}-${m.identity_id}`}
+                          size="sm"
+                          variant="ghost"
+                          disabled={confirm.phase === 'pending'}
+                          onClick={() => void confirm.run(speakerLabel, m.identity_id, m.name)}
+                        >
+                          Confirm {m.name ?? `#${m.identity_id}`} ({Math.round(m.similarity * 100)}%)
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         </div>
       )}
     </section>

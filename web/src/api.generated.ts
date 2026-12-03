@@ -808,6 +808,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/stems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stems */
+        get: operations["get_stems_api_sources__source_id__stems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Stems Confirm */
+        post: operations["post_stems_confirm_api_sources__source_id__stems_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems/file/{stem_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stem File */
+        get: operations["get_stem_file_api_sources__source_id__stems_file__stem_key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems/identify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Stems Identify */
+        post: operations["post_stems_identify_api_sources__source_id__stems_identify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems/separate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Stems Separate */
+        post: operations["post_stems_separate_api_sources__source_id__stems_separate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems/speakers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Stems Speakers */
+        post: operations["post_stems_speakers_api_sources__source_id__stems_speakers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/thumbnails/{name}": {
         parameters: {
             query?: never;
@@ -1291,6 +1393,20 @@ export interface components {
             start_seconds: number;
         };
         /**
+         * ConfirmSpeakerIn
+         * @description Confirm that an anonymous speaker label (e.g. `S1`) belongs to `identity_id`.
+         */
+        ConfirmSpeakerIn: {
+            /** Identity Id */
+            identity_id: number;
+            /** Name */
+            name?: string | null;
+            /** Speaker Label */
+            speaker_label: string;
+            /** Speaker Stems Key */
+            speaker_stems_key?: string | null;
+        };
+        /**
          * ConstraintIn
          * @description A pin or ban names a scene (from 0, the tape's scenes now), a lock a clip of one of the reel's revisions.
          */
@@ -1512,6 +1628,18 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * IdentifyOut
+         * @description Voice-store match suggestions keyed by speaker label (e.g. `S1`), tied to `speaker_stems_key`.
+         */
+        IdentifyOut: {
+            /** Speaker Stems Key */
+            speaker_stems_key: string | null;
+            /** Suggestions */
+            suggestions: {
+                [key: string]: components["schemas"]["VoiceSuggestionOut"][];
+            };
         };
         /**
          * InScene
@@ -2140,6 +2268,29 @@ export interface components {
             path: string;
         };
         /**
+         * SpeakerIdentityOut
+         * @description Human-confirmed speaker-to-identity mapping on the active `speaker-stems` result.
+         */
+        SpeakerIdentityOut: {
+            /** Identity Id */
+            identity_id: number;
+            /** Name */
+            name: string | null;
+            /** Speaker */
+            speaker: string;
+        };
+        /**
+         * SpeakerStemsIn
+         * @description Request to extract per-speaker stems from the tape's `audio-stems` speech track.
+         */
+        SpeakerStemsIn: {
+            /**
+             * Separate Overlaps
+             * @default true
+             */
+            separate_overlaps: boolean;
+        };
+        /**
          * Speakers
          * @description The speakers screen: the person's marks (or, before any, the draft they would start from), every answer, and
          *     how far each is from the marks.
@@ -2217,6 +2368,54 @@ export interface components {
             state: "done" | "ready" | "stale" | "failed" | "waiting" | "blocked";
             /** Title */
             title: string;
+        };
+        /**
+         * StemFileOut
+         * @description One downloadable/playable audio stem (`speech`, `music`, `sfx`, `residual`, or `speaker:<label>`).
+         */
+        StemFileOut: {
+            /** Label */
+            label: string;
+            /** Level Db */
+            level_db: number | null;
+            /** Name */
+            name: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * StemsOut
+         * @description Current audio decomposition & per-speaker stem state for a tape.
+         */
+        StemsOut: {
+            /** Duration */
+            duration: number | null;
+            /** Extracting Speakers */
+            extracting_speakers: boolean;
+            /** Has Audio */
+            has_audio: boolean;
+            /** Has Turns */
+            has_turns: boolean;
+            /** Identities */
+            identities: components["schemas"]["SpeakerIdentityOut"][];
+            /** Model */
+            model: string | null;
+            /** Ready */
+            ready: boolean;
+            /** Sample Rate */
+            sample_rate: number | null;
+            /** Separating */
+            separating: boolean;
+            /** Speaker Stems Key */
+            speaker_stems_key: string | null;
+            /** Speaker Tracks */
+            speaker_tracks: components["schemas"]["StemFileOut"][];
+            /** Speakers Degraded */
+            speakers_degraded: boolean;
+            /** Speakers Ready */
+            speakers_ready: boolean;
+            /** Stems */
+            stems: components["schemas"]["StemFileOut"][];
         };
         /** StrataReelsSystemInfo */
         StrataReelsSystemInfo: {
@@ -2353,6 +2552,22 @@ export interface components {
             rate: string | null;
             /** Width */
             width: number | null;
+        };
+        /**
+         * VoiceSuggestionOut
+         * @description One candidate identity match returned by `strata-models`' `/api/voices/identify`.
+         */
+        VoiceSuggestionOut: {
+            /** Clip Id */
+            clip_id: number | null;
+            /** Identity Id */
+            identity_id: number | null;
+            /** Name */
+            name: string | null;
+            /** Similarity */
+            similarity: number;
+            /** Source Kind */
+            source_kind: string | null;
         };
         /** VoiceTrack */
         VoiceTrack: {
@@ -4088,6 +4303,199 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stems_api_sources__source_id__stems_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StemsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_stems_confirm_api_sources__source_id__stems_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmSpeakerIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StemsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stem_file_api_sources__source_id__stems_file__stem_key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                stem_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_stems_identify_api_sources__source_id__stems_identify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentifyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_stems_separate_api_sources__source_id__stems_separate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StemsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_stems_speakers_api_sources__source_id__stems_speakers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SpeakerStemsIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StemsOut"];
+                };
             };
             /** @description Validation Error */
             422: {
