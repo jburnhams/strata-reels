@@ -174,6 +174,7 @@ export const paths = {
   scenes: '/api/sources/:id/scenes',
   transcript: '/api/sources/:id/transcript',
   peaks: '/api/sources/:id/peaks',
+  stemsPeaks: '/api/sources/:id/stems/peaks/*',
   proxy: '/api/sources/:id/proxy',
   thumbnail: '/api/sources/:id/thumbnails/:name',
   chapterClip: '/api/sources/:id/chapters/:chapter/clip',
@@ -606,6 +607,10 @@ export const handlers = [
   ),
   http.get(at(paths.peaks), ({ params }) =>
     Number(params.id) === tapeId ? HttpResponse.json(tapePeaks) : notFound('the waveform is not made yet'),
+  ),
+  // A voice's waveform: the tape's own peaks stand in for each speaker's sound (the handler does not split the audio).
+  http.get(at(paths.stemsPeaks), ({ params }) =>
+    Number(params.id) === tapeId ? HttpResponse.json(tapePeaks) : notFound('the stem is not made yet'),
   ),
   http.get(at(paths.proxy), () => new HttpResponse(proxyWebm, { headers: { 'Content-Type': 'video/webm' } })),
   http.get(at(paths.chapterClip), () => new HttpResponse(proxyWebm, { headers: { 'Content-Type': 'video/mp4' } })),

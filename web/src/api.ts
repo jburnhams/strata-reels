@@ -80,6 +80,7 @@ export const keys = {
   castReferencePacks: (id: number) => ['sources', id, 'cast-reference-packs'] as const,
   speakers: (id: number) => ['sources', id, 'speakers'] as const,
   stems: (id: number) => ['sources', id, 'stems'] as const,
+  stemPeaks: (id: number, stem: string) => ['sources', id, 'stems', 'peaks', stem] as const,
   known: ['people'],
   jobs: ['jobs'],
   run: (id: number) => ['sources', id, 'run'] as const,
