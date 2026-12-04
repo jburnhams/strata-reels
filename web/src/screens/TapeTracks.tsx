@@ -439,7 +439,7 @@ function VoiceWaveform({
           peaks={{ min: p.min, max: p.max }}
           duration={p.seconds}
           time={time}
-          onSeek={t => onSeek(t)}
+          onSeek={onSeek}
           spans={spans}
           normalise
         />
