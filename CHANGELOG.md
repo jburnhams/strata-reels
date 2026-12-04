@@ -12,6 +12,7 @@ Jonathan asked for a waveform of each person's track on the tracks page, clickab
 - `web/src/screens/TapeTracks.tsx`: each voice draws its stem over the whole tape as a `Waveform`, its turns as spans, the tape's playhead, and a click seeks the tape (`time` and `onSeek` from `TapeScreen.tsx`).
 - `web/src/api.ts`: `keys.stemPeaks`; `web/src/mocks/handlers.ts`: the peaks handler (the tape's peaks stand in for each voice); `web/openapi.json`, `web/src/api.generated.ts`: the endpoint.
 - `web/tests/integration/TapeTracks.test.tsx`: a voice's waveform and its spans.
+- `web/tests/visual/baselines/`: 50 shots regenerated on CI with the pinned Chromium (`update-visual-baselines`, commit `ef3cfdb`). The large differences (4 to 13% of pixels) on the tape page are the Tracks tab that #47 added to the tab strip, which the baselines on main did not yet have; the rest are browser anti-aliasing (0.01 to 0.1%). The new Tracks tab is in the tab strip of each tape shot.
 
 **Tracks tab: every stem for a video, chapter, scene or cut, with a voice assigned to a person (branch `feat/tracks-by-level`)**
 Jonathan asked to see all the extracted audio tracks for a video, chapter, scene or cut in reels and assign them to a person. The stems were already separated and the Speakers tab could confirm a voice; this adds the hierarchical view and a person picker, and a voice assigned there stays the same voice across the tape.
