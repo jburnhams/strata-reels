@@ -29,6 +29,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, cast
 from urllib.parse import quote
 
+from pydantic import Field
 from sqlalchemy.orm import Session
 from strata_python import media
 from strata_python.clients import models as sm
@@ -680,6 +681,15 @@ class SpeakerIdentityOut(ApiModel):
     name: str | None = None
 
 
+class SpeakerTurnOut(ApiModel):
+    """One turn of the turns the current speaker stems were built from (marks when saved, else the diarization
+    answer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut."""
+
+    start: float
+    end: float
+    speaker: str
+
+
 class VoiceSuggestionOut(ApiModel):
     """One candidate identity match returned by `strata-models`' `/api/voices/identify`."""
 
@@ -711,6 +721,11 @@ class StemsOut(ApiModel):
     speakers_degraded: bool
     speaker_tracks: list[StemFileOut]
     identities: list[SpeakerIdentityOut]
+    turns: list[SpeakerTurnOut]
+    turns_stale: bool = Field(
+        default=False,
+        description="the person's marks (or the model's answer) changed since these speaker stems were built",
+    )
     has_turns: bool
     separating: bool
     extracting_speakers: bool
@@ -729,6 +744,23 @@ def current_turns(db: Session, source: Source) -> list[tuple[float, float, str]]
         return []
     primary = next((r for r in ans if r.kind == speakers.KIND), ans[0])
     return [(t.start, t.end, t.speaker) for t in speakers.turns_of(primary) if t.speaker != speakers.UNCLEAR]
+
+
+def _turns_behind(result: Result) -> list[tuple[float, float, str]]:
+    """The turns stored in a `speaker-stems` result's parameters (what its tracks were built from)."""
+    raw = cast("list[Any]", (result.parameters or {}).get("turns") or [])
+    out: list[tuple[float, float, str]] = []
+    for row in raw:
+        try:
+            a, b, who = row
+            out.append((float(a), float(b), str(who)))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _normalised_turns(turns: Sequence[tuple[float, float, str]]) -> list[tuple[float, float, str]]:
+    return [(round(float(a), 3), round(float(b), 3), str(who)) for a, b, who in turns]
 
 
 def _stem_url(source_id: int, key: str, version: str) -> str:
@@ -801,6 +833,13 @@ def status(
                 )
             )
 
+    # The turns the Tracks tab draws are the ones behind the speaker stems (so a track and its turns agree), or the
+    # current answer before any stems exist. `turns_stale` says the person changed the marks after the last build.
+    live_turns = current_turns(db, source) if has_audio else []
+    behind = _turns_behind(spk_res) if spk_res is not None else []
+    turns = behind or live_turns
+    turns_stale = bool(behind) and _normalised_turns(behind) != _normalised_turns(live_turns)
+
     return StemsOut(
         has_audio=has_audio,
         ready=audio_res is not None,
@@ -813,7 +852,9 @@ def status(
         speakers_degraded=speakers_degraded,
         speaker_tracks=speaker_tracks,
         identities=identities_out,
-        has_turns=bool(current_turns(db, source)) if has_audio else False,
+        turns=[SpeakerTurnOut(start=float(a), end=float(b), speaker=str(who)) for a, b, who in turns],
+        turns_stale=turns_stale,
+        has_turns=bool(live_turns),
         separating=separating,
         extracting_speakers=extracting_speakers,
     )

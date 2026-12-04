@@ -2,6 +2,17 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-04
+
+**Tracks tab: every stem for a video, chapter, scene or cut, with a voice assigned to a person (branch `feat/tracks-by-level`)**
+Jonathan asked to see all the extracted audio tracks for a video, chapter, scene or cut in reels and assign them to a person. The stems were already separated and the Speakers tab could confirm a voice; this adds the hierarchical view and a person picker, and a voice assigned there stays the same voice across the tape.
+- `src/app/stems.py`: `SpeakerTurnOut`, and `StemsOut.turns` (the turns behind the current speaker stems, or the current answer before they exist) with `turns_stale` when the person's marks changed after the stems were built. The page filters voices by the chosen span without cutting audio.
+- `web/src/screens/TapeTracks.tsx` **new**: the Tracks tab. A level picker over the whole video, every chapter, every scene and every cut; the four separated stems and the voices with a turn in that span; `MediaPlayer`'s `window` plays only the chosen stretch of the whole stem file; each voice has a person picker from `GET /api/people` and confirms through `POST /api/sources/{id}/stems/confirm`; Split and Extract speaker stems work from the tab when they are missing; a stale-marks warning.
+- `web/src/screens/TapeScreen.tsx`: the Tracks tab.
+- `web/src/mocks/handlers.ts`, `web/openapi.json`, `web/src/api.generated.ts`: the new fields and mock stems' turns.
+- `tests/unit/test_stems.py`: the turns behind the stems, and stale marks. `web/tests/integration/TapeTracks.test.tsx` **new**: levels, filtering, cut levels, assignment, stale warning and separation from the tab.
+- `tests/unit/test_hierarchical_dates.py`, `tests/unit/test_cast_reference_packs.py`: stub `people._estimate_dob`, so a live strata-models beside the test cannot fill the missing DOB those tests assert stays missing.
+
 ## 2026-12-02
 
 **Audio stems & isolated speaker stems jobs, HTTP API, and Speakers-tab UI (branch `feat/audio-stems-ui`)**

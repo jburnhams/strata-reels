@@ -123,6 +123,8 @@ def _fake_pack(iid: int, pid: str, target_age: float, status: str = "done") -> d
 def test_cast_reference_packs_compute_ages_and_generate(engine: Engine, tmp_path, monkeypatch):
     src = _seed_source_with_cast(engine, tmp_path)
     monkeypatch.setattr(people, "decisions", lambda _faces, _tag: {101: (1, "confirmed"), 102: (2, "confirmed")})
+    # A live strata-models beside the test would estimate Bob's missing DOB; this test is about it staying missing.
+    monkeypatch.setattr(people, "_estimate_dob", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         fs,
         "identity",

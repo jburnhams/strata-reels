@@ -3175,6 +3175,30 @@
     "title": "SpeakerStemsIn",
     "type": "object"
    },
+   "SpeakerTurnOut": {
+    "description": "One turn of the turns the current speaker stems were built from (marks when saved, else the diarization\nanswer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut.",
+    "properties": {
+     "end": {
+      "title": "End",
+      "type": "number"
+     },
+     "speaker": {
+      "title": "Speaker",
+      "type": "string"
+     },
+     "start": {
+      "title": "Start",
+      "type": "number"
+     }
+    },
+    "required": [
+     "start",
+     "end",
+     "speaker"
+    ],
+    "title": "SpeakerTurnOut",
+    "type": "object"
+   },
    "Speakers": {
     "description": "The speakers screen: the person's marks (or, before any, the draft they would start from), every answer, and\nhow far each is from the marks.",
     "properties": {
@@ -3525,6 +3549,19 @@
       },
       "title": "Stems",
       "type": "array"
+     },
+     "turns": {
+      "items": {
+       "$ref": "#/components/schemas/SpeakerTurnOut"
+      },
+      "title": "Turns",
+      "type": "array"
+     },
+     "turns_stale": {
+      "default": false,
+      "description": "the person's marks (or the model's answer) changed since these speaker stems were built",
+      "title": "Turns Stale",
+      "type": "boolean"
      }
     },
     "required": [
@@ -3539,6 +3576,8 @@
      "speakers_degraded",
      "speaker_tracks",
      "identities",
+     "turns",
+     "turns_stale",
      "has_turns",
      "separating",
      "extracting_speakers"

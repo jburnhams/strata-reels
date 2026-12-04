@@ -453,6 +453,13 @@ def test_stems_jobs_and_http_api(client, tmp_path, monkeypatch):
             author="person",
         )
 
+    marked = client.get(f"/api/sources/{sid}/stems").json()
+    assert marked["turns"] == [
+        {"start": 0.0, "end": 1.0, "speaker": "S1"},
+        {"start": 1.0, "end": 2.0, "speaker": "S2"},
+    ]
+    assert marked["turns_stale"] is False
+
     r_spk = client.post(f"/api/sources/{sid}/stems/speakers", json={"separate_overlaps": False})
     assert r_spk.status_code == 202
     assert r_spk.json()["extracting_speakers"] is True
@@ -463,7 +470,26 @@ def test_stems_jobs_and_http_api(client, tmp_path, monkeypatch):
     body2 = client.get(f"/api/sources/{sid}/stems").json()
     assert body2["speakers_ready"] is True
     assert [t["name"] for t in body2["speaker_tracks"]] == ["speaker:S1", "speaker:S2"]
+    assert body2["turns"] == marked["turns"]
+    assert body2["turns_stale"] is False
     assert client.get(f"/api/sources/{sid}/stems/file/speaker:S1").status_code == 200
+
+    # A mark changed after the stems were built: the tracks still answer the old turns, and the page says they are stale.
+    with Session(jobs.records()) as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        speakers.save_marks(
+            s,
+            src,
+            [speakers.sp.Turn(0.0, 1.5, "S1"), speakers.sp.Turn(1.5, 2.0, "S2")],
+            drafted_from=None,
+            checked=None,
+            author="person",
+        )
+    stale = client.get(f"/api/sources/{sid}/stems").json()
+    assert stale["turns"] == body2["turns"]
+    assert stale["turns_stale"] is True
+    assert stale["has_turns"] is True
 
     # Identify and confirm a speaker via HTTP
     def fake_request(method: str, path: str, payload: dict[str, Any] | None = None, **kw: Any) -> dict[str, Any]:

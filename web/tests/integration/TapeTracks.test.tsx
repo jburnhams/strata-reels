@@ -1,0 +1,219 @@
+import { HttpResponse, http } from 'msw'
+import { describe, expect, it } from 'vitest'
+import { scenesPartWay } from '../../src/mocks/handlers'
+import { openApp, screen, waitFor, within } from '../utils/render'
+import { mock, server } from '../utils/server'
+
+// The tape page's Tracks tab: the separated stems at the level a person is listening to (the whole video, a chapter, a
+// scene or a cut), the voices that speak there, and assigning a voice to a person for the whole tape.
+
+const stems = {
+  has_audio: true,
+  ready: true,
+  model: 'bandit-v2-multi',
+  duration: 10_812.4,
+  sample_rate: 48000,
+  stems: [
+    { name: 'speech', label: 'Speech', url: '/api/sources/5/stems/file/speech?v=aud1', level_db: -14.2 },
+    { name: 'music', label: 'Music', url: '/api/sources/5/stems/file/music?v=aud1', level_db: -22.5 },
+    { name: 'sfx', label: 'Sound effects', url: '/api/sources/5/stems/file/sfx?v=aud1', level_db: -28.0 },
+    { name: 'residual', label: 'Residual', url: '/api/sources/5/stems/file/residual?v=aud1', level_db: -38.4 },
+  ],
+  speakers_ready: true,
+  speaker_stems_key: 'spk1',
+  speakers_degraded: false,
+  speaker_tracks: [
+    { name: 'speaker:S1', label: 'S1', url: '/api/sources/5/stems/file/speaker%3AS1?v=spk1', level_db: null },
+    { name: 'speaker:S2', label: 'S2', url: '/api/sources/5/stems/file/speaker%3AS2?v=spk1', level_db: null },
+  ],
+  identities: [],
+  // S1 speaks in scene 1, S2 much later, so choosing a level can hide a voice.
+  turns: [
+    { start: 10, end: 30, speaker: 'S1' },
+    { start: 6000, end: 6020, speaker: 'S2' },
+  ],
+  turns_stale: false,
+  has_turns: true,
+  separating: false,
+  extracting_speakers: false,
+}
+
+describe('audio tracks for a part of the tape', () => {
+  it('plays every stem for the whole video and assigns a voice to a person across the tape', async () => {
+    mock.stems[5] = structuredClone(stems)
+    const { user } = openApp('/sources/5?view=tracks')
+
+    expect(await screen.findByRole('heading', { name: 'Audio tracks' })).toBeInTheDocument()
+    expect(
+      screen.getByText('Separated with bandit-v2-multi; every track plays only the chosen part (0:00 to 3:00:12).'),
+    ).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Play S1 in whole video' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Play S2 in whole video' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Play Speech in whole video' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Play Residual in whole video' })).toBeInTheDocument()
+
+    const person = screen.getByRole('combobox', { name: 'Person for S1' })
+    expect(
+      within(person)
+        .getAllByRole('option')
+        .map(o => o.textContent),
+    ).toContain('Tom')
+    await user.selectOptions(person, '2')
+    expect(await screen.findByText('Assigned to Tom')).toBeInTheDocument()
+    await waitFor(() => expect(mock.stems[5].identities).toEqual([{ speaker: 'S1', identity_id: 2, name: 'Tom' }]))
+    expect(screen.getByText('Tom (S1)')).toBeInTheDocument()
+  })
+
+  it('shows only the voices that speak in the chosen scene', async () => {
+    mock.stems[5] = structuredClone(stems)
+    const { user } = openApp('/sources/5?view=tracks')
+    const part = await screen.findByRole('combobox', { name: 'Part of the tape' })
+    expect(
+      within(part)
+        .getAllByRole('option')
+        .map(o => o.textContent),
+    ).toContain('Scene 1')
+
+    await user.selectOptions(part, 'scene:0')
+    expect(await screen.findByRole('group', { name: 'Play S1 in scene 1' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Play S2 in scene 1' })).toBeNull()
+    expect(screen.getByText('0:20 in scene 1')).toBeInTheDocument()
+
+    await user.selectOptions(part, 'scene:5')
+    expect(await screen.findByRole('group', { name: 'Play S2 in scene 6' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Play S1 in scene 6' })).toBeNull()
+
+    await user.selectOptions(part, 'scene:2')
+    expect(await screen.findByText('No speaker tracks in this part of the tape.')).toBeInTheDocument()
+  })
+
+  it('opens at a level named in the URL, and plays that part on the tape', async () => {
+    mock.stems[5] = structuredClone(stems)
+    const { user } = openApp('/sources/5?view=tracks&track=chapter:0')
+    expect(await screen.findByRole('combobox', { name: 'Part of the tape' })).toHaveValue('chapter:0')
+    await user.click(screen.getByRole('button', { name: 'Play this part on the tape' }))
+    expect(screen.getByRole('combobox', { name: 'Part of the tape' })).toHaveValue('chapter:0')
+  })
+
+  it('takes the duration from the scenes when the stems do not give one, and allows no chapters', async () => {
+    server.use(scenesPartWay)
+    mock.stems[5] = { ...structuredClone(stems), duration: null }
+    openApp('/sources/5?view=tracks')
+    const part = await screen.findByRole('combobox', { name: 'Part of the tape' })
+    expect(part).toHaveValue('video')
+    expect(within(part).queryByRole('group', { name: 'Chapters' })).toBeNull()
+  })
+
+  it('offers the cuts of the scenes as levels too', async () => {
+    mock.stems[5] = structuredClone(stems)
+    const { user } = openApp('/sources/5?view=tracks')
+    const part = await screen.findByRole('combobox', { name: 'Part of the tape' })
+    const cut = within(part)
+      .getAllByRole('option')
+      .find(o => o.textContent?.match(/^Cut 1 /))
+    expect(cut).toBeTruthy()
+    await user.selectOptions(part, cut?.getAttribute('value') ?? '')
+    expect(await screen.findByRole('group', { name: 'Play S1 in cut 1 (scene 1)' })).toBeInTheDocument()
+    expect(screen.getByText('0:20 in cut 1 (scene 1)')).toBeInTheDocument()
+  })
+
+  it('says the speaker stems are stale when the marks changed after they were built', async () => {
+    mock.stems[5] = { ...structuredClone(stems), turns_stale: true }
+    openApp('/sources/5?view=tracks')
+    expect(await screen.findByText(/The speaker marks changed after these stems were built/)).toBeInTheDocument()
+  })
+
+  it('says what to do when there are no speaker turns yet, and shows extraction in flight', async () => {
+    mock.stems[5] = {
+      ...structuredClone(stems),
+      speakers_ready: false,
+      speaker_tracks: [],
+      has_turns: false,
+    }
+    const first = openApp('/sources/5?view=tracks')
+    expect(await screen.findByText(/There are no speaker turns yet/)).toBeInTheDocument()
+    first.unmount()
+
+    mock.stems[5] = {
+      ...structuredClone(stems),
+      speakers_ready: false,
+      speaker_tracks: [],
+      extracting_speakers: true,
+    }
+    openApp('/sources/5?view=tracks')
+    expect(await screen.findByRole('button', { name: /^Extracting speakers/ })).toBeDisabled()
+  })
+
+  it('extracts speaker stems from the tab', async () => {
+    mock.stems[5] = {
+      ...structuredClone(stems),
+      speakers_ready: false,
+      speaker_stems_key: null,
+      speaker_tracks: [],
+      identities: [],
+    }
+    const { user } = openApp('/sources/5?view=tracks')
+    await user.click(await screen.findByRole('button', { name: 'Extract speaker stems' }))
+    expect(await screen.findByRole('group', { name: 'Play S1 in whole video' }, { timeout: 8000 })).toBeInTheDocument()
+  }, 15_000)
+
+  it('shows an unnamed known person, a failed people read and a failed assignment', async () => {
+    mock.stems[5] = structuredClone(stems)
+    server.use(http.get('*/api/people', () => HttpResponse.json([{ id: 9, name: null, faces: 0 }])))
+    const first = openApp('/sources/5?view=tracks')
+    expect((await screen.findAllByRole('option', { name: 'Person #9' })).length).toBeGreaterThan(0)
+    first.unmount()
+
+    server.use(http.get('*/api/people', () => HttpResponse.json({ detail: 'no face store' }, { status: 500 })))
+    const second = openApp('/sources/5?view=tracks')
+    expect((await screen.findAllByRole('alert', {}, { timeout: 5000 })).length).toBeGreaterThan(0)
+    second.unmount()
+
+    server.resetHandlers()
+    mock.stems[5] = { ...structuredClone(stems), identities: [{ speaker: 'S1', identity_id: 2, name: 'Tom' }] }
+    server.use(http.post('*/api/sources/:id/stems/confirm', () => HttpResponse.json({ detail: 'voice store offline' }, { status: 400 })))
+    const { user } = openApp('/sources/5?view=tracks')
+    expect(await screen.findByText('Assigned to Tom')).toBeInTheDocument()
+    const person = await screen.findByRole('combobox', { name: 'Person for S1' })
+    await user.selectOptions(person, '')
+    await user.selectOptions(person, '2')
+    expect((await screen.findAllByRole('alert', {}, { timeout: 5000 })).length).toBeGreaterThan(0)
+  }, 20_000)
+
+  it('shows a confirmed voice with no name, and takes the duration from the chapters when the stems give none', async () => {
+    mock.stems[5] = {
+      ...structuredClone(stems),
+      duration: null,
+      identities: [{ speaker: 'S1', identity_id: 9, name: null }],
+    }
+    openApp('/sources/5?view=tracks')
+    const part = await screen.findByRole('combobox', { name: 'Part of the tape' })
+    expect(within(part).getByRole('group', { name: 'Chapters' })).toBeInTheDocument()
+    expect(await screen.findByText('Assigned to person #9')).toBeInTheDocument()
+  })
+
+  it('splits the soundtrack from the tab before there are stems', async () => {
+    mock.stems[5] = {
+      ...structuredClone(stems),
+      ready: false,
+      model: null,
+      stems: [],
+      speakers_ready: false,
+      speaker_stems_key: null,
+      speaker_tracks: [],
+      identities: [],
+      turns: [],
+      has_turns: false,
+    }
+    const { user } = openApp('/sources/5?view=tracks')
+    const split = await screen.findByRole('button', { name: 'Split audio into stems' })
+    await user.click(split)
+    expect(
+      await screen.findByText(
+        'Separated with bandit-v2-multi; every track plays only the chosen part (0:00 to 3:00:12).',
+        {},
+        { timeout: 8000 },
+      ),
+    ).toBeInTheDocument()
+  }, 15_000)
+})
