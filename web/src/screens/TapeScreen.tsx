@@ -40,7 +40,7 @@
 //   them (a long tape has a hundred scenes); the time is kept to a quarter second for the same reason.
 // - Tape sound is quiet (a camcorder peaks near a tenth of full scale), so the waveform is drawn
 //   normalised and says by how much (strata-react's Waveform `normalise`).
-// - The tab (scenes, people, speakers, transcript or steps) and the open scene details are in the URL, so a link opens them.
+// - The tab (scenes, people, speakers, tracks, transcript or steps) and the open scene details are in the URL, so a link opens them.
 // - Copy keeps what the describer saw apart from what it guessed, as its output does (spec S4), and
 //   says how sure the cut before a scene is when it is unsure, since that is where a person corrects
 //   it.
@@ -58,6 +58,8 @@
 // - Every chapter, scene and shot has a Download link (`ButtonLink` with `download` over `api.url`) that streams a
 //   direct stream-copy crop straight from the source file (`src/app/clips.py`).
 // - Who speaks when is the Speakers tab (TapeSpeakers.tsx): the person corrects the models' answers against the picture.
+// - The Tracks tab (TapeTracks.tsx) reads the separated stems at the level a person is listening to (the whole video, a
+//   chapter, a scene or a cut), shows the voices that speak there, and assigns each voice to a person across the tape.
 // - Who is in each scene comes from the People tab (TapePeople.tsx): the person names the tape's faces a group at a
 //   time, and the descriptions wait for that (the pipeline's `name_people` gate), so they can say who does what. A
 //   scene shows the people named in it in place of its face count, and its detail lists who does what; until the
@@ -125,6 +127,7 @@ import {
 import { framesPerSecond } from './SourcesScreen'
 import { TapePeople } from './TapePeople'
 import { TapeSpeakers } from './TapeSpeakers'
+import { TapeTracks } from './TapeTracks'
 
 /** Under this the cut before a scene is as likely a shot change as a new scene: say so. */
 export const UNSURE = 0.65
@@ -487,11 +490,12 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
       <Tabs
         className="min-w-0"
         param="view"
-        label="Scenes, people, speakers or transcript"
+        label="Scenes, people, speakers, tracks or transcript"
         items={[
           { value: 'scenes', label: 'Scenes' },
           { value: 'people', label: 'People' },
           { value: 'speakers', label: 'Speakers' },
+          { value: 'tracks', label: 'Tracks' },
           { value: 'transcript', label: 'Transcript' },
           { value: 'steps', label: 'Steps' },
         ]}
@@ -501,6 +505,8 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
             <TapePeople id={source.id} run={run} onSeek={seek} />
           ) : view === 'speakers' ? (
             <TapeSpeakers id={source.id} time={time} onSeek={seek} />
+          ) : view === 'tracks' ? (
+            <TapeTracks id={source.id} scenes={scenes} chapters={data.chapters} onSeek={seek} />
           ) : view === 'steps' ? (
             <TapeSteps id={source.id} run={run} />
           ) : view === 'transcript' ? (

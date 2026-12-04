@@ -2291,6 +2291,19 @@ export interface components {
             separate_overlaps: boolean;
         };
         /**
+         * SpeakerTurnOut
+         * @description One turn of the turns the current speaker stems were built from (marks when saved, else the diarization
+         *     answer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut.
+         */
+        SpeakerTurnOut: {
+            /** End */
+            end: number;
+            /** Speaker */
+            speaker: string;
+            /** Start */
+            start: number;
+        };
+        /**
          * Speakers
          * @description The speakers screen: the person's marks (or, before any, the draft they would start from), every answer, and
          *     how far each is from the marks.
@@ -2416,6 +2429,14 @@ export interface components {
             speakers_ready: boolean;
             /** Stems */
             stems: components["schemas"]["StemFileOut"][];
+            /** Turns */
+            turns: components["schemas"]["SpeakerTurnOut"][];
+            /**
+             * Turns Stale
+             * @description the person's marks (or the model's answer) changed since these speaker stems were built
+             * @default false
+             */
+            turns_stale: boolean;
         };
         /** StrataReelsSystemInfo */
         StrataReelsSystemInfo: {

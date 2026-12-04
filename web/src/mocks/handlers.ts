@@ -236,6 +236,11 @@ const versionOf = (r: ReelDetail, rev: unknown): Revision | undefined =>
 const peopleOf = (id: number): People => mock.people[id] ?? (id === tapeId ? structuredClone(tapePeople) : peopleWaiting())
 /** A source's speakers as the server would answer them now. */
 const speakersOf = (id: number): Speakers => mock.speakers[id] ?? (id === tapeId ? structuredClone(tapeSpeakersDraft) : speakersWaiting())
+/** The turns the current speaker stems were built from (the draft's marks, unclear turns left out). */
+const stemTurns = (id: number) =>
+  speakersOf(id)
+    .marks.filter(t => t.speaker !== '?')
+    .map(t => ({ start: t.start, end: t.end, speaker: t.speaker }))
 const revealed = (request: Request) => new URL(request.url).searchParams.get('reveal') === 'true'
 const subjectId = (subject: unknown) => Number(/^source:(\d+)$/.exec(decodeURIComponent(String(subject)))?.[1] ?? Number.NaN)
 
@@ -431,6 +436,8 @@ export const handlers = [
       speakers_degraded: false,
       speaker_tracks: [],
       identities: [],
+      turns: stemTurns(found.id),
+      turns_stale: false,
       has_turns: speakersOf(found.id).answers.length > 0,
       separating: false,
       extracting_speakers: false,
@@ -480,6 +487,8 @@ export const handlers = [
         speakers_degraded: false,
         speaker_tracks: [],
         identities: [],
+        turns: stemTurns(found.id),
+        turns_stale: false,
         has_turns: speakersOf(found.id).answers.length > 0,
         separating: false,
         extracting_speakers: false,

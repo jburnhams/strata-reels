@@ -1,5 +1,13 @@
 # Progress log
 
+## 2026-12-04: the tracks in a part of the tape
+
+- Asked for: see all the extracted audio tracks for a video, chapter, scene or cut in reels, and assign them to a person. The separation and speaker-stem jobs already existed (#44/#46); the missing piece was the hierarchy and a way to put a name to a voice.
+- **One level at a time.** The Tracks tab picks the whole video, any chapter, any scene or any cut (a shot). The stems are whole-tape FLACs, so the page plays the chosen stretch with strata-react's `MediaPlayer window` rather than cutting a file per level: the same file, the seek bar showing only that piece. Voices are filtered to the turns that overlap the stretch, with the seconds each speaks there, so a chapter does not offer another room's voices.
+- **A voice is the same voice.** A diarization label (S1, S2, ...) is tape-wide, so assigning it in one scene assigns it everywhere: the person picker writes the existing `speaker-identity` override and enrolls the stem in the shared voice store. `GET /api/stems` now carries the turns the current speaker stems were built from, and `turns_stale` says when the person's marks changed after the stems were built (the Tracks tab says to rebuild on the Speakers tab).
+- **Missing pieces are made from the tab.** If the soundtrack is not split, the tab queues `separate-audio`; if the stems are there and turns exist, it queues `speaker-stems`. It follows the jobs with the same poll as the Speakers tab.
+- Not done: assigning a voice per level (deliberately: one voice is one person), and showing the model judge's or voice store's suggestions on the Tracks tab (they remain on the Speakers tab).
+
 ## 2026-12-01: who speaks when
 
 - Asked for: diarization evals with the three candidate models on the VHS tape's sound, audio tracks split by speaker whatever the eval says, and a way to judge and correct the answers on the tape. Jonathan chose a review page with the video, in reels, with the shared parts in strata-react and strata-python.

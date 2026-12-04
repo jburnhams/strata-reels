@@ -215,6 +215,8 @@ def test_cast_ages_and_missing_dob_flagging(engine, tmp_path, monkeypatch):
 
     monkeypatch.setattr(people, "decisions", lambda *_a, **_kw: {101: (1, "confirmed"), 102: (2, "confirmed")})
     monkeypatch.setattr(people, "skipped", lambda *_a, **_kw: set())
+    # A live strata-models beside the test would estimate Ella's missing DOB; this test is about it staying missing.
+    monkeypatch.setattr(people, "_estimate_dob", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         people.fs,
         "identity",
