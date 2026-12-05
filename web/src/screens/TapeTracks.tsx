@@ -363,7 +363,7 @@ function Voice({
           {format.runningTime(voice.seconds)} in {chosen.label.toLowerCase()}
         </span>
       </div>
-      <VoiceWaveform id={id} speaker={voice.speaker} label={label} spans={spans} time={time} onSeek={onSeek} />
+      <VoiceWaveform id={id} speaker={voice.speaker} version={speakerStemsKey} label={label} spans={spans} time={time} onSeek={onSeek} />
       <MediaPlayer
         key={`${voice.url}-${chosen.key}`}
         label={`Play ${label} in ${chosen.label.toLowerCase()}`}
@@ -410,6 +410,7 @@ function Voice({
 function VoiceWaveform({
   id,
   speaker,
+  version,
   label,
   spans,
   time,
@@ -417,13 +418,14 @@ function VoiceWaveform({
 }: {
   id: number
   speaker: string
+  version: string | null
   label: string
   spans: WaveformSpan[]
   time: number
   onSeek: (t: number, play?: boolean) => void
 }) {
   const load = useLoad({
-    queryKey: keys.stemPeaks(id, speaker),
+    queryKey: keys.stemPeaks(id, speaker, version),
     queryFn: () => api.get('/api/sources/{source_id}/stems/peaks/{stem_key}', { path: { source_id: id, stem_key: `speaker:${speaker}` } }),
   })
   return (
