@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-05
+
+**Tracks tab: a voice's turns are a scrollable list, and its waveform and turns move its own player**
+Jonathan asked for the "Speaks at" list to scroll at a fixed height, and for a click on it or on the voice's waveform to jump that voice's track player, not the tape's video player above.
+- `web/src/screens/TapeTracks.tsx`: each voice has its own `MediaPlayer` (`mediaRef`, `onTimeChange`); its waveform's playhead is that player's time; a click on the waveform seeks it, and each turn is a button in a list beneath the waveform (`max-h-40`, scrolls), which seeks and plays it. The waveform's own span legend (a long unscrollable list) is hidden with `[&>ul]:hidden`; the spans stay as bands. A jump outside the chosen part lifts that part's window for the voice, because a window sends playback back to its start; the voice is keyed by the part, so it starts again at each part. "Play this part on the tape" still seeks the tape's player.
+- `web/tests/integration/TapeTracks.test.tsx`: a turn's jump moves the voice's element (not the tape's), the waveform's arrow key, and a jump out of the chosen part.
+- Follow-up for strata-react: the span legend should be scrollable and clickable there, so reels can drop the hidden legend.
+
 ## 2026-12-04
 
 **Tracks tab: a waveform for each voice, clicking seeks the tape (branch `claude/project-thread-9fkoss`)**

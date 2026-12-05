@@ -7,11 +7,13 @@
 //   same file plays `[start, end]`, and the seek bar shows only that stretch.
 // - Only the voices with a turn inside the chosen stretch are listed, with the seconds they speak there. A chapter of
 //   one scene does not offer the voices of another room.
+// - A voice has its own player and its own waveform. A click on its waveform, or on one of its "Speaks at" turns, moves
+//   that voice's player, never the tape's player above; the turns are a scrollable list beneath the waveform.
 // - A person is picked from the people the face store knows (`GET /api/people`) and confirmed through
 //   `POST /api/sources/{id}/stems/confirm`; the server records it as a tape override and enrolls the stem in the shared
 //   voice store. Other models' suggestions and the person's speaker marks stay on the Speakers tab.
 import { useQueryClient } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   AsyncButton,
@@ -19,6 +21,7 @@ import {
   DataView,
   EmptyState,
   format,
+  type MediaElementState,
   MediaPlayer,
   NativeSelect,
   Skeleton,
@@ -92,14 +95,12 @@ export function TapeTracks({
   id,
   scenes,
   chapters,
-  time,
   onSeek,
 }: {
   id: number
   scenes: Scene[]
   chapters: Chapter[] | null
-  /** The tape's playhead, seconds: the waveform of each voice shows it, and a click on a voice seeks the tape there. */
-  time: number
+  /** The tape's own player: "Play this part on the tape" seeks it. The voices have their own players. */
   onSeek: (t: number, play?: boolean) => void
 }) {
   const queryClient = useQueryClient()
@@ -122,7 +123,7 @@ export function TapeTracks({
         </div>
       }
     >
-      {d => <TracksBody id={id} data={d} scenes={scenes} chapters={chapters} time={time} onFresh={update} onSeek={onSeek} />}
+      {d => <TracksBody id={id} data={d} scenes={scenes} chapters={chapters} onFresh={update} onSeek={onSeek} />}
     </DataView>
   )
 }
@@ -132,7 +133,6 @@ function TracksBody({
   data: d,
   scenes,
   chapters,
-  time,
   onFresh,
   onSeek,
 }: {
@@ -140,7 +140,6 @@ function TracksBody({
   data: Stems
   scenes: Scene[]
   chapters: Chapter[] | null
-  time: number
   onFresh: (fresh: Stems) => void
   onSeek: (t: number, play?: boolean) => void
 }) {
@@ -290,15 +289,14 @@ function TracksBody({
             <div className="grid gap-3 sm:grid-cols-2">
               {voices.map(voice => (
                 <Voice
-                  key={voice.speaker}
+                  // Keyed by the part too: a voice's own player and its jump out of the part start afresh at each part.
+                  key={`${voice.speaker}:${chosen.key}`}
                   id={id}
                   voice={voice}
                   chosen={chosen}
                   speakerStemsKey={d.speaker_stems_key}
                   playWindow={playWindow}
                   turns={d.turns}
-                  time={time}
-                  onSeek={onSeek}
                   onFresh={onFresh}
                 />
               ))}
@@ -317,8 +315,6 @@ function Voice({
   speakerStemsKey,
   playWindow,
   turns,
-  time,
-  onSeek,
   onFresh,
 }: {
   id: number
@@ -327,19 +323,41 @@ function Voice({
   speakerStemsKey: string | null
   playWindow: { start: number; end: number } | undefined
   turns: Stems['turns']
-  time: number
-  onSeek: (t: number, play?: boolean) => void
   onFresh: (fresh: Stems) => void
 }) {
   const people = useLoad({ queryKey: keys.known, queryFn: () => api.get('/api/people') })
-  // Where this voice speaks across the whole tape, as the spans of its waveform: a click anywhere else seeks the tape.
+  // Where this voice speaks across the whole tape: the spans of its waveform, and the list of its turns beneath.
+  const own = useMemo(() => turns.filter(t => t.speaker === voice.speaker), [turns, voice.speaker])
   const spans = useMemo<WaveformSpan[]>(
-    () =>
-      turns
-        .filter(t => t.speaker === voice.speaker)
-        .map(t => ({ from: t.start, to: t.end, label: `Speaks at ${format.runningTime(t.start)}`, tone: 'info' })),
-    [turns, voice.speaker],
+    () => own.map(t => ({ from: t.start, to: t.end, label: `Speaks at ${format.runningTime(t.start)}`, tone: 'info' })),
+    [own],
   )
+  // This voice's own player: its playhead, and the seek a click or a turn makes. It is not the tape's player.
+  const audio = useRef<MediaElementState | null>(null)
+  const [at, setAt] = useState(0)
+  // The window is the chosen part, and a window sends playback back to its start when it is played from outside it. A
+  // jump out of the part therefore lifts the window for this voice (`roam`) and seeks once that has rendered.
+  const [roam, setRoam] = useState(false)
+  const pending = useRef<{ t: number; play: boolean } | null>(null)
+  const seekAudio = (t: number, play: boolean) => {
+    setAt(t)
+    audio.current?.seek(t)
+    if (play) void audio.current?.play()
+  }
+  const jump = (t: number, play: boolean) => {
+    // Once the window is lifted for this voice (`roam`), every jump is a plain seek.
+    if (roam || !playWindow || (t >= playWindow.start && t <= playWindow.end)) return seekAudio(t, play)
+    pending.current = { t, play }
+    setAt(t)
+    setRoam(true)
+  }
+  useEffect(() => {
+    const p = pending.current
+    if (!roam || !p) return
+    pending.current = null
+    seekAudio(p.t, p.play)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roam])
   const assign = useAsyncAction(async (person: Known) => {
     onFresh(
       await api.post('/api/sources/{source_id}/stems/confirm', {
@@ -363,13 +381,34 @@ function Voice({
           {format.runningTime(voice.seconds)} in {chosen.label.toLowerCase()}
         </span>
       </div>
-      <VoiceWaveform id={id} speaker={voice.speaker} version={speakerStemsKey} label={label} spans={spans} time={time} onSeek={onSeek} />
+      <VoiceWaveform
+        id={id}
+        speaker={voice.speaker}
+        version={speakerStemsKey}
+        label={label}
+        spans={spans}
+        time={at}
+        onSeek={t => jump(t, false)}
+      />
+      {own.length > 0 && (
+        <ul aria-label={`Where ${voice.speaker} speaks`} className="grid max-h-40 gap-1 overflow-y-auto overscroll-contain pr-1">
+          {own.map(t => (
+            <li key={`${t.start}-${t.end}`}>
+              <Button size="sm" variant="ghost" className="w-full justify-start tabular-nums" onClick={() => jump(t.start, true)}>
+                {`Speaks at ${format.runningTime(t.start)} to ${format.runningTime(t.end)}`}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       <MediaPlayer
         key={`${voice.url}-${chosen.key}`}
         label={`Play ${label} in ${chosen.label.toLowerCase()}`}
         kind="audio"
         src={api.url(voice.url)}
-        window={playWindow}
+        window={roam ? undefined : playWindow}
+        mediaRef={audio}
+        onTimeChange={t => setAt(Math.floor(t * 4) / 4)}
       />
       {voice.person && <Status tone="info">{`Assigned to ${name ?? `person #${voice.person.identity_id}`}`}</Status>}
       {people.status === 'ready' ? (
@@ -406,7 +445,7 @@ function Voice({
 }
 
 /** One voice's sound over the whole tape, drawn from the server's peaks of its stem, with its speaking as spans and the
- *  tape's playhead; a click seeks the tape. Peaks are read once per voice (the server caches the decode). */
+ *  voice's playhead; a click seeks the voice's player. Peaks are read once per voice (the server caches the decode). */
 function VoiceWaveform({
   id,
   speaker,
@@ -444,6 +483,8 @@ function VoiceWaveform({
           onSeek={onSeek}
           spans={spans}
           normalise
+          // The spans' own legend is a list of every turn, not scrollable; the turns are listed beneath the waveform instead.
+          className="[&>ul]:hidden"
         />
       )}
     </DataView>
