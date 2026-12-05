@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-05 (strata-react 2.3.5)
+
+**Bumped strata-react to 2.3.5: the waveform's zoom controls on the tape's sound and the Tracks tab.**
+strata-react PR #483 gave `Waveform` zoom in and out buttons, a zoom slider, Whole file, drag to pan and drag to zoom. Reels gets them with no code change; the tape's sound and each voice's waveform gain a controls row under the plot.
+- `web/package.json`, `web/package-lock.json`: `strata-react` `^2.3.4` to `^2.3.5`.
+- `web/tests/visual/baselines/`: the tape-page shots that show a waveform are regenerated on the CI runner (`update-visual-baselines`), since the controls row is new (+48 px under each waveform).
+
 ## 2026-12-05
 
 **Visual baselines for the zoom controls on the tape waveforms (branch `claude/project-thread-9fkoss`, PR #50)**
