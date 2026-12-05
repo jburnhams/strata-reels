@@ -345,7 +345,8 @@ function Voice({
     if (play) void audio.current?.play()
   }
   const jump = (t: number, play: boolean) => {
-    if (!playWindow || (t >= playWindow.start && t <= playWindow.end)) return seekAudio(t, play)
+    // Once the window is lifted for this voice (`roam`), every jump is a plain seek.
+    if (roam || !playWindow || (t >= playWindow.start && t <= playWindow.end)) return seekAudio(t, play)
     pending.current = { t, play }
     setAt(t)
     setRoam(true)

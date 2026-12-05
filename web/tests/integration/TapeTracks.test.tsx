@@ -93,7 +93,10 @@ describe('audio tracks for a part of the tape', () => {
   })
 
   it('jumps a voice out of the chosen part to a turn outside it, and plays the whole voice from there', async () => {
-    mock.stems[5] = { ...structuredClone(stems), turns: [...stems.turns, { start: 6000, end: 6020, speaker: 'S1' }] }
+    mock.stems[5] = {
+      ...structuredClone(stems),
+      turns: [...stems.turns, { start: 6000, end: 6020, speaker: 'S1' }, { start: 7000, end: 7020, speaker: 'S1' }],
+    }
     const { user } = openApp('/sources/5?view=tracks')
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Part of the tape' }), 'scene:0')
     const player = (await screen.findByRole('group', { name: 'Play S1 in scene 1' })).querySelector('audio')
@@ -101,6 +104,9 @@ describe('audio tracks for a part of the tape', () => {
     // The turn is in the list, outside scene 1: the part's window would send the seek back to the scene's start.
     await user.click(screen.getByRole('button', { name: /^Speaks at 1:40/ }))
     await waitFor(() => expect(player!.currentTime).toBe(6000))
+    // A second jump out of the part, once the window is gone, seeks too.
+    await user.click(screen.getByRole('button', { name: /^Speaks at 1:56/ }))
+    await waitFor(() => expect(player!.currentTime).toBe(7000))
   })
 
   it('shows only the voices that speak in the chosen scene', async () => {
