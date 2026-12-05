@@ -75,6 +75,34 @@ describe('audio tracks for a part of the tape', () => {
     expect(spans[0]).toHaveTextContent('Speaks at')
   })
 
+  it("jumps a voice's own player to its turn, from its list, not the tape's", async () => {
+    mock.stems[5] = structuredClone(stems)
+    const { user } = openApp('/sources/5?view=tracks')
+    const player = (await screen.findByRole('group', { name: 'Play S1 in whole video' }, { timeout: 8000 })).querySelector('audio')
+    expect(player).not.toBeNull()
+    // The turns are listed beneath the waveform, in a scrollable list of their own.
+    expect(screen.getByRole('list', { name: 'Where S1 speaks' })).toBeInTheDocument()
+    // jsdom loads no media: report the file as ready, so a seek moves the element now rather than when it loads.
+    Object.defineProperty(player, 'readyState', { value: 4 })
+    await user.click(screen.getByRole('button', { name: 'Speaks at 0:10 to 0:30' }))
+    await waitFor(() => expect(player!.currentTime).toBe(10))
+    // The voice's waveform seeks that player too: an arrow key moves its playhead 5 seconds on from the turn.
+    screen.getByRole('slider', { name: 'Sound of S1 over the tape' }).focus()
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(player!.currentTime).toBe(15))
+  })
+
+  it('jumps a voice out of the chosen part to a turn outside it, and plays the whole voice from there', async () => {
+    mock.stems[5] = { ...structuredClone(stems), turns: [...stems.turns, { start: 6000, end: 6020, speaker: 'S1' }] }
+    const { user } = openApp('/sources/5?view=tracks')
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Part of the tape' }), 'scene:0')
+    const player = (await screen.findByRole('group', { name: 'Play S1 in scene 1' })).querySelector('audio')
+    Object.defineProperty(player, 'readyState', { value: 4 })
+    // The turn is in the list, outside scene 1: the part's window would send the seek back to the scene's start.
+    await user.click(screen.getByRole('button', { name: /^Speaks at 1:40/ }))
+    await waitFor(() => expect(player!.currentTime).toBe(6000))
+  })
+
   it('shows only the voices that speak in the chosen scene', async () => {
     mock.stems[5] = structuredClone(stems)
     const { user } = openApp('/sources/5?view=tracks')

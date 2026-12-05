@@ -506,7 +506,7 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
           ) : view === 'speakers' ? (
             <TapeSpeakers id={source.id} time={time} onSeek={seek} />
           ) : view === 'tracks' ? (
-            <TapeTracks id={source.id} scenes={scenes} chapters={data.chapters} time={time} onSeek={seek} />
+            <TapeTracks id={source.id} scenes={scenes} chapters={data.chapters} onSeek={seek} />
           ) : view === 'steps' ? (
             <TapeSteps id={source.id} run={run} />
           ) : view === 'transcript' ? (
