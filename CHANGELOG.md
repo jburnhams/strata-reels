@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-05
 
+**Visual baselines for the zoom controls on the tape waveforms (branch `claude/project-thread-9fkoss`, PR #50)**
+strata-react 2.3.5 draws zoom out, zoom in, show-all and a zoom slider under every `Waveform`, so the tape page's sound waveform gained a controls row. The tape shots were stale; the controls are kept on the tape page on purpose.
+- `web/tests/visual/baselines/`: 47 shots regenerated on CI with the pinned Chromium (`update-visual-baselines`, commit `b59a614`). Each changed shot was opened before it was accepted: the tape and speakers shots gained the controls row under the waveform, so the content below it moves down (about 48 px on phone shots, about 50 px on the wide tape shots at 1440 wide; the 1416 wide shots move about 10 px). The other changed shots differ only by a few pixels on the waveform and chapter list (0.05% to 0.7% of pixels). Shots with a size change are the ones whose layout moved. The jobs and sources shots changed only in their PNG encoding (a few bytes; no pixel difference).
+- The commit message says `Chromium Version 1.65.1`; that is the Playwright version the workflow prints, not the browser.
+
 **Tracks tab: a voice's turns are a scrollable list, and its waveform and turns move its own player**
 Jonathan asked for the "Speaks at" list to scroll at a fixed height, and for a click on it or on the voice's waveform to jump that voice's track player, not the tape's video player above.
 - `web/src/screens/TapeTracks.tsx`: each voice has its own `MediaPlayer` (`mediaRef`, `onTimeChange`); its waveform's playhead is that player's time; a click on the waveform seeks it, and each turn is a button in a list beneath the waveform (`max-h-40`, scrolls), which seeks and plays it. The waveform's own span legend (a long unscrollable list) is hidden with `[&>ul]:hidden`; the spans stay as bands. A jump outside the chosen part lifts that part's window for the voice, because a window sends playback back to its start; the voice is keyed by the part, so it starts again at each part. "Play this part on the tape" still seeks the tape's player.
