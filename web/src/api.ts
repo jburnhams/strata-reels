@@ -80,6 +80,8 @@ export const keys = {
   castReferencePacks: (id: number) => ['sources', id, 'cast-reference-packs'] as const,
   speakers: (id: number) => ['sources', id, 'speakers'] as const,
   stems: (id: number) => ['sources', id, 'stems'] as const,
+  // The version is the speaker stems' key: a rebuild under the same label reads its peaks again, not the old ones.
+  stemPeaks: (id: number, stem: string, version: string | null) => ['sources', id, 'stems', 'peaks', stem, version] as const,
   known: ['people'],
   jobs: ['jobs'],
   run: (id: number) => ['sources', id, 'run'] as const,

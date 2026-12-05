@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import array
 import math
 import os
 import subprocess
@@ -52,3 +53,19 @@ def test_real_ffmpeg_flac_roundtrip_and_faded_slicing(tmp_path):
     assert len(roundtripped) == len(samples)
     max_err = max(abs(a - b) for a, b in zip(samples, roundtripped, strict=True))
     assert max_err < 1e-4
+
+
+def test_stem_peaks_read_the_file_and_place_the_sound(tmp_path):
+    """A stem's peaks come from ffmpeg reading the real FLAC: a tone for the first second and silence for the next,
+    so the peaks are loud in the first second, flat after it, and the duration is the file's."""
+    sr = stems.SAMPLE_RATE
+    samples = array.array("f", [0.5 * math.sin(2 * math.pi * 440 * i / sr) for i in range(sr)] + [0.0] * sr)
+    path = str(tmp_path / "speaker.flac")
+    stems._write_flac_mono(samples, path)  # pyright: ignore[reportPrivateUsage]
+
+    out = stems.stem_peaks(path, buckets=40)
+
+    assert len(out.min) == len(out.max) == 40
+    assert out.seconds == pytest.approx(2.0, abs=0.05)
+    assert max(out.max[:15]) > 0.3  # the first second, in the first half of the buckets
+    assert max(abs(v) for v in out.max[25:] + out.min[25:]) < 0.01  # the silent second

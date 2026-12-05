@@ -4,6 +4,16 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-04
 
+**Tracks tab: a waveform for each voice, clicking seeks the tape (branch `claude/project-thread-9fkoss`)**
+Jonathan asked for a waveform of each person's track on the tracks page, clickable to jump to, so the points where a person speaks can be found and played. strata-react already has `Waveform` (peaks, spans, marks, click to seek), so no component was added there; the tape's own peaks are per tape, so each voice needed its own.
+- `src/app/stems.py`: `StemPeaksOut`, `stem_peaks` (ffmpeg reads one stem through `strata_python.derive.peaks` at 50 slices a second, reduced to the requested buckets; cached in process by path and mtime) and `STEM_PEAKS_*`.
+- `src/app/server/app.py`: `GET /api/sources/{id}/stems/peaks/{stem_key}` (`buckets`, default 2000); the database session is released before ffmpeg runs.
+- `tests/integration/test_stems_ffmpeg.py`: the peaks of a real FLAC, a tone then silence.
+- `web/src/screens/TapeTracks.tsx`: each voice draws its stem over the whole tape as a `Waveform`, its turns as spans, the tape's playhead, and a click seeks the tape (`time` and `onSeek` from `TapeScreen.tsx`).
+- `web/src/api.ts`: `keys.stemPeaks`; `web/src/mocks/handlers.ts`: the peaks handler (the tape's peaks stand in for each voice); `web/openapi.json`, `web/src/api.generated.ts`: the endpoint.
+- `web/tests/integration/TapeTracks.test.tsx`: a voice's waveform and its spans.
+- `web/tests/visual/baselines/`: 50 shots regenerated on CI with the pinned Chromium (`update-visual-baselines`, commit `ef3cfdb`). The large differences (4 to 13% of pixels) on the tape page are the Tracks tab that #47 added to the tab strip, which the baselines on main did not yet have; the rest are browser anti-aliasing (0.01 to 0.1%). The new Tracks tab is in the tab strip of each tape shot.
+
 **Tracks tab: every stem for a video, chapter, scene or cut, with a voice assigned to a person (branch `feat/tracks-by-level`)**
 Jonathan asked to see all the extracted audio tracks for a video, chapter, scene or cut in reels and assign them to a person. The stems were already separated and the Speakers tab could confirm a voice; this adds the hierarchical view and a person picker, and a voice assigned there stays the same voice across the tape.
 - `src/app/stems.py`: `SpeakerTurnOut`, and `StemsOut.turns` (the turns behind the current speaker stems, or the current answer before they exist) with `turns_stale` when the person's marks changed after the stems were built. The page filters voices by the chosen span without cutting audio.

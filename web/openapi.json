@@ -3454,6 +3454,36 @@
     "title": "StemFileOut",
     "type": "object"
    },
+   "StemPeaksOut": {
+    "description": "A stem's sound as the lowest and highest sample of each slice, -1 to 1, over `seconds`: what the Tracks tab draws.",
+    "properties": {
+     "max": {
+      "items": {
+       "type": "number"
+      },
+      "title": "Max",
+      "type": "array"
+     },
+     "min": {
+      "items": {
+       "type": "number"
+      },
+      "title": "Min",
+      "type": "array"
+     },
+     "seconds": {
+      "title": "Seconds",
+      "type": "number"
+     }
+    },
+    "required": [
+     "seconds",
+     "min",
+     "max"
+    ],
+    "title": "StemPeaksOut",
+    "type": "object"
+   },
    "StemsOut": {
     "description": "Current audio decomposition & per-speaker stem state for a tape.",
     "properties": {
@@ -6858,6 +6888,64 @@
      }
     },
     "summary": "Post Stems Identify"
+   }
+  },
+  "/api/sources/{source_id}/stems/peaks/{stem_key}": {
+   "get": {
+    "operationId": "get_stem_peaks_api_sources__source_id__stems_peaks__stem_key__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "stem_key",
+      "required": true,
+      "schema": {
+       "title": "Stem Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "buckets",
+      "required": false,
+      "schema": {
+       "default": 2000,
+       "title": "Buckets",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StemPeaksOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Stem Peaks"
    }
   },
   "/api/sources/{source_id}/stems/separate": {

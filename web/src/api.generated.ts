@@ -876,6 +876,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/stems/peaks/{stem_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stem Peaks */
+        get: operations["get_stem_peaks_api_sources__source_id__stems_peaks__stem_key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/stems/separate": {
         parameters: {
             query?: never;
@@ -2395,6 +2412,18 @@ export interface components {
             name: string;
             /** Url */
             url: string;
+        };
+        /**
+         * StemPeaksOut
+         * @description A stem's sound as the lowest and highest sample of each slice, -1 to 1, over `seconds`: what the Tracks tab draws.
+         */
+        StemPeaksOut: {
+            /** Max */
+            max: number[];
+            /** Min */
+            min: number[];
+            /** Seconds */
+            seconds: number;
         };
         /**
          * StemsOut
@@ -4450,6 +4479,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IdentifyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stem_peaks_api_sources__source_id__stems_peaks__stem_key__get: {
+        parameters: {
+            query?: {
+                buckets?: number;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+                stem_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StemPeaksOut"];
                 };
             };
             /** @description Validation Error */

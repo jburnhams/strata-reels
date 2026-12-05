@@ -482,6 +482,12 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         path = stems.file_path(s, one(s, source_id), stem_key)
         return FileResponse(path, media_type="audio/flac", headers={"Cache-Control": REVALIDATE})
 
+    @app.get("/api/sources/{source_id}/stems/peaks/{stem_key:path}")
+    def get_stem_peaks(source_id: int, stem_key: str, s: DbSession, buckets: int = 2000) -> stems.StemPeaksOut:
+        path = stems.file_path(s, one(s, source_id), stem_key)
+        results.release(s)  # ffmpeg reads the whole stem: no transaction is held while it runs
+        return stems.stem_peaks(path, max(1, min(buckets, 20000)))
+
     @app.post("/api/sources/{source_id}/stems/identify")
     def post_stems_identify(source_id: int, s: DbSession) -> stems.IdentifyOut:
         source = one(s, source_id)

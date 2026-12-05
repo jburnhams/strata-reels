@@ -26,12 +26,13 @@ import os
 import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
+from functools import lru_cache
 from typing import Any, cast
 from urllib.parse import quote
 
 from pydantic import Field
 from sqlalchemy.orm import Session
-from strata_python import media
+from strata_python import derive, media
 from strata_python.clients import models as sm
 from strata_python.contracts import ApiModel
 
@@ -858,6 +859,47 @@ def status(
         separating=separating,
         extracting_speakers=extracting_speakers,
     )
+
+
+class StemPeaksOut(ApiModel):
+    """A stem's sound as the lowest and highest sample of each slice, -1 to 1, over `seconds`: what the Tracks tab draws."""
+
+    seconds: float
+    min: list[float]
+    max: list[float]
+
+
+# Peaks of one stem file at this resolution: the tape's whole length is 50 slices a second, which a browser reduces to
+# the width it draws. The same rate and slicing as the source's own peaks (derived.PEAKS), so the two agree.
+STEM_PEAKS_PER_SECOND = 50
+STEM_PEAKS_RATE = 8000
+
+
+@lru_cache(maxsize=8)
+def _peaks_of_file(path: str, mtime_ns: int) -> tuple[list[float], list[float]]:
+    """The full-length peaks of one stem file. Cached on its path and modification time, so a page that draws the
+    same voice again does not decode the whole file again; a file rebuilt in place has a new time and is read afresh.
+    `mtime_ns` is only a cache key: the function does not read it."""
+    del mtime_ns
+    found = derive.peaks(path, per_second=STEM_PEAKS_PER_SECOND, rate=STEM_PEAKS_RATE)
+    return found.min, found.max
+
+
+def stem_peaks(path: str, buckets: int) -> StemPeaksOut:
+    """`buckets` slices of the stem file at `path`, each the lowest and highest sample it covers. ffmpeg reads the file,
+    so call this with the database session released (`results.release`)."""
+    lo, hi = _peaks_of_file(path, os.stat(path).st_mtime_ns)
+    n = len(lo)
+    seconds = n / STEM_PEAKS_PER_SECOND
+    if n > buckets > 0:
+        out_lo: list[float] = []
+        out_hi: list[float] = []
+        for b in range(buckets):
+            a, z = b * n // buckets, max((b + 1) * n // buckets, b * n // buckets + 1)
+            out_lo.append(min(lo[a:z]))
+            out_hi.append(max(hi[a:z]))
+        lo, hi = out_lo, out_hi
+    return StemPeaksOut(seconds=seconds, min=lo, max=hi)
 
 
 def file_path(db: Session, source: Source, stem_key: str) -> str:

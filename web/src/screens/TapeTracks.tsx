@@ -25,6 +25,8 @@ import {
   Status,
   useAsyncAction,
   useLoad,
+  Waveform,
+  type WaveformSpan,
 } from 'strata-react'
 import { api, type Chapter, type Known, keys, type Scene, type Stems } from '../api'
 import { followWhileStemsRunning } from './TapeSpeakers'
@@ -90,11 +92,14 @@ export function TapeTracks({
   id,
   scenes,
   chapters,
+  time,
   onSeek,
 }: {
   id: number
   scenes: Scene[]
   chapters: Chapter[] | null
+  /** The tape's playhead, seconds: the waveform of each voice shows it, and a click on a voice seeks the tape there. */
+  time: number
   onSeek: (t: number, play?: boolean) => void
 }) {
   const queryClient = useQueryClient()
@@ -117,7 +122,7 @@ export function TapeTracks({
         </div>
       }
     >
-      {d => <TracksBody id={id} data={d} scenes={scenes} chapters={chapters} onFresh={update} onSeek={onSeek} />}
+      {d => <TracksBody id={id} data={d} scenes={scenes} chapters={chapters} time={time} onFresh={update} onSeek={onSeek} />}
     </DataView>
   )
 }
@@ -127,6 +132,7 @@ function TracksBody({
   data: d,
   scenes,
   chapters,
+  time,
   onFresh,
   onSeek,
 }: {
@@ -134,6 +140,7 @@ function TracksBody({
   data: Stems
   scenes: Scene[]
   chapters: Chapter[] | null
+  time: number
   onFresh: (fresh: Stems) => void
   onSeek: (t: number, play?: boolean) => void
 }) {
@@ -289,6 +296,9 @@ function TracksBody({
                   chosen={chosen}
                   speakerStemsKey={d.speaker_stems_key}
                   playWindow={playWindow}
+                  turns={d.turns}
+                  time={time}
+                  onSeek={onSeek}
                   onFresh={onFresh}
                 />
               ))}
@@ -306,6 +316,9 @@ function Voice({
   chosen,
   speakerStemsKey,
   playWindow,
+  turns,
+  time,
+  onSeek,
   onFresh,
 }: {
   id: number
@@ -313,9 +326,20 @@ function Voice({
   chosen: Level
   speakerStemsKey: string | null
   playWindow: { start: number; end: number } | undefined
+  turns: Stems['turns']
+  time: number
+  onSeek: (t: number, play?: boolean) => void
   onFresh: (fresh: Stems) => void
 }) {
   const people = useLoad({ queryKey: keys.known, queryFn: () => api.get('/api/people') })
+  // Where this voice speaks across the whole tape, as the spans of its waveform: a click anywhere else seeks the tape.
+  const spans = useMemo<WaveformSpan[]>(
+    () =>
+      turns
+        .filter(t => t.speaker === voice.speaker)
+        .map(t => ({ from: t.start, to: t.end, label: `Speaks at ${format.runningTime(t.start)}`, tone: 'info' })),
+    [turns, voice.speaker],
+  )
   const assign = useAsyncAction(async (person: Known) => {
     onFresh(
       await api.post('/api/sources/{source_id}/stems/confirm', {
@@ -339,6 +363,7 @@ function Voice({
           {format.runningTime(voice.seconds)} in {chosen.label.toLowerCase()}
         </span>
       </div>
+      <VoiceWaveform id={id} speaker={voice.speaker} version={speakerStemsKey} label={label} spans={spans} time={time} onSeek={onSeek} />
       <MediaPlayer
         key={`${voice.url}-${chosen.key}`}
         label={`Play ${label} in ${chosen.label.toLowerCase()}`}
@@ -377,5 +402,50 @@ function Voice({
         </p>
       )}
     </div>
+  )
+}
+
+/** One voice's sound over the whole tape, drawn from the server's peaks of its stem, with its speaking as spans and the
+ *  tape's playhead; a click seeks the tape. Peaks are read once per voice (the server caches the decode). */
+function VoiceWaveform({
+  id,
+  speaker,
+  version,
+  label,
+  spans,
+  time,
+  onSeek,
+}: {
+  id: number
+  speaker: string
+  version: string | null
+  label: string
+  spans: WaveformSpan[]
+  time: number
+  onSeek: (t: number, play?: boolean) => void
+}) {
+  const load = useLoad({
+    queryKey: keys.stemPeaks(id, speaker, version),
+    queryFn: () => api.get('/api/sources/{source_id}/stems/peaks/{stem_key}', { path: { source_id: id, stem_key: `speaker:${speaker}` } }),
+  })
+  return (
+    <DataView
+      state={load}
+      isEmpty={p => p.max.length === 0}
+      skeleton={<Skeleton className="h-(--control-h) w-full" />}
+      empty={<p className="type-body-sm text-muted-foreground">This voice has no sound to draw.</p>}
+    >
+      {p => (
+        <Waveform
+          label={`Sound of ${label} over the tape`}
+          peaks={{ min: p.min, max: p.max }}
+          duration={p.seconds}
+          time={time}
+          onSeek={onSeek}
+          spans={spans}
+          normalise
+        />
+      )}
+    </DataView>
   )
 }

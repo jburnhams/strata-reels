@@ -64,6 +64,17 @@ describe('audio tracks for a part of the tape', () => {
     expect(screen.getByText('Tom (S1)')).toBeInTheDocument()
   })
 
+  it('draws each voice over the whole tape, with where it speaks as spans', async () => {
+    mock.stems[5] = structuredClone(stems)
+    openApp('/sources/5?view=tracks')
+
+    // The waveform is the server's peaks of the voice's stem; its spans are the turns of that voice.
+    expect(await screen.findByRole('slider', { name: 'Sound of S1 over the tape' })).toBeInTheDocument()
+    const spans = within(screen.getAllByRole('list', { name: 'Spans' })[0]).getAllByRole('listitem')
+    expect(spans.length).toBeGreaterThan(0)
+    expect(spans[0]).toHaveTextContent('Speaks at')
+  })
+
   it('shows only the voices that speak in the chosen scene', async () => {
     mock.stems[5] = structuredClone(stems)
     const { user } = openApp('/sources/5?view=tracks')
