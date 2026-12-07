@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-07
+
+**Tracks tab: each separated stem gets a waveform, and quiet turns are no longer links.** Jonathan saw the waveform and zoom controls on the speaker tracks but not on the separated stems, and false "Speaks at" links in quiet bleed. A turn now counts only where the track is loud: its loudest slice reaches 20% of the track's loudest slice (about -14 dB).
+- `web/src/screens/TapeTracks.tsx`: `Track` (new) is one track over the whole tape: its peaks as a `Waveform`, its own player, and the seek between them (moved out of `Voice`, which keeps the person assignment). A voice passes its turns and gets spans and a list of only the loud ones; a stem passes none. The separated stems now render `Track` for each of `speech`, `music`, `sfx` and `residual`, with the stem's own peaks (the server already reads any stem key). `loudTurns` (new) is the filter, `LOUD_TURN_SHARE` (new) its share.
+- Review fixes on the same PR: a stem's peaks are read at the server's finest, 20000 slices (about half a second on a three-hour tape, was 2000 slices of 5.4 seconds), and a turn counts by the slices whose middle lies inside it, so a loud slice that is mostly outside the turn does not qualify it. A turn shorter than a slice takes the slice at its middle. A turn that is quieter than a slice's half-second is still judged by that slice, so sub-half-second bleed is not fully excluded.
+- `web/tests/unit/tracks.test.ts`: `loudTurns` keeps a loud turn and a turn that reaches a loud slice, drops quiet bleed, reads the lowest sample too, and gives nothing for silence or missing peaks.
+- `web/tests/integration/TapeTracks.test.tsx`: the stems each have a waveform with its zoom controls; the links tests give the stems a steady loud level (`loudPeaks`), since the tape's own peaks are quiet at the test's turns.
+
 ## 2026-12-05 (strata-react 2.3.5)
 
 **Bumped strata-react to 2.3.5: the waveform's zoom controls on the tape's sound and the Tracks tab.**

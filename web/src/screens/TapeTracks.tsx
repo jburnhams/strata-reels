@@ -238,12 +238,15 @@ function TracksBody({
                       <span className="type-body-sm tabular-nums text-muted-foreground">{stem.level_db.toFixed(1)} dB</span>
                     )}
                   </div>
-                  <MediaPlayer
+                  <Track
                     key={`${stem.url}-${chosen.key}`}
-                    label={`Play ${stem.label} in ${chosen.label.toLowerCase()}`}
-                    kind="audio"
-                    src={api.url(stem.url)}
-                    window={playWindow}
+                    id={id}
+                    stemKey={stem.name}
+                    version={stem.url}
+                    url={stem.url}
+                    label={stem.label}
+                    playLabel={`Play ${stem.label} in ${chosen.label.toLowerCase()}`}
+                    playWindow={playWindow}
                   />
                 </div>
               ))}
@@ -326,38 +329,8 @@ function Voice({
   onFresh: (fresh: Stems) => void
 }) {
   const people = useLoad({ queryKey: keys.known, queryFn: () => api.get('/api/people') })
-  // Where this voice speaks across the whole tape: the spans of its waveform, and the list of its turns beneath.
+  // Where this voice speaks across the whole tape; the track keeps only the turns where it is loud.
   const own = useMemo(() => turns.filter(t => t.speaker === voice.speaker), [turns, voice.speaker])
-  const spans = useMemo<WaveformSpan[]>(
-    () => own.map(t => ({ from: t.start, to: t.end, label: `Speaks at ${format.runningTime(t.start)}`, tone: 'info' })),
-    [own],
-  )
-  // This voice's own player: its playhead, and the seek a click or a turn makes. It is not the tape's player.
-  const audio = useRef<MediaElementState | null>(null)
-  const [at, setAt] = useState(0)
-  // The window is the chosen part, and a window sends playback back to its start when it is played from outside it. A
-  // jump out of the part therefore lifts the window for this voice (`roam`) and seeks once that has rendered.
-  const [roam, setRoam] = useState(false)
-  const pending = useRef<{ t: number; play: boolean } | null>(null)
-  const seekAudio = (t: number, play: boolean) => {
-    setAt(t)
-    audio.current?.seek(t)
-    if (play) void audio.current?.play()
-  }
-  const jump = (t: number, play: boolean) => {
-    // Once the window is lifted for this voice (`roam`), every jump is a plain seek.
-    if (roam || !playWindow || (t >= playWindow.start && t <= playWindow.end)) return seekAudio(t, play)
-    pending.current = { t, play }
-    setAt(t)
-    setRoam(true)
-  }
-  useEffect(() => {
-    const p = pending.current
-    if (!roam || !p) return
-    pending.current = null
-    seekAudio(p.t, p.play)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roam])
   const assign = useAsyncAction(async (person: Known) => {
     onFresh(
       await api.post('/api/sources/{source_id}/stems/confirm', {
@@ -381,34 +354,15 @@ function Voice({
           {format.runningTime(voice.seconds)} in {chosen.label.toLowerCase()}
         </span>
       </div>
-      <VoiceWaveform
+      <Track
         id={id}
-        speaker={voice.speaker}
+        stemKey={`speaker:${voice.speaker}`}
         version={speakerStemsKey}
+        url={voice.url}
         label={label}
-        spans={spans}
-        time={at}
-        onSeek={t => jump(t, false)}
-      />
-      {own.length > 0 && (
-        <ul aria-label={`Where ${voice.speaker} speaks`} className="grid max-h-40 gap-1 overflow-y-auto overscroll-contain pr-1">
-          {own.map(t => (
-            <li key={`${t.start}-${t.end}`}>
-              <Button size="sm" variant="ghost" className="w-full justify-start tabular-nums" onClick={() => jump(t.start, true)}>
-                {`Speaks at ${format.runningTime(t.start)} to ${format.runningTime(t.end)}`}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <MediaPlayer
-        key={`${voice.url}-${chosen.key}`}
-        label={`Play ${label} in ${chosen.label.toLowerCase()}`}
-        kind="audio"
-        src={api.url(voice.url)}
-        window={roam ? undefined : playWindow}
-        mediaRef={audio}
-        onTimeChange={t => setAt(Math.floor(t * 4) / 4)}
+        playLabel={`Play ${label} in ${chosen.label.toLowerCase()}`}
+        playWindow={playWindow}
+        turns={own}
       />
       {voice.person && <Status tone="info">{`Assigned to ${name ?? `person #${voice.person.identity_id}`}`}</Status>}
       {people.status === 'ready' ? (
@@ -444,49 +398,150 @@ function Voice({
   )
 }
 
-/** One voice's sound over the whole tape, drawn from the server's peaks of its stem, with its speaking as spans and the
- *  voice's playhead; a click seeks the voice's player. Peaks are read once per voice (the server caches the decode). */
-function VoiceWaveform({
+/** The share of the track's loudest moment that a turn must reach to count. The diarization also marks quiet bleed from
+ *  other voices as turns, and those are not worth a link: 20% of the peak is about -14 dB. */
+export const LOUD_TURN_SHARE = 0.2
+
+/** The turns whose loudest slice reaches `share` of the track's loudest slice. `peaks` is the server's: each slice's
+ *  lowest and highest sample, `seconds` long in all. A silent track has no loud turns. */
+export function loudTurns<T extends { start: number; end: number }>(
+  turns: readonly T[],
+  peaks: { seconds: number; min: readonly number[]; max: readonly number[] },
+  share = LOUD_TURN_SHARE,
+): T[] {
+  const n = Math.min(peaks.min.length, peaks.max.length)
+  if (n === 0 || !(peaks.seconds > 0)) return []
+  const amp = (i: number) => Math.max(Math.abs(peaks.min[i]), Math.abs(peaks.max[i]))
+  let top = 0
+  for (let i = 0; i < n; i++) top = Math.max(top, amp(i))
+  if (!(top > 0)) return []
+  const floor = top * share
+  const per = peaks.seconds / n
+  return turns.filter(t => {
+    // The slices whose middle lies inside the turn, so a slice that is mostly outside it does not count; a turn shorter
+    // than a slice takes the slice at its middle.
+    let from = Math.ceil(t.start / per - 0.5)
+    let to = Math.floor(t.end / per - 0.5)
+    if (to < from) from = to = Math.floor((t.start + t.end) / 2 / per)
+    from = Math.min(n - 1, Math.max(0, from))
+    to = Math.min(n - 1, Math.max(0, to))
+    for (let i = from; i <= to; i++) if (amp(i) >= floor) return true
+    return false
+  })
+}
+
+/** The slices a stem's peaks are drawn in: the server's most. */
+const STEM_PEAK_BUCKETS = 20_000
+
+/** One track over the whole tape: its sound drawn from the server's peaks of the stem, with the playhead, and a click
+ *  seeking the track's own player (never the tape's). A voice also gets its loud turns as spans and as a list beneath the
+ *  waveform; a stem has no turns. Peaks are read once per stem (the server caches the decode). */
+function Track({
   id,
-  speaker,
+  stemKey,
   version,
+  url,
   label,
-  spans,
-  time,
-  onSeek,
+  playLabel,
+  playWindow,
+  turns,
 }: {
   id: number
-  speaker: string
+  /** The stem to draw: `speech`, `music`, `sfx`, `residual`, or `speaker:<label>`. */
+  stemKey: string
+  /** Changes when the stems are rebuilt, so the drawing is read again. */
   version: string | null
+  url: string
   label: string
-  spans: WaveformSpan[]
-  time: number
-  onSeek: (t: number, play?: boolean) => void
+  playLabel: string
+  playWindow: { start: number; end: number } | undefined
+  /** A voice's turns across the tape; omitted for a stem. */
+  turns?: readonly { start: number; end: number }[]
 }) {
   const load = useLoad({
-    queryKey: keys.stemPeaks(id, speaker, version),
-    queryFn: () => api.get('/api/sources/{source_id}/stems/peaks/{stem_key}', { path: { source_id: id, stem_key: `speaker:${speaker}` } }),
+    queryKey: keys.stemPeaks(id, stemKey, version),
+    // The finest the server draws (20000 slices: about half a second on a three-hour tape), so a turn is not judged by the
+    // loud speech of another voice in the same slice.
+    queryFn: () =>
+      api.get('/api/sources/{source_id}/stems/peaks/{stem_key}', {
+        path: { source_id: id, stem_key: stemKey },
+        query: { buckets: STEM_PEAK_BUCKETS },
+      }),
   })
+  // Only the loud turns are spans and links: a turn in quiet bleed is not a place to play from.
+  const loud = useMemo(() => (turns && load.status === 'ready' ? loudTurns(turns, load.data) : []), [turns, load])
+  const spans = useMemo<WaveformSpan[]>(
+    () => loud.map(t => ({ from: t.start, to: t.end, label: `Speaks at ${format.runningTime(t.start)}`, tone: 'info' })),
+    [loud],
+  )
+  // This track's own player: its playhead, and the seek a click or a turn makes.
+  const audio = useRef<MediaElementState | null>(null)
+  const [at, setAt] = useState(0)
+  // The window is the chosen part, and a window sends playback back to its start when it is played from outside it. A
+  // jump out of the part therefore lifts the window for this track (`roam`) and seeks once that has rendered.
+  const [roam, setRoam] = useState(false)
+  const pending = useRef<{ t: number; play: boolean } | null>(null)
+  const seekAudio = (t: number, play: boolean) => {
+    setAt(t)
+    audio.current?.seek(t)
+    if (play) void audio.current?.play()
+  }
+  const jump = (t: number, play: boolean) => {
+    // Once the window is lifted for this track (`roam`), every jump is a plain seek.
+    if (roam || !playWindow || (t >= playWindow.start && t <= playWindow.end)) return seekAudio(t, play)
+    pending.current = { t, play }
+    setAt(t)
+    setRoam(true)
+  }
+  useEffect(() => {
+    const p = pending.current
+    if (!roam || !p) return
+    pending.current = null
+    seekAudio(p.t, p.play)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roam])
   return (
-    <DataView
-      state={load}
-      isEmpty={p => p.max.length === 0}
-      skeleton={<Skeleton className="h-(--control-h) w-full" />}
-      empty={<p className="type-body-sm text-muted-foreground">This voice has no sound to draw.</p>}
-    >
-      {p => (
-        <Waveform
-          label={`Sound of ${label} over the tape`}
-          peaks={{ min: p.min, max: p.max }}
-          duration={p.seconds}
-          time={time}
-          onSeek={onSeek}
-          spans={spans}
-          normalise
-          // The spans' own legend is a list of every turn, not scrollable; the turns are listed beneath the waveform instead.
-          className="[&>ul]:hidden"
-        />
+    <>
+      <DataView
+        state={load}
+        isEmpty={p => p.max.length === 0}
+        skeleton={<Skeleton className="h-(--control-h) w-full" />}
+        empty={<p className="type-body-sm text-muted-foreground">This track has no sound to draw.</p>}
+      >
+        {p => (
+          <Waveform
+            label={`Sound of ${label} over the tape`}
+            peaks={{ min: p.min, max: p.max }}
+            duration={p.seconds}
+            time={at}
+            onSeek={t => jump(t, false)}
+            spans={spans}
+            normalise
+            // The spans' own legend is a list of every turn, not scrollable; the loud turns are listed beneath instead.
+            className="[&>ul]:hidden"
+          />
+        )}
+      </DataView>
+      {loud.length > 0 && (
+        <ul aria-label={`Where ${label} speaks`} className="grid max-h-40 gap-1 overflow-y-auto overscroll-contain pr-1">
+          {loud.map(t => (
+            <li key={`${t.start}-${t.end}`}>
+              <Button size="sm" variant="ghost" className="w-full justify-start tabular-nums" onClick={() => jump(t.start, true)}>
+                {`Speaks at ${format.runningTime(t.start)} to ${format.runningTime(t.end)}`}
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
-    </DataView>
+      <MediaPlayer
+        key={url}
+        label={playLabel}
+        kind="audio"
+        src={api.url(url)}
+        window={roam ? undefined : playWindow}
+        mediaRef={audio}
+        onTimeChange={t => setAt(Math.floor(t * 4) / 4)}
+      />
+    </>
   )
 }
