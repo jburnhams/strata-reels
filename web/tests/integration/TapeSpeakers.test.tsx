@@ -173,7 +173,7 @@ describe('who speaks when on a tape', () => {
       speakers_degraded: true,
       speaker_tracks: [{ name: 'speaker:S1', label: 'S1', url: '/api/sources/5/stems/file/speaker%3AS1?v=spk-deg', level_db: null }],
       identities: [{ speaker: 'S1', identity_id: 9, name: null }],
-      turns: [{ start: 0, end: 20, speaker: 'S1' }],
+      turns: [{ start: 0, end: 20, speaker: 'S1', level: 1 }],
       turns_stale: false,
       has_turns: true,
       separating: false,

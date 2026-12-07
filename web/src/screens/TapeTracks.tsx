@@ -148,7 +148,9 @@ function TracksBody({
   const levels = useMemo(() => trackLevels(scenes, chapters, duration), [scenes, chapters, duration])
   const chosen = levels.find(l => l.key === params.get('track')) ?? levels[0]
   const groups = [...new Set(levels.map(l => l.group))]
-  const { stems, voices } = tracksInSpan(d, chosen.start, chosen.end)
+  // Quiet turns are left out everywhere: the voices' seconds, their waveform spans and their "Speaks at" lists.
+  const turns = useMemo(() => loudTurns(d.turns), [d.turns])
+  const { stems, voices } = tracksInSpan({ ...d, turns }, chosen.start, chosen.end)
   const separate = useAsyncAction(async () => {
     onFresh(await api.post('/api/sources/{source_id}/stems/separate', { path: { source_id: id } }))
   })
@@ -299,7 +301,7 @@ function TracksBody({
                   chosen={chosen}
                   speakerStemsKey={d.speaker_stems_key}
                   playWindow={playWindow}
-                  turns={d.turns}
+                  turns={turns}
                   onFresh={onFresh}
                 />
               ))}
@@ -398,36 +400,13 @@ function Voice({
   )
 }
 
-/** The share of the track's loudest moment that a turn must reach to count. The diarization also marks quiet bleed from
- *  other voices as turns, and those are not worth a link: 20% of the peak is about -14 dB. */
-export const LOUD_TURN_SHARE = 0.2
+/** A turn quieter than this share of its voice's loudest moment is breath or room noise, not a place to play from. The
+ *  server measures each turn's level (`SpeakerTurnOut.level`) against its voice's loudest sample over the whole tape. */
+export const MIN_TURN_LEVEL = 0.2
 
-/** The turns whose loudest slice reaches `share` of the track's loudest slice. `peaks` is the server's: each slice's
- *  lowest and highest sample, `seconds` long in all. A silent track has no loud turns. */
-export function loudTurns<T extends { start: number; end: number }>(
-  turns: readonly T[],
-  peaks: { seconds: number; min: readonly number[]; max: readonly number[] },
-  share = LOUD_TURN_SHARE,
-): T[] {
-  const n = Math.min(peaks.min.length, peaks.max.length)
-  if (n === 0 || !(peaks.seconds > 0)) return []
-  const amp = (i: number) => Math.max(Math.abs(peaks.min[i]), Math.abs(peaks.max[i]))
-  let top = 0
-  for (let i = 0; i < n; i++) top = Math.max(top, amp(i))
-  if (!(top > 0)) return []
-  const floor = top * share
-  const per = peaks.seconds / n
-  return turns.filter(t => {
-    // The slices whose middle lies inside the turn, so a slice that is mostly outside it does not count; a turn shorter
-    // than a slice takes the slice at its middle.
-    let from = Math.ceil(t.start / per - 0.5)
-    let to = Math.floor(t.end / per - 0.5)
-    if (to < from) from = to = Math.floor((t.start + t.end) / 2 / per)
-    from = Math.min(n - 1, Math.max(0, from))
-    to = Math.min(n - 1, Math.max(0, to))
-    for (let i = from; i <= to; i++) if (amp(i) >= floor) return true
-    return false
-  })
+/** The turns loud enough to show. A turn with no level (its voice could not be measured) is kept. */
+export function loudTurns<T extends { level: number | null }>(turns: readonly T[]): T[] {
+  return turns.filter(t => t.level === null || t.level >= MIN_TURN_LEVEL)
 }
 
 /** The slices a stem's peaks are drawn in: the server's most. */
@@ -468,8 +447,8 @@ function Track({
         query: { buckets: STEM_PEAK_BUCKETS },
       }),
   })
-  // Only the loud turns are spans and links: a turn in quiet bleed is not a place to play from.
-  const loud = useMemo(() => (turns && load.status === 'ready' ? loudTurns(turns, load.data) : []), [turns, load])
+  // `turns` are the loud ones already (the screen leaves out quiet bleed): a turn in quiet bleed is not a place to play from.
+  const loud = useMemo(() => turns ?? [], [turns])
   const spans = useMemo<WaveformSpan[]>(
     () => loud.map(t => ({ from: t.start, to: t.end, label: `Speaks at ${format.runningTime(t.start)}`, tone: 'info' })),
     [loud],
@@ -540,7 +519,8 @@ function Track({
         src={api.url(url)}
         window={roam ? undefined : playWindow}
         mediaRef={audio}
-        onTimeChange={t => setAt(Math.floor(t * 4) / 4)}
+        // While a part window applies, the player reports time from the part's start; the playhead is whole-tape time.
+        onTimeChange={t => setAt(Math.floor(((roam || !playWindow ? 0 : playWindow.start) + t) * 4) / 4)}
       />
     </>
   )
