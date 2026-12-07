@@ -88,3 +88,17 @@ def test_turn_levels_are_a_share_of_the_voice_loudest_sample(tmp_path):
     assert levels[0] == pytest.approx(1.0, abs=0.02)
     assert levels[1] == pytest.approx(0.1, abs=0.02)
     assert levels[2] is None
+
+
+def test_turn_levels_ignore_the_neighbouring_turn_across_a_fractional_boundary(tmp_path):
+    """Two turns meet at 1.015 s, inside a 20 ms slice: the loud turn's sound must not lift the quiet turn after it."""
+    sr = stems.SAMPLE_RATE
+    loud = [0.5 * math.sin(2 * math.pi * 440 * i / sr) for i in range(int(1.015 * sr))]
+    quiet = [0.05 * math.sin(2 * math.pi * 440 * i / sr) for i in range(sr)]
+    path = str(tmp_path / "speaker.flac")
+    stems._write_flac_mono(array.array("f", loud + quiet), path)  # pyright: ignore[reportPrivateUsage]
+
+    levels = stems.turn_levels([(0.0, 1.015, "S1"), (1.015, 2.015, "S1")], {"S1": path})
+
+    assert levels[0] == pytest.approx(1.0, abs=0.02)
+    assert levels[1] is not None and levels[1] < 0.2  # the quiet turn stays quiet

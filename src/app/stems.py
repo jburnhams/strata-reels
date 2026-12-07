@@ -783,8 +783,13 @@ def turn_levels(turns: Sequence[tuple[float, float, str]], files: Mapping[str, s
             out.append(None)
             continue
         lo, hi = slices[who]
-        a = max(0, int(start * STEM_PEAKS_PER_SECOND))
-        z = max(a + 1, math.ceil(end * STEM_PEAKS_PER_SECOND))
+        # Only the slices wholly inside the turn count: a slice that straddles a boundary holds the neighbouring turn's
+        # sound, which would lift a quiet turn past the threshold. A turn shorter than a slice takes the slice it is in.
+        a = math.ceil(start * STEM_PEAKS_PER_SECOND)
+        z = math.floor(end * STEM_PEAKS_PER_SECOND)
+        if z <= a:
+            a = max(0, int(start * STEM_PEAKS_PER_SECOND))
+            z = max(a + 1, math.ceil(end * STEM_PEAKS_PER_SECOND))
         loud = max(max(hi[a:z], default=0.0), -min(lo[a:z], default=0.0))
         out.append(round(min(1.0, loud / loudest[who]), 3))
     return out
