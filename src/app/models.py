@@ -163,8 +163,9 @@ class Reel(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)  # the project it belongs to
-    # The tape it is cut from. R1 cuts one tape; each clip names its own source, so a reel of several can follow.
-    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id"))
+    # The one tape it is cut from, or None for a reel across every tape of its project that has its scenes (each clip
+    # names its own source either way).
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id"))
     name: Mapped[str] = mapped_column(String(200))
     target: Mapped[str] = mapped_column(String(40))  # the length last asked for, exact seconds (mediatime.text)
     created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)

@@ -6,7 +6,8 @@ From strata-python: GET /api/health, GET and PUT /api/settings, GET /api/system,
 error answers ({detail, payload}) and the web app's pages. This app's own routes:
 
     GET /api/sources                  every source, oldest first
-    POST /api/reels {project_id, source_id, target_seconds, name?}   a reel of a source in the project (400 when it is not)
+    POST /api/reels {project_id, source_id?, target_seconds, name?}   a reel of a source in the project (400 when it is
+                                      not), or without source_id across every tape of the project with its scenes grouped
     POST /api/sources {path, project_id?}  add footage (to the Library without a project): 201 when new, 200 when it is already a source, 400 when it cannot be one;
                                       its tape's analysis is queued (`jobs.TAPE`, one job
                                       that runs every stage not yet done)
@@ -53,7 +54,8 @@ and accepted by the person; pins, bans and locks are overrides on the reel that 
     POST /api/reels/{reel}/plan {seed?, target_seconds?}   a new proposal on the current revision
     POST /api/reels/{reel}/revisions/{rev}/accept   make it current: 409 when the reel moved on since it was made
     POST /api/reels/{reel}/revisions/{rev}/reject
-    POST /api/reels/{reel}/constraints {kind: pin|ban, scene} or {kind: lock, clip}
+    POST /api/reels/{reel}/constraints {kind: pin|ban, scene, source_id?} or {kind: lock, clip}   (source_id names the
+                                      tape of the scene; a reel across several tapes needs it)
     DELETE /api/reels/{reel}/constraints/{id}
 
 Renders (`renders`, spec S8): a revision rendered from the tape by ffmpeg on the job queue, frame exact, with a manifest:
@@ -209,7 +211,7 @@ class ReelIn(BaseModel):
     """A new reel of a tape: its length in seconds, and a name (else the tape's and the length)."""
 
     project_id: int
-    source_id: int
+    source_id: int | None = None  # None: across every tape of the project that has its scenes
     target_seconds: float
     name: str | None = None
 
@@ -226,6 +228,7 @@ class ConstraintIn(BaseModel):
 
     kind: planner.Kind
     scene: int | None = None
+    source_id: int | None = None  # the tape of the scene: needed by a reel across several tapes
     clip: str | None = None
 
 
@@ -645,7 +648,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         reel, _ = reels.create(
             s,
             projects.get(s, b.project_id),
-            one(s, b.source_id),
+            None if b.source_id is None else one(s, b.source_id),
             reels.length(b.target_seconds),
             name=b.name,
             author=WHO,
@@ -678,7 +681,15 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.post("/api/reels/{reel_id}/constraints", status_code=201)
     def post_constraint(reel_id: int, b: ConstraintIn, s: DbSession) -> reels.ReelDetail:
         reel = reels.get(s, reel_id)
-        reels.constrain(s, reel, b.kind, scene=b.scene, clip=b.clip, author=WHO)
+        reels.constrain(
+            s,
+            reel,
+            b.kind,
+            scene=b.scene,
+            clip=b.clip,
+            source=None if b.source_id is None else one(s, b.source_id),
+            author=WHO,
+        )
         return reels.detail(s, reel)
 
     @app.delete("/api/reels/{reel_id}/constraints/{override_id}")

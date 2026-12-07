@@ -27,6 +27,9 @@ import {
 } from 'strata-react'
 import { api, keys, type ProjectDetail, type Reel } from '../api'
 
+/** The tape choice that cuts across the whole project. */
+const WHOLE = 'all'
+
 /** Seconds from "2:00", "1:02:30" or "90", or null for anything else (and for 0). */
 export function parseLength(text: string): number | null {
   const t = text.trim()
@@ -105,6 +108,12 @@ export function ReelsPanel({ project }: { project: ProjectDetail }) {
   )
 }
 
+/** What the form submits: the person's choice, unless it is "All sources" and only one tape (or none) is left to cut from. */
+export function tapeChoice(chosen: string, tapes: { id: number }[]): string {
+  const kept = chosen === WHOLE && tapes.length < 2 ? '' : chosen
+  return kept || String(tapes[0]?.id ?? '')
+}
+
 /** A tape and a length: the planner's first version, opened on the reel's page. */
 export function MakeReel({ project }: { project: ProjectDetail }) {
   const queryClient = useQueryClient()
@@ -112,11 +121,12 @@ export function MakeReel({ project }: { project: ProjectDetail }) {
   const tapes = project.members.filter(s => s.video)
   const [chosen, setChosen] = useState('')
   const [length, setLength] = useState('2:00')
-  const tape = chosen || String(tapes[0]?.id ?? '')
+  // The choice is a tape (the first by default), or every tape of the project that has its scenes.
+  const tape = tapeChoice(chosen, tapes)
   const make = useAsyncAction(
     async () => {
       const reel = await api.post('/api/reels', {
-        json: { project_id: project.id, source_id: Number(tape), target_seconds: parseLength(length) as number },
+        json: { project_id: project.id, source_id: tape === WHOLE ? null : Number(tape), target_seconds: parseLength(length) as number },
       })
       await queryClient.invalidateQueries({ queryKey: keys.reels })
       await queryClient.invalidateQueries({ queryKey: keys.projects })
@@ -145,6 +155,7 @@ export function MakeReel({ project }: { project: ProjectDetail }) {
             make.clearFieldError('tape')
           }}
         >
+          {tapes.length > 1 && <option value={WHOLE}>All {tapes.length} sources</option>}
           {tapes.map(s => (
             <option key={s.id} value={String(s.id)}>
               {s.name}

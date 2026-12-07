@@ -28,6 +28,19 @@ describe('Reels', () => {
     expect(screen.getByRole('button', { name: 'Accept this version' })).toBeInTheDocument()
   })
 
+  it('makes a reel across the whole project and says so in its header', async () => {
+    const { user, router } = openApp('/projects/1?tab=reels')
+    const form = await screen.findByRole('form', { name: 'Make a reel' })
+    await user.selectOptions(
+      within(form).getByRole('combobox', { name: 'Tape' }),
+      within(form).getByRole('option', { name: /^All \d+ sources$/ }),
+    )
+    await user.click(within(form).getByRole('button', { name: 'Make a reel' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects/1/reels/3'))
+    expect(mock.reels.at(-1)?.source_id).toBeNull()
+    expect(await screen.findByText('A highlight reel across the whole project')).toBeInTheDocument()
+  })
+
   it('refuses a length it cannot read, and says when a tape has no scenes to cut from', async () => {
     const { user } = openApp('/projects/1?tab=reels')
     const form = await screen.findByRole('form', { name: 'Make a reel' })

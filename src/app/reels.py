@@ -22,6 +22,7 @@ clips end to end with no gap (`mediatime.TimeMap.sequence`)."""
 
 import datetime
 import hashlib
+from collections.abc import Sequence
 from fractions import Fraction
 from typing import Any, Literal
 
@@ -35,9 +36,10 @@ from strata_python.mediatime import Span
 from strata_python.tasks import Conflict
 from strata_python.workflow import request_key
 
-from app import chapters, describe, overrides, planner, scenes, shots, speech
+from app import chapters, describe, overrides, planner, projects, scenes, shots, speech
 from app.models import Override, Project, ProjectSource, Reel, Revision, Source
 
+WHOLE = "Whole project"  # what the list says a reel across the project is cut from
 PLANNER = "planner"  # the author of a revision the planner made
 KINDS: tuple[planner.Kind, ...] = ("pin", "ban", "lock")
 MODES: dict[str, str] = {"pin": "require", "ban": "forbid", "lock": "require"}
@@ -118,7 +120,7 @@ class ReelOut(ApiModel):
 
     id: int
     project_id: int
-    source_id: int
+    source_id: int | None = Field(description="the one tape it is cut from; None for a reel across the whole project")
     source_name: str
     name: str
     target_seconds: float
@@ -146,9 +148,10 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
-def material(db: Session, source: Source) -> tuple[list[planner.Scene], dict[str, Any]]:
-    """The source's scenes as the planner reads them, and the cache keys of the results they came from. KeyError
-    before the scenes are grouped; descriptions, chapters and speech are used where they exist."""
+def material(db: Session, source: Source, order: int = 0) -> tuple[list[planner.Scene], dict[str, Any]]:
+    """The source's scenes as the planner reads them (`order` is where its project plays it), and the cache keys of the
+    results they came from. KeyError before the scenes are grouped; descriptions, chapters and speech are used where
+    they exist."""
     cut, grouped = shots.current(db, source), scenes.current(db, source)
     if cut is None or grouped is None or grouped.parameters.get("shots") != cut.cache_key:
         raise KeyError(f"{source.name} has no scenes yet: a reel is cut from them")
@@ -165,6 +168,7 @@ def material(db: Session, source: Source) -> tuple[list[planner.Scene], dict[str
         for s in segments
         if not s["doubtful"] and s["end"] > s["start"]
     ]
+    rate = shots.rate_of(source)
     out: list[planner.Scene] = []
     used: list[str] = []
     for i, sc in enumerate(grouped.payload["scenes"]):
@@ -175,9 +179,12 @@ def material(db: Session, source: Source) -> tuple[list[planner.Scene], dict[str
         out.append(
             planner.Scene(
                 span=span,
-                chapter=chapter_of.get(i),
+                chapter=(source.id, chapter_of[i]) if i in chapter_of else None,
                 description=None if d is None else d.payload["description"],
                 said=tuple(p for p in phrases if p.span.overlaps(span)),
+                source=source.id,
+                order=order,
+                rate=rate,
             )
         )
     inputs = {
@@ -189,13 +196,43 @@ def material(db: Session, source: Source) -> tuple[list[planner.Scene], dict[str
     return out, inputs
 
 
+def project_material(
+    db: Session, tapes: Sequence[Source], *, whole: bool
+) -> tuple[list[planner.Scene], dict[str, Any], list[Source]]:
+    """The scenes of every tape in `tapes` (in the project's order), the results they came from and the tapes they came
+    from. A tape of a whole-project reel (`whole`) whose scenes are not grouped yet is left out, so a project can be cut
+    while its newest tape is still being analysed (the revision names the tapes it used); KeyError when none is ready.
+    A reel of one tape asks for that tape and gets KeyError if it is not ready."""
+    scenes_: list[planner.Scene] = []
+    keys: dict[str, Any] = {}
+    used: list[Source] = []
+    for order, tape in enumerate(tapes):
+        try:
+            found, inputs = material(db, tape, order)
+        except KeyError:
+            if not whole:
+                raise
+            continue
+        scenes_ += found
+        keys[str(tape.id)] = inputs
+        used.append(tape)
+    if not used:
+        raise KeyError("none of the project's tapes has scenes yet: a reel is cut from them")
+    # One tape keeps the form its revisions always had, so the same plan asked again finds its stored proposal.
+    # A whole-project key holds the tapes' order too: a tape removed and added back moves last, and a stored proposal
+    # made in the old order must not be reused.
+    if whole:
+        return scenes_, {"sources": keys, "order": [t.id for t in used]}, used
+    return scenes_, keys[str(used[0].id)], used
+
+
 def _held(db: Session, reel: Reel) -> list[Override]:
     return [o for o in overrides.active(db, "reel", reel.id) if o.kind in KINDS]
 
 
 def _constraint(o: Override) -> planner.Constraint:
     kind: planner.Kind = "pin" if o.kind == "pin" else "ban" if o.kind == "ban" else "lock"
-    return planner.Constraint(o.id, kind, Span.of(o.value["start"], o.value["end"]))
+    return planner.Constraint(o.id, kind, Span.of(o.value["start"], o.value["end"]), int(o.value.get("source", 0)))
 
 
 def clip_id(source: Source, span: Span) -> str:
@@ -223,10 +260,37 @@ def _clip_json(source: Source, c: planner.Clip) -> dict[str, Any]:
 
 
 def _source(db: Session, reel: Reel) -> Source:
-    found = db.get(Source, reel.source_id)
-    if found is None:  # pragma: no cover - a reel's source is a foreign key
-        raise KeyError(f"there is no source {reel.source_id}")
+    """The one tape a reel of one tape is cut from (KeyError for a whole-project reel: use `tapes_of`)."""
+    found = None if reel.source_id is None else db.get(Source, reel.source_id)
+    if found is None:
+        raise KeyError(f"reel {reel.id} is cut from the whole project, not one tape")
     return found
+
+
+def _tape(db: Session, source_id: int) -> Source:
+    found = db.get(Source, source_id)
+    if found is None:  # pragma: no cover - a clip's source is a foreign key's
+        raise KeyError(f"there is no source {source_id}")
+    return found
+
+
+def tapes_of(db: Session, reel: Reel) -> list[Source]:
+    """The tapes a reel is cut from: its one tape, or the project's, in the project's order."""
+    if reel.source_id is not None:
+        return [_source(db, reel)]
+    return projects.members(db, projects.get(db, reel.project_id))
+
+
+def _rate(db: Session, reel: Reel) -> mediatime.Rate:
+    """The frame rate the page steps by: the first tape's (the clips of a reel across tapes of other rates play at their
+    own; the page's frame step is the first's)."""
+    tapes = tapes_of(db, reel)
+    for tape in tapes[:-1]:
+        try:
+            return shots.rate_of(tape)
+        except ValueError:  # a tape with no usable rate has no scenes either, so it is not cut from
+            continue
+    return shots.rate_of(tapes[-1])
 
 
 def length(seconds: float | str | Fraction) -> Fraction:
@@ -246,23 +310,35 @@ def length(seconds: float | str | Fraction) -> Fraction:
 
 
 def create(
-    db: Session, project: Project, source: Source, target: Fraction, *, name: str | None = None, author: str = PLANNER
+    db: Session,
+    project: Project,
+    source: Source | None,
+    target: Fraction,
+    *,
+    name: str | None = None,
+    author: str = PLANNER,
 ) -> tuple[Reel, Revision]:
-    """A new reel of `source` in `project` and its first proposal. KeyError before the tape's scenes are grouped
-    (nothing is stored then); ValueError for a length that is not above 0, a name that is empty or too long, or a
-    source that is not in the project."""
+    """A new reel in `project` and its first proposal: of `source`, or (None) across every tape of the project that has
+    its scenes. KeyError before the scenes are grouped (nothing is stored then); ValueError for a length that is not
+    above 0, a name that is empty or too long, or a source that is not in the project."""
     db.execute(
         select(Project.id).where(Project.id == project.id).with_for_update()
     )  # as projects._lock: not while its source is removed
-    if db.get(ProjectSource, (project.id, source.id)) is None:
+    if source is not None and db.get(ProjectSource, (project.id, source.id)) is None:
         raise ValueError(f"{source.name} is not in the project {project.name}")
     if target <= 0:
         raise ValueError(f"a reel's length is above 0 seconds, not {planner.clock(target)}")
-    material(db, source)  # refuse before a reel with nothing to cut from is stored
-    named = " ".join((name or f"{source.name}, {planner.clock(target)}").split())
+    # refuse before a reel with nothing to cut from is stored
+    project_material(db, projects.members(db, project) if source is None else [source], whole=source is None)
+    named = " ".join((name or f"{project.name if source is None else source.name}, {planner.clock(target)}").split())
     if not named or len(named) > NAME_CHARS:
         raise ValueError(f"a reel's name is 1 to {NAME_CHARS} characters")
-    reel = Reel(project_id=project.id, source_id=source.id, name=named, target=mediatime.text(target))
+    reel = Reel(
+        project_id=project.id,
+        source_id=None if source is None else source.id,
+        name=named,
+        target=mediatime.text(target),
+    )
     db.add(reel)
     db.flush()
     return reel, propose(db, reel, author=author)
@@ -320,8 +396,8 @@ def propose(
             raise ValueError(f"a reel's length is above 0 seconds, not {planner.clock(target)}")
         reel.target = mediatime.text(target)
     goal = mediatime.rational(reel.target)
-    source = _source(db, reel)
-    found, inputs = material(db, source)
+    tapes = tapes_of(db, reel)
+    found, inputs, used_tapes = project_material(db, tapes, whole=reel.source_id is None)
     held = _held(db, reel)
     base = current(db, reel)
     made_by = {"name": planner.NAME, "version": planner.VERSION, "seed": seed, "parameters": planner.PARAMETERS}
@@ -331,14 +407,19 @@ def propose(
     if again is not None:
         db.commit()  # the reel's new length, if any
         return again
-    plan = planner.plan(found, goal, shots.rate_of(source), [_constraint(o) for o in held], seed=seed)
+    plan = planner.plan(found, goal, shots.rate_of(used_tapes[0]), [_constraint(o) for o in held], seed=seed)
+    by_id = {t.id: t for t in used_tapes}
+
+    def from_tape(sid: int) -> Source:  # a lock can name a tape that has left the project
+        return by_id.get(sid) or _tape(db, sid)
+
     rev = Revision(
         reel_id=reel.id,
         base_id=None if base is None else base.id,
         author=author,
         planner=made_by,
         inputs=used,
-        clips=[_clip_json(source, c) for c in plan.clips],
+        clips=[_clip_json(from_tape(c.source), c) for c in plan.clips],
         conflicts=[{"override": c.override, "message": c.message} for c in plan.conflicts],
         target=reel.target,
         duration=mediatime.text(plan.duration),
@@ -408,30 +489,55 @@ def state_of(rev: Revision, head: Revision | None) -> State:
 
 
 def constrain(
-    db: Session, reel: Reel, kind: str, *, scene: int | None = None, clip: str | None = None, author: str
+    db: Session,
+    reel: Reel,
+    kind: str,
+    *,
+    scene: int | None = None,
+    clip: str | None = None,
+    source: Source | None = None,
+    author: str,
 ) -> Override:
-    """Pin or ban scene `scene` (from 0, the tape's scenes now) or lock clip `clip` (an id from one of the reel's
+    """Pin or ban scene `scene` (from 0, of `source`'s scenes now) or lock clip `clip` (an id from one of the reel's
     revisions). Saying the same again changes nothing; pinning a banned scene (or banning a pinned one) takes the
-    other back. ValueError for another kind, a scene or clip there is not, or the wrong one of them given."""
+    other back. A reel across a project's tapes needs the `source` of a scene. ValueError for another kind, a scene or
+    clip there is not, a source the reel is not cut from, or the wrong one of them given."""
     if kind not in KINDS:
         raise ValueError(f"a constraint is one of {', '.join(KINDS)}, not {kind!r}")
-    source = _source(db, reel)
+    tapes = tapes_of(db, reel)
+    if source is not None and source.id not in {t.id for t in tapes}:
+        raise ValueError(f"reel {reel.id} is not cut from {source.name}")
     held = _held(db, reel)
     if kind == "lock":
         if clip is None or scene is not None:
             raise ValueError("a lock names a clip")
         found = _find_clip(db, reel, clip)
-        value: dict[str, Any] = {"clip": clip, "source": source.id, "start": found["start"], "end": found["end"]}
+        value: dict[str, Any] = {
+            "clip": clip,
+            "source": int(found["source_id"]),
+            "start": found["start"],
+            "end": found["end"],
+        }
         same = [o for o in held if o.kind == "lock" and o.value.get("clip") == clip]
     else:
         if scene is None or clip is not None:
             raise ValueError(f"a {kind} names a scene")
+        if source is None and len(tapes) == 1:
+            source = tapes[0]
+        if source is None:
+            raise ValueError("a reel across several tapes needs the tape of the scene to pin or ban")
         found_scenes, _ = material(db, source)
         if not 0 <= scene < len(found_scenes):
             raise ValueError(f"the tape has scenes 1 to {len(found_scenes)}, not scene {scene + 1}")
         span = found_scenes[scene].span
         value = {"source": source.id, "start": mediatime.text(span.start), "end": mediatime.text(span.end)}
-        on_it = [o for o in held if o.kind in ("pin", "ban") and [o.value["start"], o.value["end"]] == span.to_json()]
+        on_it = [
+            o
+            for o in held
+            if o.kind in ("pin", "ban")
+            and o.value.get("source", source.id) == source.id
+            and [o.value["start"], o.value["end"]] == span.to_json()
+        ]
         same = [o for o in on_it if o.kind == kind]
         for o in on_it:
             if o.kind != kind:
@@ -498,19 +604,18 @@ def revision_out(db: Session, rev: Revision, head: Revision | None = None, *, ra
         accepted_by=rev.accepted_by,
         target_seconds=_seconds(rev.target),
         duration_seconds=_seconds(rev.duration),
-        rate=rate or str(shots.rate_of(_source(db, reel))),
+        rate=rate or str(_rate(db, reel)),
         clips=clips,
         conflicts=[Clash.model_validate(c) for c in rev.conflicts],
     )
 
 
 def _summary(db: Session, reel: Reel, head: Revision | None) -> dict[str, Any]:
-    source = _source(db, reel)
     return {
         "id": reel.id,
         "project_id": reel.project_id,
         "source_id": reel.source_id,
-        "source_name": source.name,
+        "source_name": _source(db, reel).name if reel.source_id is not None else WHOLE,
         "name": reel.name,
         "target_seconds": _seconds(reel.target),
         "created": _utc(reel.created),
@@ -527,7 +632,7 @@ def reel_out(db: Session, reel: Reel) -> ReelOut:
 
 def detail(db: Session, reel: Reel) -> ReelDetail:
     head = current(db, reel)
-    rate = str(shots.rate_of(_source(db, reel)))
+    rate = str(_rate(db, reel))
     return ReelDetail(
         **_summary(db, reel, head),
         current=None if head is None else revision_out(db, head, head, rate=rate),

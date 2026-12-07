@@ -4,6 +4,16 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Projects: a reel across several sources (step 2 of 4; branch `claude/project-thread-omq9mc`).** Jonathan said to continue after step 1 merged (#57). A reel can now be cut from every tape of a project at once; one-tape reels work as before.
+- `src/app/planner.py`: `Scene` gains `source`, `order`, `rate` and `chapter`; `Constraint` and `Clip` gain `source`; clips sort by the project's tape order, then time; the jitter changes only for tapes after the first, so one-tape plans are unchanged.
+- `src/app/reels.py`: `Reel.source_id` may be null (the whole project); `project_material`, `tapes_of`; `create` takes an optional source; pins, bans and locks name their tape.
+- `src/app/models.py`, `src/app/migrations/20261207_7c2e9a41b5d3_reels_across_sources.py` (new): `reels.source_id` nullable.
+- `src/app/server/app.py`, `src/app/cli.py`: `source_id` optional on `POST /api/reels` and constraints; `./app reel --project`. `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `web/src/screens/ReelsScreen.tsx`, `ReelScreen.tsx`, `web/src/mocks/handlers.ts`: "All N sources" choice, header scope (`reelScope`), preview source (`playerSource`), mock for a null source.
+- `tests/`, `web/tests/`: planner, reels, route, CLI, screen and logic tests.
+- `docs/overview.md` §6a, `docs/implementation-plan.md`: step 2 marked built.
+- Review fixes: the last tape cannot leave a project that has a reel across it (`projects.remove_source`); a whole-project proposal's key holds the tapes' order; the page's frame rate comes from the first tape with a usable one; locks on a tape with no scenes sort after every tape; the form drops a stale "All sources" (`tapeChoice`); the mock answers 404 as the API does.
+
 **Tracks tab: the loud-turn threshold is the server's measured level (PR #55 replaces #54's peak-based threshold)**
 #54 and #55 both put a waveform on each separated stem and kept quiet bleed out of the links. This keeps the stem waveforms and zoom controls from #54 and replaces its client-side threshold with the server's per-turn `level`, measured from the speaker file with `stems.turn_levels`. A turn under a fifth of its voice's loudest sound is left out of the voices, their seconds and their links; a turn with no level stays in. The waveform playheads now report whole-tape time while a part window applies.
 - `src/app/stems.py`: `turn_levels` measures a turn over the slices wholly inside it, so a neighbouring turn at a fractional boundary does not lift it.

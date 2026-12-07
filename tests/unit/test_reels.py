@@ -237,3 +237,129 @@ def test_the_reel_command_plans_accepts_and_lists(engine, tmp_path, tape_models,
     assert "there is no source 99" in capsys.readouterr().err
     assert cli.main(["reel", str(sid), "--target", "soon"]) == 1
     assert "not a number" in capsys.readouterr().err
+
+
+def two_tapes(engine, tmp_path) -> tuple[int, int, int]:
+    """Two analysed tapes, added in order to a new project: their ids and the project's."""
+    a = analysed(engine, tmp_path, name="a.mkv")
+    b = analysed(engine, tmp_path, name="b.mkv")
+    with Session(engine) as s:
+        project = projects.create(s, "Both")
+        for sid in (a, b):
+            src = s.get(Source, sid)
+            assert src is not None
+            projects.add_source(s, project, src)
+        s.commit()
+        return a, b, project.id
+
+
+def test_a_reel_across_a_project_cuts_every_tape_in_the_projects_order(engine, tmp_path, tape_models):
+    a, b, pid = two_tapes(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        reel, rev = reels.create(s, project, None, Fraction(30))
+        assert (reel.source_id, reel.name) == (None, "Both, 0:30")
+        sources_used = [c["source_id"] for c in rev.clips]
+        assert set(sources_used) == {a, b}
+        assert sources_used == sorted(sources_used, key=[a, b].index)  # the project's order, then time
+        assert set(rev.inputs["results"]["sources"]) == {str(a), str(b)}
+        shown = reels.reel_out(s, reel)
+        assert (shown.source_id, shown.source_name) == (None, "Whole project")
+        assert reels.detail(s, reel).open[0].rate == "25"
+        again = reels.propose(s, reel)
+        assert again.id == rev.id  # the same plan on the same base is the stored one
+        assert reels.all_reels(s, None, project) == [reel]
+
+
+def test_a_project_reel_leaves_out_a_tape_without_scenes_but_a_tape_reel_refuses_it(engine, tmp_path, tape_models):
+    a, _, pid = two_tapes(engine, tmp_path)
+    f = tmp_path / "bare.mkv"
+    f.write_bytes(b"bare" * 500)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        bare, _ = sources.add(s, str(f), probe=answer(TAPE))
+        projects.add_source(s, project, bare)
+        _reel, rev = reels.create(s, project, None, Fraction(30))
+        assert {c["source_id"] for c in rev.clips} == {a, a + 1}  # not the bare tape
+        with pytest.raises(KeyError, match="no scenes yet"):
+            reels.create(s, project, bare, Fraction(30))
+        empty = projects.create(s, "Empty")
+        projects.add_source(s, empty, bare)
+        with pytest.raises(KeyError, match="none of the project's tapes"):
+            reels.create(s, empty, None, Fraction(30))
+
+
+def test_pins_on_a_project_reel_name_the_tape_and_bans_reach_only_that_tape(engine, tmp_path, tape_models):
+    a, b, pid = two_tapes(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        reel, _ = reels.create(s, project, None, Fraction(8))
+        with pytest.raises(ValueError, match="needs the tape"):
+            reels.constrain(s, reel, "pin", scene=0, author="ada")
+        stranger = s.get(Source, b)
+        assert stranger is not None
+        ban = reels.constrain(s, reel, "ban", scene=0, source=stranger, author="ada")
+        assert ban.value["source"] == b
+        assert reels.constrain(s, reel, "ban", scene=0, source=stranger, author="ada").id == ban.id  # same again
+        again = reels.propose(s, reel, seed=1)
+        assert all(not (c["source_id"] == b and c["scene"] == "0") for c in again.clips)
+        assert any(c["source_id"] == a for c in again.clips)
+        away = Source(fingerprint="x", path="/x", name="x.mkv", size=1, duration=1.0, probe={})
+        s.add(away)
+        s.flush()
+        with pytest.raises(ValueError, match=r"not cut from x\.mkv"):
+            reels.constrain(s, reel, "pin", scene=0, source=away, author="ada")
+
+
+def test_a_one_tape_reel_pins_without_naming_the_tape(engine, tmp_path, tape_models):
+    sid = analysed(engine, tmp_path)
+    with Session(engine) as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        reel, _ = reels.create(s, projects.library(s), src, Fraction(8))
+        pin = reels.constrain(s, reel, "pin", scene=1, author="ada")
+        assert pin.value["source"] == sid
+
+
+def test_the_routes_and_the_cli_make_a_reel_across_the_project(
+    client: TestClient, engine, tmp_path, tape_models, capsys
+):
+    a, b, pid = two_tapes(engine, tmp_path)
+    made = client.post("/api/reels", json={"project_id": pid, "target_seconds": 20})
+    assert made.status_code == 201
+    body = made.json()
+    assert (body["source_id"], body["source_name"]) == (None, "Whole project")
+    rid = body["id"]
+    assert {c["source_id"] for c in body["open"][0]["clips"]} == {a, b}
+    pinned = client.post(f"/api/reels/{rid}/constraints", json={"kind": "pin", "scene": 1, "source_id": b})
+    assert pinned.status_code == 201
+    assert client.post(f"/api/reels/{rid}/constraints", json={"kind": "pin", "scene": 1}).status_code == 400
+    listed = client.get("/api/reels", params={"project": pid}).json()
+    assert [r["id"] for r in listed] == [rid]
+    assert cli.main(["reel"]) == 1  # no source and no project
+    assert "name a source" in capsys.readouterr().err
+    assert (
+        cli.main(["reel", "--project", str(pid), "--target", "0:20", "--seed", "2"]) == 0
+    )  # another plan of that reel
+    assert cli.main(["reel", "--project", str(pid), "--target", "0:20", "--new", "--accept"]) == 0
+    assert len(client.get("/api/reels", params={"project": pid}).json()) == 2
+
+
+def test_the_last_tape_cannot_leave_a_project_with_a_reel_across_it_and_a_changed_order_is_replanned(
+    engine, tmp_path, tape_models
+):
+    a, b, pid = two_tapes(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        reel, first = reels.create(s, project, None, Fraction(30))
+        src_a, src_b = s.get(Source, a), s.get(Source, b)
+        assert src_a is not None
+        assert src_b is not None
+        projects.remove_source(s, project, src_a)  # one tape is left: the reel still reads
+        assert reels.reel_out(s, reel).source_name == "Whole project"
+        with pytest.raises(ValueError, match="reel across all its sources"):
+            projects.remove_source(s, project, src_b)
+        projects.add_source(s, project, src_a)  # back, now after b: the old proposal's order is not reused
+        again = reels.propose(s, reel, seed=0)
+        assert again.id != first.id
+        assert next(c["source_id"] for c in again.clips) == b

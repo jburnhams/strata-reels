@@ -24,11 +24,11 @@ a `ban` keeps one out. Pins and bans name the scene's span when they were said; 
 that overlaps that span most. When two of them disagree (a ban on a scene that is pinned or has a locked clip), the
 later one holds and the other is reported as a conflict, never dropped in silence; so is a pin whose stretch is no
 longer in any scene, and locks and pins that are longer than the target on their own (they are all kept).
-The clips play in tape order. A seed other than 0 moves each scene's score a little (`jitter`), for another version."""
+The clips play in tape order (a reel across a project: its tapes in the project's order, then time). A seed other than 0 moves each scene's score a little (`jitter`), for another version."""
 
 import hashlib
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any, Literal
@@ -70,9 +70,15 @@ class Scene:
     description (the describer's payload, None before it has run) and the phrases said in it."""
 
     span: Span
-    chapter: int | None = None
+    chapter: Hashable | None = None
     description: Mapping[str, Any] | None = None
     said: tuple[Said, ...] = ()
+    # Which tape it is on, for a reel across a project's tapes: `source` its id (a span is only compared with spans of
+    # the same source), `order` where the project plays it (clips come out by order, then time), `rate` its frame
+    # rate (None: the plan's). A chapter is any hashable, unique across sources (the reels module uses (source, n)).
+    source: int = 0
+    order: int = 0
+    rate: Rate | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +89,7 @@ class Constraint:
     id: int
     kind: Kind
     span: Span
+    source: int = 0
 
 
 @dataclass(frozen=True)
@@ -95,6 +102,7 @@ class Clip:
     reasons: tuple[str, ...]
     locked: bool = False
     pinned: bool = False
+    source: int = 0
 
 
 @dataclass(frozen=True)
@@ -210,14 +218,24 @@ def window(
 def _jitter(seed: int, scene: Scene, spread: float) -> float:
     if not seed:
         return 0.0
-    h = hashlib.sha256(f"{seed}:{mediatime.text(scene.span.start)}".encode()).digest()
+    # The project's first tape keeps the numbers a one-tape reel always had; the others add their place so two scenes
+    # that start at the same time on different tapes do not move together.
+    where = "" if scene.order == 0 else f"{scene.order}:"
+    h = hashlib.sha256(f"{seed}:{where}{mediatime.text(scene.span.start)}".encode()).digest()
     return (int.from_bytes(h[:8]) / 2**64 - 0.5) * spread
 
 
-def _scene_of(scenes: Sequence[Scene], span: Span) -> int | None:
-    """The scene that overlaps `span` most (the earlier on a tie), or None when none does."""
+def _touched(scenes: Sequence[Scene], c: Constraint) -> list[int]:
+    """The scenes of the constraint's source that its span overlaps."""
+    return [i for i, sc in enumerate(scenes) if sc.source == c.source and sc.span.overlaps(c.span)]
+
+
+def _scene_of(scenes: Sequence[Scene], span: Span, source: int = 0) -> int | None:
+    """The scene of `source` that overlaps `span` most (the earlier on a tie), or None when none does."""
     best: tuple[Fraction, int] | None = None
     for i, sc in enumerate(scenes):
+        if sc.source != source:
+            continue
         common = sc.span & span
         if common is not None and (best is None or common.duration > best[0]):
             best = (common.duration, i)
@@ -245,9 +263,9 @@ def plan(
     about: dict[int, list[Constraint]] = {}
     for c in sorted(constraints, key=lambda c: c.id):
         if c.kind == "lock":
-            touched = [i for i, sc in enumerate(scenes) if sc.span.overlaps(c.span)]
+            touched = _touched(scenes, c)
         else:
-            found = _scene_of(scenes, c.span)
+            found = _scene_of(scenes, c.span, c.source)
             if found is None:
                 what = "pinned" if c.kind == "pin" else "banned"
                 span = f"{clock(c.span.start)} to {clock(c.span.end)}"
@@ -282,22 +300,33 @@ def plan(
     for c in sorted(constraints, key=lambda c: c.span.start):
         if c.kind != "lock" or c.id in dropped:
             continue
-        touched = [i for i, sc in enumerate(scenes) if sc.span.overlaps(c.span)]
-        taken |= set(touched)
-        home = _scene_of(scenes, c.span)
+        taken |= set(_touched(scenes, c))
+        home = _scene_of(scenes, c.span, c.source)
         clips.append(
-            Clip(c.span, c.span.start if home is None else scenes[home].span.start, 0.0, ("locked",), locked=True)
+            Clip(
+                c.span,
+                c.span.start if home is None else scenes[home].span.start,
+                0.0,
+                ("locked",),
+                locked=True,
+                source=c.source,
+            )
         )
     pins = sorted({i for i, said in about.items() for c in said if c.kind == "pin" and c.id not in dropped} - taken)
     for i in pins:
         sc = scenes[i]
-        room = usable(sc, rate, p) or Span(_ceil(rate, sc.span.start), _floor(rate, sc.span.end))
+        r = sc.rate or rate
+        room = usable(sc, r, p) or Span(_ceil(r, sc.span.start), _floor(r, sc.span.end))
         if room.duration <= 0:
             conflicts.append(Conflict(None, f"The pinned scene at {clock(sc.span.start)} is shorter than a frame."))
             continue
-        span, why = window(sc, room, longest, rate, p)
+        span, why = window(sc, room, longest, r, p)
         value, reasons = score(sc, p)
-        clips.append(Clip(span, sc.span.start, value, ("pinned", *reasons, *([why] if why else [])), pinned=True))
+        clips.append(
+            Clip(
+                span, sc.span.start, value, ("pinned", *reasons, *([why] if why else [])), pinned=True, source=sc.source
+            )
+        )
         taken.add(i)
 
     used = sum((c.span.duration for c in clips), Fraction(0))
@@ -307,11 +336,11 @@ def plan(
         )
 
     # The rest, best first, each chapter's worth falling as it is used.
-    rooms = {i: usable(sc, rate, p) for i, sc in enumerate(scenes) if i not in taken and i not in banned}
+    rooms = {i: usable(sc, sc.rate or rate, p) for i, sc in enumerate(scenes) if i not in taken and i not in banned}
     left = {i: room for i, room in rooms.items() if room is not None}
     base = {i: score(scenes[i], p) for i in left}
     jitter = {i: _jitter(seed, scenes[i], float(p["jitter"])) for i in left}
-    per_chapter: dict[int, int] = {}
+    per_chapter: dict[Hashable, int] = {}
     for i in taken:
         ch = scenes[i].chapter
         if ch is not None:
@@ -326,15 +355,16 @@ def plan(
 
         i = max(left, key=worth)
         sc, room = scenes[i], left.pop(i)
-        span, why = window(sc, room, min(longest, remaining), rate, p)
+        span, why = window(sc, room, min(longest, remaining), sc.rate or rate, p)
         if span.duration < shortest:
             continue
         value, reasons = base[i]
-        clips.append(Clip(span, sc.span.start, value, (*reasons, *([why] if why else []))))
+        clips.append(Clip(span, sc.span.start, value, (*reasons, *([why] if why else [])), source=sc.source))
         remaining -= span.duration
         if sc.chapter is not None:
             per_chapter[sc.chapter] = per_chapter.get(sc.chapter, 0) + 1
 
-    clips.sort(key=lambda c: (c.span.start, c.span.end))
+    place = {sc.source: sc.order for sc in scenes}  # a source with no scenes any more (a lock on it) goes last
+    clips.sort(key=lambda c: (place.get(c.source, 1 << 30), c.span.start, c.span.end))
     total = sum((c.span.duration for c in clips), Fraction(0))
     return Plan(tuple(clips), tuple(conflicts), total)

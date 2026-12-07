@@ -228,20 +228,27 @@ def cmd_fit_chapters(args: argparse.Namespace) -> int:
 
 
 def cmd_reel(args: argparse.Namespace) -> int:
-    """A proposal for the tape's latest reel (a new reel with `--new` or when it has none), accepted with `--accept`."""
+    """A proposal for the tape's latest reel (a new reel with `--new` or when it has none), accepted with `--accept`.
+    Without a source, a reel across every tape of the project given with `--project`."""
     with db.session() as s:
-        source = s.get(sources.Source, args.source)
-        if source is None:
+        source = None if args.source is None else s.get(sources.Source, args.source)
+        if args.source is not None and source is None:
             print(f"  there is no source {args.source} (./app sources lists them)", file=sys.stderr)
+            return 1
+        if source is None and args.project is None:
+            print("  name a source, or --project for a reel across the whole project", file=sys.stderr)
             return 1
         try:
             target = None if args.target is None else reels.length(args.target)
-            known = reels.all_reels(s, source, None if args.project is None else projects.get(s, args.project))
-            where = projects.projects_of(s, source) if args.project is None else [projects.get(s, args.project)]
+            chosen = None if args.project is None else projects.get(s, args.project)
+            where = [chosen] if chosen is not None else projects.projects_of(s, source) if source is not None else []
             if len(where) != 1:
+                name = "the source" if source is None else source.name
                 raise ValueError(
-                    f"{source.name} is in {len(where)} projects: choose one with --project (./app projects lists them)"
+                    f"{name} is in {len(where)} projects: choose one with --project (./app projects lists them)"
                 )
+            # the reels of this source, or the project's own reels across its tapes
+            known = [r for r in reels.all_reels(s, source, where[0]) if (r.source_id is None) == (source is None)]
             if known and not args.new:
                 reel = known[-1]
                 rev = reels.propose(s, reel, seed=args.seed, target=target, author="cli")
@@ -382,7 +389,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     fi.add_argument("--json", action="store_true")
     fi.set_defaults(fn=cmd_fit_chapters)
     re_ = sub.add_parser("reel", help="plan a highlight reel of a source to a length (a proposal; --accept takes it)")
-    re_.add_argument("source", type=int)
+    re_.add_argument("source", type=int, nargs="?", help="the source (without one: --project, across all its tapes)")
     re_.add_argument("--target", help="its length: seconds, m:ss or h:mm:ss (default the reel's, or 2:00)")
     re_.add_argument("--seed", type=int, default=0, help="another number for another version")
     re_.add_argument("--project", type=int, help="the project's number (needed when the source is in several)")

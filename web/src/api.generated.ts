@@ -1507,6 +1507,8 @@ export interface components {
             kind: "pin" | "ban" | "lock";
             /** Scene */
             scene?: number | null;
+            /** Source Id */
+            source_id?: number | null;
         };
         /**
          * ConstraintOut
@@ -2087,8 +2089,11 @@ export interface components {
              * @description proposals that can still be accepted
              */
             proposals: number;
-            /** Source Id */
-            source_id: number;
+            /**
+             * Source Id
+             * @description the one tape it is cut from; None for a reel across the whole project
+             */
+            source_id: number | null;
             /** Source Name */
             source_name: string;
             /** Target Seconds */
@@ -2104,7 +2109,7 @@ export interface components {
             /** Project Id */
             project_id: number;
             /** Source Id */
-            source_id: number;
+            source_id?: number | null;
             /** Target Seconds */
             target_seconds: number;
         };
@@ -2135,8 +2140,11 @@ export interface components {
              * @description proposals that can still be accepted
              */
             proposals: number;
-            /** Source Id */
-            source_id: number;
+            /**
+             * Source Id
+             * @description the one tape it is cut from; None for a reel across the whole project
+             */
+            source_id: number | null;
             /** Source Name */
             source_name: string;
             /** Target Seconds */

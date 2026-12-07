@@ -188,3 +188,58 @@ def test_any_plan_fits_its_length_on_frames_inside_its_scenes_without_overlap(sh
         assert on_frames(c.span)
         assert any(sc.span.start <= c.span.start and c.span.end <= sc.span.end for sc in found)
         assert c.span.duration >= 3 - Fraction(1, 25)
+
+
+def on(source: int, order: int, start: float, end: float, chapter=None, d: dict | None = None, rate=None) -> Scene:
+    return Scene(Span.of(start, end), chapter, d, (), source, order, rate)
+
+
+def test_a_reel_across_tapes_plays_them_in_their_order_and_each_clip_names_its_tape():
+    found = [
+        on(7, 0, 0, 20, (7, 0), told(1)),
+        on(9, 1, 0, 20, (9, 0), told(2, 1)),  # the same times on another tape are another scene
+    ]
+    got = planner.plan(found, Fraction(40), PAL)
+    assert [(c.source, c.scene) for c in got.clips] == [(7, 0), (9, 0)]
+    shorter = planner.plan(found, Fraction(12), PAL)
+    assert [c.source for c in shorter.clips] == [9]  # the better scene wins, wherever it is
+    backwards = [on(7, 1, 0, 20, (7, 0), told(1)), on(9, 0, 0, 20, (9, 0), told(2, 1))]
+    assert [c.source for c in planner.plan(backwards, Fraction(40), PAL).clips] == [9, 7]  # by order, not by id
+
+
+def test_a_chapter_of_another_tape_is_another_chapter_and_a_ban_reaches_only_its_tape():
+    found = [
+        on(7, 0, 0, 20, (7, 0), told(3)),
+        on(7, 0, 20, 40, (7, 0), told(3)),
+        on(9, 1, 0, 20, (9, 0), told(2)),
+    ]
+    got = planner.plan(found, Fraction(20), PAL, parameters={"repeat": 5.0})
+    # a second clip of tape 7's chapter costs 5, so the other tape's chapter is visited instead
+    assert [(c.source, c.scene) for c in got.clips] == [(7, 0), (9, 0)]
+    banned = planner.plan(found, Fraction(30), PAL, [Constraint(1, "ban", Span.of(0, 20), 7)])
+    assert [(c.source, c.scene) for c in banned.clips] == [(7, 20), (9, 0)]  # tape 9's scene at 0 is not the banned one
+
+
+def test_a_pin_or_lock_for_a_tape_is_not_matched_with_another_tapes_scene_and_a_missing_one_is_said():
+    found = [on(7, 0, 0, 20, None, told(0)), on(9, 1, 0, 20, None, told(0))]
+    pinned = planner.plan(found, Fraction(11), PAL, [Constraint(1, "pin", Span.of(0, 20), 9)])
+    assert [(c.source, c.pinned) for c in pinned.clips] == [(9, True)]
+    gone = planner.plan(found, Fraction(11), PAL, [Constraint(2, "pin", Span.of(0, 20), 5)])
+    assert [c.message for c in gone.conflicts] == ["The pinned stretch 0:00 to 0:20 is no longer in any scene."]
+    locked = planner.plan(found, Fraction(30), PAL, [Constraint(3, "lock", Span.of(5, 9), 9)])
+    assert [(c.source, c.locked) for c in locked.clips if c.locked] == [(9, True)]
+
+
+def test_a_scene_is_cut_on_its_own_tapes_frames():
+    ntsc = Rate.parse("30000/1001")
+    found = [on(7, 0, 0, 20, None, told(1), ntsc)]
+    got = planner.plan(found, Fraction(7), PAL)
+    (clip,) = got.clips
+    assert (clip.span.start * ntsc.fps).denominator == 1
+    assert (clip.span.end * ntsc.fps).denominator == 1
+
+
+def test_the_first_tape_keeps_a_one_tape_reels_jitter_and_the_others_add_their_place():
+    a, b = on(7, 0, 0, 20), on(9, 1, 0, 20)
+    assert planner._jitter(3, a, 1.0) == planner._jitter(3, scene(0, 20), 1.0)  # pyright: ignore[reportPrivateUsage]
+    assert planner._jitter(3, b, 1.0) != planner._jitter(3, a, 1.0)  # pyright: ignore[reportPrivateUsage]
