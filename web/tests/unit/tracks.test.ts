@@ -31,8 +31,8 @@ const stems = (over: Partial<Stems> = {}): Stems => ({
   speaker_tracks: [stem('speaker:S1', 'S1'), stem('speaker:S2', 'S2')],
   identities: [],
   turns: [
-    { start: 10, end: 20, speaker: 'S1' },
-    { start: 50, end: 70, speaker: 'S2' },
+    { start: 10, end: 20, speaker: 'S1', level: 1 },
+    { start: 50, end: 70, speaker: 'S2', level: 1 },
   ],
   turns_stale: false,
   has_turns: true,
@@ -95,52 +95,23 @@ describe('the voices in a span', () => {
   })
 })
 
-// A track of 100 one-second slices: loud (amplitude 1) except for a quiet stretch at 50 to 60 seconds (amplitude 0.05).
-const quietAndLoud = () => {
-  const amp = Array.from({ length: 100 }, (_, i) => (i >= 50 && i < 60 ? 0.05 : 1))
-  return { seconds: 100, min: amp.map(a => -a), max: amp }
-}
-
 describe('loud turns', () => {
-  it('keeps the turns that reach a fifth of the loudest moment, and drops the quiet bleed', () => {
+  it("keeps the turns the server measured at a fifth of their voice's loudest moment, and drops the quiet bleed", () => {
     const turns = [
-      { start: 10, end: 20, speaker: 'S1' }, // loud
-      { start: 52, end: 58, speaker: 'S1' }, // quiet all through
-      { start: 45, end: 55, speaker: 'S1' }, // quiet, but reaches the loud slices at 45 to 49
+      { start: 10, end: 20, speaker: 'S1', level: 1 },
+      { start: 52, end: 58, speaker: 'S1', level: 0.05 }, // quiet bleed
+      { start: 45, end: 55, speaker: 'S1', level: 0.5 },
     ]
-    expect(loudTurns(turns, quietAndLoud())).toEqual([turns[0], turns[2]])
+    expect(loudTurns(turns)).toEqual([turns[0], turns[2]])
   })
 
-  it('takes the amplitude from the lowest sample as well as the highest', () => {
-    const peaks = { seconds: 4, min: [-1, 0, 0, 0], max: [0, 0, 0, 0] }
-    expect(
-      loudTurns(
-        [
-          { start: 0, end: 1 },
-          { start: 2, end: 3 },
-        ],
-        peaks,
-      ),
-    ).toEqual([{ start: 0, end: 1 }])
+  it('keeps a turn the server could not measure, rather than dropping it', () => {
+    const turns = [{ start: 1, end: 2, speaker: 'S9', level: null }]
+    expect(loudTurns(turns)).toEqual(turns)
   })
 
-  it('has no loud turns in a silent track, and a turn past the end still counts its last slice', () => {
-    expect(loudTurns([{ start: 1, end: 2 }], { seconds: 4, min: [0, 0, 0, 0], max: [0, 0, 0, 0] })).toEqual([])
-    expect(loudTurns([{ start: 99, end: 140 }], quietAndLoud())).toHaveLength(1)
-  })
-
-  it('takes the slice at the middle of a turn shorter than a slice', () => {
-    const peaks = { seconds: 4, min: [-1, 0, 0, 0], max: [1, 0, 0, 0] }
-    expect(loudTurns([{ start: 0.2, end: 0.4 }], peaks)).toHaveLength(1)
-    expect(loudTurns([{ start: 2.2, end: 2.4 }], peaks)).toHaveLength(0)
-  })
-
-  it('has no loud turns without peaks to read', () => {
-    expect(loudTurns([{ start: 1, end: 2 }], { seconds: 4, min: [], max: [] })).toEqual([])
-    expect(loudTurns([{ start: 1, end: 2 }], { seconds: 0, min: [1], max: [1] })).toEqual([])
-  })
-
-  it('takes a share of its own', () => {
-    expect(loudTurns([{ start: 52, end: 58 }], quietAndLoud(), 0.01)).toHaveLength(1)
+  it('reads a turn exactly at the threshold as loud', () => {
+    expect(loudTurns([{ start: 1, end: 2, speaker: 'S1', level: 0.2 }])).toHaveLength(1)
+    expect(loudTurns([{ start: 1, end: 2, speaker: 'S1', level: 0.19 }])).toEqual([])
   })
 })

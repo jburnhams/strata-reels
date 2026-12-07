@@ -2449,11 +2449,15 @@ export interface components {
         /**
          * SpeakerTurnOut
          * @description One turn of the turns the current speaker stems were built from (marks when saved, else the diarization
-         *     answer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut.
+         *     answer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut. `level` is the turn's
+         *     loudest sample as a share (0 to 1) of its voice's loudest sample over the whole tape; None when the voice's file
+         *     could not be measured. The Tracks tab leaves out quiet turns (breath, room noise) by this, not by a fixed level.
          */
         SpeakerTurnOut: {
             /** End */
             end: number;
+            /** Level */
+            level: number | null;
             /** Speaker */
             speaker: string;
             /** Start */
