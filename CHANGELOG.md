@@ -5,7 +5,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 ## 2026-12-07
 
 **Tracks tab: a waveform for each separated stem, and quiet turns left out of the voices (branch `claude/project-thread-9fkoss`)**
-Jonathan saw a waveform on each speaker track but not on the separated stems, and saw "Speaks at" links on breath and room noise. The stems now have a waveform beside their player, and a turn quieter than a fifth of its voice's loudest sound is left out of the voices, their seconds and their spans.
+Jonathan saw a waveform on each speaker track but not on the separated stems, and saw "Speaks at" links on breath and room noise. The stems now have a waveform beside their player, and a turn quieter than a fifth of its voice's loudest sound is left out of the voices, their seconds and their spans. The threshold applies only to a turn with a measured level; a turn with no level stays in.
 - `src/app/stems.py`: `SpeakerTurnOut.level` (a turn's loudest sample as a share of its voice's loudest sample over the file, 0 to 1, None when the voice's file is not built) from `turn_levels`, measured after the transaction ends; `_peaks_of_file` cache 8 to 32 files, so every voice of a long tape stays decoded.
 - `tests/integration/test_stems_ffmpeg.py`: `turn_levels` on a real FLAC, a loud second and a second at a tenth of it.
 - `tests/unit/test_stems.py`: the turns carry their levels once the speaker files are built.

@@ -418,7 +418,8 @@ function Voice({
         src={api.url(voice.url)}
         window={roam ? undefined : playWindow}
         mediaRef={audio}
-        onTimeChange={t => setAt(Math.floor(t * 4) / 4)}
+        // While a part window applies, the player reports time from the part's start; the playhead is whole-tape time.
+        onTimeChange={t => setAt(Math.floor(((roam || !playWindow ? 0 : playWindow.start) + t) * 4) / 4)}
       />
       {voice.person && <Status tone="info">{`Assigned to ${name ?? `person #${voice.person.identity_id}`}`}</Status>}
       {people.status === 'ready' ? (
@@ -469,18 +470,37 @@ function StemTrack({
 }) {
   const player = useRef<MediaElementState | null>(null)
   const [at, setAt] = useState(0)
+  // A window sends playback back to its start when it is played from outside it, so a waveform jump out of the part
+  // lifts the window first and seeks once that has rendered (the same rule as a voice's player).
+  const [roam, setRoam] = useState(false)
+  const pending = useRef<number | null>(null)
+  const windowStart = roam || !playWindow ? 0 : playWindow.start
+  const seekStem = (t: number) => {
+    if (!roam && playWindow && (t < playWindow.start || t > playWindow.end)) {
+      pending.current = t
+      setAt(t)
+      setRoam(true)
+      return
+    }
+    player.current?.seek(t)
+  }
+  useEffect(() => {
+    if (!roam || pending.current === null) return
+    player.current?.seek(pending.current)
+    pending.current = null
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roam])
   return (
     <div className="grid gap-2">
-      <MediaPlayer label={playLabel} kind="audio" src={api.url(stem.url)} window={playWindow} mediaRef={player} onTimeChange={setAt} />
-      <SoundWaveform
-        id={id}
-        stem={stem.name}
-        version={stem.url}
-        label={stem.label}
-        spans={[]}
-        time={at}
-        onSeek={t => player.current?.seek(t)}
+      <MediaPlayer
+        label={playLabel}
+        kind="audio"
+        src={api.url(stem.url)}
+        window={roam ? undefined : playWindow}
+        mediaRef={player}
+        onTimeChange={t => setAt(Math.floor((windowStart + t) * 4) / 4)}
       />
+      <SoundWaveform id={id} stem={stem.name} version={stem.url} label={stem.label} spans={[]} time={at} onSeek={seekStem} />
     </div>
   )
 }

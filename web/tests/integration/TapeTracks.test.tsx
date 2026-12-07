@@ -150,13 +150,25 @@ describe('audio tracks for a part of the tape', () => {
     const { user } = openApp('/sources/5?view=tracks')
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Part of the tape' }), 'video')
     expect(await screen.findByRole('slider', { name: 'Sound of Speech over the tape' })).toBeInTheDocument()
-    expect(screen.getByRole('slider', { name: 'Sound of Music over the tape' })).toBeInTheDocument()
+    expect(await screen.findByRole('slider', { name: 'Sound of Music over the tape' })).toBeInTheDocument()
     // The stem's waveform seeks that stem's own player, not the tape's.
     const player = (await screen.findByRole('group', { name: 'Play Speech in whole video' })).querySelector('audio')
     Object.defineProperty(player, 'readyState', { value: 4 })
     screen.getByRole('slider', { name: 'Sound of Speech over the tape' }).focus()
     await user.keyboard('{ArrowRight}')
     await waitFor(() => expect(player!.currentTime).toBeGreaterThan(0))
+  })
+
+  it('lets a stem waveform jump out of the chosen part, as a voice does', async () => {
+    mock.stems[5] = structuredClone(stems)
+    const { user } = openApp('/sources/5?view=tracks')
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Part of the tape' }), 'scene:0')
+    const player = (await screen.findByRole('group', { name: 'Play Speech in scene 1' })).querySelector('audio')
+    Object.defineProperty(player, 'readyState', { value: 4 })
+    // The end of the stem is well after scene 1: the window is lifted and the seek lands there, not at the part's end.
+    screen.getByRole('slider', { name: 'Sound of Speech over the tape' }).focus()
+    await user.keyboard('{End}')
+    await waitFor(() => expect(player!.currentTime).toBeGreaterThan(30))
   })
 
   it('opens at a level named in the URL, and plays that part on the tape', async () => {
