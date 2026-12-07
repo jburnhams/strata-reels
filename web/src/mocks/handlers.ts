@@ -761,7 +761,7 @@ export const handlers = [
       if (!project.sourceIds.includes(source.id)) return refused(`${source.name} is not in the project ${project.name}`)
       if (source.id !== 5) return notFound(`${source.name} has no scenes yet: a reel is cut from them`)
     } else if (!project.sourceIds.includes(5)) {
-      return refused(`no tape in ${project.name} has scenes yet: a reel is cut from them`)
+      return notFound(`no tape in ${project.name} has scenes yet: a reel is cut from them`)
     }
     const label = source?.name ?? 'Whole project'
     if (!(target_seconds > 0)) return refused(`a reel's length is above 0 seconds, not ${target_seconds}`)

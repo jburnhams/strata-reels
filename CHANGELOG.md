@@ -12,6 +12,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `web/src/screens/ReelsScreen.tsx`, `ReelScreen.tsx`, `web/src/mocks/handlers.ts`: "All N sources" choice, header scope (`reelScope`), preview source (`playerSource`), mock for a null source.
 - `tests/`, `web/tests/`: planner, reels, route, CLI, screen and logic tests.
 - `docs/overview.md` §6a, `docs/implementation-plan.md`: step 2 marked built.
+- Review fixes: the last tape cannot leave a project that has a reel across it (`projects.remove_source`); a whole-project proposal's key holds the tapes' order; the page's frame rate comes from the first tape with a usable one; locks on a tape with no scenes sort after every tape; the form drops a stale "All sources" (`tapeChoice`); the mock answers 404 as the API does.
 
 **Projects: collect several sources under a project (step 1 of 4; branch `claude/project-thread-omq9mc`).** Jonathan asked for projects so several tapes (or race files) are worked on together, and agreed the design in the thread: a source can be in several projects, no project kind yet, reels across tapes follow the project's order then tape time, and consent handling is unchanged. This step adds the collection and its screens and changes no analysis; reels across several sources, people and songs follow in their own PRs (`docs/overview.md` §6a).
 - `src/app/models.py`: `Project` and `ProjectSource` (new; a join table with the project's own order); `Reel.project_id` (new).

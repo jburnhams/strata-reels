@@ -32,7 +32,7 @@ import {
   reelScope,
   shownOf,
 } from '../../src/screens/ReelScreen'
-import { describeReels, parseLength } from '../../src/screens/ReelsScreen'
+import { describeReels, parseLength, tapeChoice } from '../../src/screens/ReelsScreen'
 import { describePicture, describeSources, followRuns, framesPerSecond } from '../../src/screens/SourcesScreen'
 import { describeDisk, describeSystem, homeDisk } from '../../src/screens/SystemScreen'
 import {
@@ -445,5 +445,15 @@ describe('playerSource', () => {
     expect(playerSource(tapes, 2, [{ source_id: 1 }])).toEqual({ id: 2 })
     expect(playerSource(tapes, null, [{ source_id: 1 }, { source_id: 2 }])).toEqual({ id: 1 })
     expect(playerSource(tapes, null, [])).toBeUndefined()
+  })
+})
+
+describe('tapeChoice', () => {
+  it('keeps All sources only while there is more than one tape', () => {
+    expect(tapeChoice('all', [{ id: 1 }, { id: 2 }])).toBe('all')
+    expect(tapeChoice('all', [{ id: 7 }])).toBe('7')
+    expect(tapeChoice('all', [])).toBe('')
+    expect(tapeChoice('', [{ id: 1 }, { id: 2 }])).toBe('1')
+    expect(tapeChoice('2', [{ id: 1 }, { id: 2 }])).toBe('2')
   })
 })

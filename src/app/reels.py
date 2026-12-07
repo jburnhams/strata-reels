@@ -219,7 +219,11 @@ def project_material(
     if not used:
         raise KeyError("none of the project's tapes has scenes yet: a reel is cut from them")
     # One tape keeps the form its revisions always had, so the same plan asked again finds its stored proposal.
-    return scenes_, (keys[str(used[0].id)] if not whole else {"sources": keys}), used
+    # A whole-project key holds the tapes' order too: a tape removed and added back moves last, and a stored proposal
+    # made in the old order must not be reused.
+    if whole:
+        return scenes_, {"sources": keys, "order": [t.id for t in used]}, used
+    return scenes_, keys[str(used[0].id)], used
 
 
 def _held(db: Session, reel: Reel) -> list[Override]:
@@ -280,7 +284,13 @@ def tapes_of(db: Session, reel: Reel) -> list[Source]:
 def _rate(db: Session, reel: Reel) -> mediatime.Rate:
     """The frame rate the page steps by: the first tape's (the clips of a reel across tapes of other rates play at their
     own; the page's frame step is the first's)."""
-    return shots.rate_of(tapes_of(db, reel)[0])
+    tapes = tapes_of(db, reel)
+    for tape in tapes[:-1]:
+        try:
+            return shots.rate_of(tape)
+        except ValueError:  # a tape with no usable rate has no scenes either, so it is not cut from
+            continue
+    return shots.rate_of(tapes[-1])
 
 
 def length(seconds: float | str | Fraction) -> Fraction:
@@ -397,7 +407,7 @@ def propose(
     if again is not None:
         db.commit()  # the reel's new length, if any
         return again
-    plan = planner.plan(found, goal, _rate(db, reel), [_constraint(o) for o in held], seed=seed)
+    plan = planner.plan(found, goal, shots.rate_of(used_tapes[0]), [_constraint(o) for o in held], seed=seed)
     by_id = {t.id: t for t in used_tapes}
 
     def from_tape(sid: int) -> Source:  # a lock can name a tape that has left the project

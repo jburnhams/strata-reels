@@ -104,13 +104,21 @@ def add_source(db: Session, project: Project, source: Source) -> bool:
 
 def remove_source(db: Session, project: Project, source: Source) -> None:
     """Take `source` out of `project`, closing the gap in its order. The source and its results stay, as in any other
-    project. ValueError while a reel of the project is cut from it, KeyError when it is not in the project."""
+    project. ValueError while a reel of the project is cut from it (or, for its last source, a reel across the project exists), KeyError when it is not in the project."""
     _lock(db, project)
     link = db.get(ProjectSource, (project.id, source.id))
     if link is None:
         raise KeyError(f"{source.name} is not in the project {project.name}")
     if db.scalars(select(Reel).where(Reel.project_id == project.id, Reel.source_id == source.id)).first() is not None:
         raise ValueError(f"{source.name} has a reel in {project.name}: take the reel away first")
+    # A reel across the project reads its tapes from the members: the last one cannot go while it exists (and the
+    # downgrade of its migration needs a member to give such a reel).
+    if db.scalar(select(func.count()).select_from(ProjectSource).where(ProjectSource.project_id == project.id)) == 1:
+        whole = db.scalars(select(Reel).where(Reel.project_id == project.id, Reel.source_id.is_(None))).first()
+        if whole is not None:
+            raise ValueError(
+                f"{project.name} has a reel across all its sources: take the reel away before its last source"
+            )
     db.delete(link)
     db.flush()
     left = db.scalars(

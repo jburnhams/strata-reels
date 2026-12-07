@@ -343,3 +343,23 @@ def test_the_routes_and_the_cli_make_a_reel_across_the_project(
     )  # another plan of that reel
     assert cli.main(["reel", "--project", str(pid), "--target", "0:20", "--new", "--accept"]) == 0
     assert len(client.get("/api/reels", params={"project": pid}).json()) == 2
+
+
+def test_the_last_tape_cannot_leave_a_project_with_a_reel_across_it_and_a_changed_order_is_replanned(
+    engine, tmp_path, tape_models
+):
+    a, b, pid = two_tapes(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        reel, first = reels.create(s, project, None, Fraction(30))
+        src_a, src_b = s.get(Source, a), s.get(Source, b)
+        assert src_a is not None
+        assert src_b is not None
+        projects.remove_source(s, project, src_a)  # one tape is left: the reel still reads
+        assert reels.reel_out(s, reel).source_name == "Whole project"
+        with pytest.raises(ValueError, match="reel across all its sources"):
+            projects.remove_source(s, project, src_b)
+        projects.add_source(s, project, src_a)  # back, now after b: the old proposal's order is not reused
+        again = reels.propose(s, reel, seed=0)
+        assert again.id != first.id
+        assert next(c["source_id"] for c in again.clips) == b

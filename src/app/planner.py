@@ -365,6 +365,6 @@ def plan(
             per_chapter[sc.chapter] = per_chapter.get(sc.chapter, 0) + 1
 
     place = {sc.source: sc.order for sc in scenes}  # a source with no scenes any more (a lock on it) goes last
-    clips.sort(key=lambda c: (place.get(c.source, len(place)), c.span.start, c.span.end))
+    clips.sort(key=lambda c: (place.get(c.source, 1 << 30), c.span.start, c.span.end))
     total = sum((c.span.duration for c in clips), Fraction(0))
     return Plan(tuple(clips), tuple(conflicts), total)
