@@ -418,12 +418,20 @@ export function loudTurns<T extends { start: number; end: number }>(
   const floor = top * share
   const per = peaks.seconds / n
   return turns.filter(t => {
-    const from = Math.min(n - 1, Math.max(0, Math.floor(t.start / per)))
-    const to = Math.min(n, Math.max(from + 1, Math.ceil(t.end / per)))
-    for (let i = from; i < to; i++) if (amp(i) >= floor) return true
+    // The slices whose middle lies inside the turn, so a slice that is mostly outside it does not count; a turn shorter
+    // than a slice takes the slice at its middle.
+    let from = Math.ceil(t.start / per - 0.5)
+    let to = Math.floor(t.end / per - 0.5)
+    if (to < from) from = to = Math.floor((t.start + t.end) / 2 / per)
+    from = Math.min(n - 1, Math.max(0, from))
+    to = Math.min(n - 1, Math.max(0, to))
+    for (let i = from; i <= to; i++) if (amp(i) >= floor) return true
     return false
   })
 }
+
+/** The slices a stem's peaks are drawn in: the server's most. */
+const STEM_PEAK_BUCKETS = 20_000
 
 /** One track over the whole tape: its sound drawn from the server's peaks of the stem, with the playhead, and a click
  *  seeking the track's own player (never the tape's). A voice also gets its loud turns as spans and as a list beneath the
@@ -452,7 +460,13 @@ function Track({
 }) {
   const load = useLoad({
     queryKey: keys.stemPeaks(id, stemKey, version),
-    queryFn: () => api.get('/api/sources/{source_id}/stems/peaks/{stem_key}', { path: { source_id: id, stem_key: stemKey } }),
+    // The finest the server draws (20000 slices: about half a second on a three-hour tape), so a turn is not judged by the
+    // loud speech of another voice in the same slice.
+    queryFn: () =>
+      api.get('/api/sources/{source_id}/stems/peaks/{stem_key}', {
+        path: { source_id: id, stem_key: stemKey },
+        query: { buckets: STEM_PEAK_BUCKETS },
+      }),
   })
   // Only the loud turns are spans and links: a turn in quiet bleed is not a place to play from.
   const loud = useMemo(() => (turns && load.status === 'ready' ? loudTurns(turns, load.data) : []), [turns, load])

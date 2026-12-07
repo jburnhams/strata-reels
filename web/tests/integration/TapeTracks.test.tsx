@@ -77,10 +77,13 @@ describe('audio tracks for a part of the tape', () => {
     openApp('/sources/5?view=tracks')
 
     // The waveform is the server's peaks of the voice's stem; its spans are the turns of that voice.
-    expect(await screen.findByRole('slider', { name: 'Sound of S1 over the tape' })).toBeInTheDocument()
-    const spans = within(screen.getAllByRole('list', { name: 'Spans' })[0]).getAllByRole('listitem')
-    expect(spans.length).toBeGreaterThan(0)
-    expect(spans[0]).toHaveTextContent('Speaks at')
+    expect(await screen.findByRole('slider', { name: 'Sound of S1 over the tape' }, { timeout: 8000 })).toBeInTheDocument()
+    // The turns are spans once the voice's peaks are read, and the spans' list is named on the waveform.
+    await waitFor(() => {
+      const spans = within(screen.getAllByRole('list', { name: 'Spans' })[0]).getAllByRole('listitem')
+      expect(spans.length).toBeGreaterThan(0)
+      expect(spans[0]).toHaveTextContent('Speaks at')
+    })
   })
 
   it("jumps a voice's own player to its turn, from its list, not the tape's", async () => {
@@ -113,10 +116,10 @@ describe('audio tracks for a part of the tape', () => {
     const player = (await screen.findByRole('group', { name: 'Play S1 in scene 1' })).querySelector('audio')
     Object.defineProperty(player, 'readyState', { value: 4 })
     // The turn is in the list, outside scene 1: the part's window would send the seek back to the scene's start.
-    await user.click(screen.getByRole('button', { name: /^Speaks at 1:40/ }))
+    await user.click(await screen.findByRole('button', { name: /^Speaks at 1:40/ }))
     await waitFor(() => expect(player!.currentTime).toBe(6000))
     // A second jump out of the part, once the window is gone, seeks too.
-    await user.click(screen.getByRole('button', { name: /^Speaks at 1:56/ }))
+    await user.click(await screen.findByRole('button', { name: /^Speaks at 1:56/ }))
     await waitFor(() => expect(player!.currentTime).toBe(7000))
   })
 
@@ -127,7 +130,7 @@ describe('audio tracks for a part of the tape', () => {
     expect(await screen.findByRole('slider', { name: 'Sound of Speech over the tape' }, { timeout: 8000 })).toBeInTheDocument()
     // Every waveform has its zoom controls, the stems and the voices as well as the tape's own sound.
     for (const name of ['Speech', 'Music', 'Sound effects', 'Residual', 'S1', 'S2']) {
-      expect(screen.getByRole('button', { name: `Zoom in Sound of ${name} over the tape` })).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: `Zoom in Sound of ${name} over the tape` })).toBeInTheDocument()
     }
   })
 
