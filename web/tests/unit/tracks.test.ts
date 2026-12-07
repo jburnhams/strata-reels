@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Chapter, Stems } from '../../src/api'
 import { tapeScenes } from '../../src/mocks/tape'
-import { trackLevels, tracksInSpan, turnSeconds } from '../../src/screens/TapeTracks'
+import { loudTurns, trackLevels, tracksInSpan, turnSeconds } from '../../src/screens/TapeTracks'
 
 const chapter = (index: number, title: string | null, named: string | null): Chapter => ({
   index,
@@ -92,5 +92,26 @@ describe('the voices in a span', () => {
     expect(first.voices[0].person?.name).toBe('Mum')
     expect(first.voices[1].person).toBeNull()
     expect(first.stems).toEqual(d.stems)
+  })
+})
+
+describe('loud turns', () => {
+  it("keeps the turns the server measured at a fifth of their voice's loudest moment, and drops the quiet bleed", () => {
+    const turns = [
+      { start: 10, end: 20, speaker: 'S1', level: 1 },
+      { start: 52, end: 58, speaker: 'S1', level: 0.05 }, // quiet bleed
+      { start: 45, end: 55, speaker: 'S1', level: 0.5 },
+    ]
+    expect(loudTurns(turns)).toEqual([turns[0], turns[2]])
+  })
+
+  it('keeps a turn the server could not measure, rather than dropping it', () => {
+    const turns = [{ start: 1, end: 2, speaker: 'S9', level: null }]
+    expect(loudTurns(turns)).toEqual(turns)
+  })
+
+  it('reads a turn exactly at the threshold as loud', () => {
+    expect(loudTurns([{ start: 1, end: 2, speaker: 'S1', level: 0.2 }])).toHaveLength(1)
+    expect(loudTurns([{ start: 1, end: 2, speaker: 'S1', level: 0.19 }])).toEqual([])
   })
 })

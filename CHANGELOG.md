@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Tracks tab: the loud-turn threshold is the server's measured level (PR #55 replaces #54's peak-based threshold)**
+#54 and #55 both put a waveform on each separated stem and kept quiet bleed out of the links. This keeps the stem waveforms and zoom controls from #54 and replaces its client-side threshold with the server's per-turn `level`, measured from the speaker file with `stems.turn_levels`. A turn under a fifth of its voice's loudest sound is left out of the voices, their seconds and their links; a turn with no level stays in. The waveform playheads now report whole-tape time while a part window applies.
+- `src/app/stems.py`: `turn_levels` measures a turn over the slices wholly inside it, so a neighbouring turn at a fractional boundary does not lift it.
+- `web/src/screens/TapeTracks.tsx`: `MIN_TURN_LEVEL` (0.2) and `loudTurns(turns)` replace `LOUD_TURN_SHARE` and the peak-based `loudTurns`; the screen filters the turns once for the voices, their seconds and their links; `Track` takes the loud turns as given.
+- `web/tests/unit/tracks.test.ts`: `loudTurns` on the server's levels: loud turns kept, quiet dropped, a missing level kept, the threshold inclusive.
+- Not done: the visual baselines for the Tracks tab are not regenerated; the first load of the stems page decodes each voice's file once (ffmpeg).
+
 **Tracks tab: a waveform for each separated stem, and quiet turns left out of the voices (branch `claude/project-thread-9fkoss`)**
 Jonathan saw a waveform on each speaker track but not on the separated stems, and saw "Speaks at" links on breath and room noise. The stems now have a waveform beside their player, and a turn quieter than a fifth of its voice's loudest sound is left out of the voices, their seconds and their spans. The threshold applies only to a turn with a measured level; a turn with no level stays in.
 - `src/app/stems.py`: `SpeakerTurnOut.level` (a turn's loudest sample as a share of its voice's loudest sample over the file, 0 to 1, None when the voice's file is not built) from `turn_levels`, measured after the transaction ends; `_peaks_of_file` cache 8 to 32 files, so every voice of a long tape stays decoded.
@@ -13,6 +20,11 @@ Jonathan saw a waveform on each speaker track but not on the separated stems, an
 - `web/src/mocks/handlers.ts`, `web/tests/**`: mock turns carry `level`; tests for the quiet turn left out and for each stem's waveform.
 - `web/openapi.json`, `web/src/api.generated.ts`: `SpeakerTurnOut.level`.
 - Not done: the visual baselines for the Tracks tab are not regenerated here; if the visual check reports the Tracks shots, they need reviewing and updating through `update-visual-baselines`. The first load of the stems page now decodes each voice's file once (ffmpeg), so it is slower until the cache is warm. The threshold of 0.2 is a first guess, set in `MIN_TURN_LEVEL`; tune it on real tapes.
+**Tracks tab: each separated stem gets a waveform, and quiet turns are no longer links.** Jonathan saw the waveform and zoom controls on the speaker tracks but not on the separated stems, and false "Speaks at" links in quiet bleed. A turn now counts only where the track is loud: its loudest slice reaches 20% of the track's loudest slice (about -14 dB).
+- `web/src/screens/TapeTracks.tsx`: `Track` (new) is one track over the whole tape: its peaks as a `Waveform`, its own player, and the seek between them (moved out of `Voice`, which keeps the person assignment). A voice passes its turns and gets spans and a list of only the loud ones; a stem passes none. The separated stems now render `Track` for each of `speech`, `music`, `sfx` and `residual`, with the stem's own peaks (the server already reads any stem key). `loudTurns` (new) is the filter, `LOUD_TURN_SHARE` (new) its share.
+- Review fixes on the same PR: a stem's peaks are read at the server's finest, 20000 slices (about half a second on a three-hour tape, was 2000 slices of 5.4 seconds), and a turn counts by the slices whose middle lies inside it, so a loud slice that is mostly outside the turn does not qualify it. A turn shorter than a slice takes the slice at its middle. A turn that is quieter than a slice's half-second is still judged by that slice, so sub-half-second bleed is not fully excluded.
+- `web/tests/unit/tracks.test.ts`: `loudTurns` keeps a loud turn and a turn that reaches a loud slice, drops quiet bleed, reads the lowest sample too, and gives nothing for silence or missing peaks.
+- `web/tests/integration/TapeTracks.test.tsx`: the stems each have a waveform with its zoom controls; the links tests give the stems a steady loud level (`loudPeaks`), since the tape's own peaks are quiet at the test's turns.
 
 ## 2026-12-05 (strata-react 2.3.5)
 
