@@ -11,8 +11,8 @@ export function NotFoundScreen() {
       <EmptyState
         title={`There is nothing at ${pathname}`}
         action={
-          <ButtonLink to="/sources" variant="default">
-            Go to sources
+          <ButtonLink to="/projects" variant="default">
+            Go to projects
           </ButtonLink>
         }
       >

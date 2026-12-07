@@ -2183,6 +2183,110 @@
     "title": "Progress",
     "type": "object"
    },
+   "ProjectDetail": {
+    "description": "A project with its sources, in the order it plays them.",
+    "properties": {
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "members": {
+      "items": {
+       "$ref": "#/components/schemas/Described"
+      },
+      "title": "Members",
+      "type": "array"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "reels": {
+      "title": "Reels",
+      "type": "integer"
+     },
+     "sources": {
+      "title": "Sources",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "created",
+     "sources",
+     "reels",
+     "members"
+    ],
+    "title": "ProjectDetail",
+    "type": "object"
+   },
+   "ProjectIn": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "ProjectIn",
+    "type": "object"
+   },
+   "ProjectOut": {
+    "description": "A project in the list.",
+    "properties": {
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "reels": {
+      "title": "Reels",
+      "type": "integer"
+     },
+     "sources": {
+      "title": "Sources",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "created",
+     "sources",
+     "reels"
+    ],
+    "title": "ProjectOut",
+    "type": "object"
+   },
+   "ProjectSourceIn": {
+    "properties": {
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "source_id"
+    ],
+    "title": "ProjectSourceIn",
+    "type": "object"
+   },
    "ReelDetail": {
     "properties": {
      "clips": {
@@ -2256,6 +2360,10 @@
       "title": "Open",
       "type": "array"
      },
+     "project_id": {
+      "title": "Project Id",
+      "type": "integer"
+     },
      "proposals": {
       "description": "proposals that can still be accepted",
       "title": "Proposals",
@@ -2276,6 +2384,7 @@
     },
     "required": [
      "id",
+     "project_id",
      "source_id",
      "source_name",
      "name",
@@ -2306,6 +2415,10 @@
       ],
       "title": "Name"
      },
+     "project_id": {
+      "title": "Project Id",
+      "type": "integer"
+     },
      "source_id": {
       "title": "Source Id",
       "type": "integer"
@@ -2316,6 +2429,7 @@
      }
     },
     "required": [
+     "project_id",
      "source_id",
      "target_seconds"
     ],
@@ -2371,6 +2485,10 @@
       "title": "Name",
       "type": "string"
      },
+     "project_id": {
+      "title": "Project Id",
+      "type": "integer"
+     },
      "proposals": {
       "description": "proposals that can still be accepted",
       "title": "Proposals",
@@ -2391,6 +2509,7 @@
     },
     "required": [
      "id",
+     "project_id",
      "source_id",
      "source_name",
      "name",
@@ -3120,10 +3239,22 @@
     "type": "object"
    },
    "SourceIn": {
+    "description": "Footage to add, to a project (the Library when none is named).",
     "properties": {
      "path": {
       "title": "Path",
       "type": "string"
+     },
+     "project_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Project Id"
      }
     },
     "required": [
@@ -4711,6 +4842,247 @@
     "summary": "Post Regenerate Pack Slot"
    }
   },
+  "/api/projects": {
+   "get": {
+    "operationId": "get_projects_api_projects_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ProjectOut"
+         },
+         "title": "Response Get Projects Api Projects Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Projects"
+   },
+   "post": {
+    "operationId": "post_project_api_projects_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProjectIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Project"
+   }
+  },
+  "/api/projects/{project_id}": {
+   "get": {
+    "operationId": "get_project_api_projects__project_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Project"
+   },
+   "put": {
+    "operationId": "put_project_api_projects__project_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProjectIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Project"
+   }
+  },
+  "/api/projects/{project_id}/sources": {
+   "post": {
+    "operationId": "post_project_source_api_projects__project_id__sources_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProjectSourceIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Project Source"
+   }
+  },
+  "/api/projects/{project_id}/sources/{source_id}": {
+   "delete": {
+    "operationId": "delete_project_source_api_projects__project_id__sources__source_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Project Source"
+   }
+  },
   "/api/reels": {
    "get": {
     "operationId": "get_reels_api_reels_get",
@@ -4729,6 +5101,22 @@
         }
        ],
        "title": "Source"
+      }
+     },
+     {
+      "in": "query",
+      "name": "project",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Project"
       }
      }
     ],

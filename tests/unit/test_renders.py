@@ -11,7 +11,7 @@ from probes import TAPE, answer
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from app import chapters, cli, describe, jobs, reels, renders, scenes, settings, shots, sources, speech
+from app import chapters, cli, describe, jobs, projects, reels, renders, scenes, settings, shots, sources, speech
 from app.models import Render, Revision, Source
 
 
@@ -26,6 +26,7 @@ def analysed(engine: Engine, tmp_path) -> int:
     f.write_bytes(b"tape.mkv" * 500)
     with Session(engine, expire_on_commit=False) as s:
         source, _ = sources.add(s, str(f), probe=answer(TAPE))
+        projects.add_source(s, projects.library(s), source)
         source.sha256 = (b"tape.mkv".hex() * 64)[:64]
         s.commit()
         shots.detect(s, source)
@@ -42,7 +43,7 @@ def _reel(engine: Engine, tmp_path) -> tuple[int, int, int]:
     with Session(engine) as s:
         src = s.get(Source, sid)
         assert src is not None
-        reel, rev = reels.create(s, src, Fraction(12))
+        reel, rev = reels.create(s, projects.library(s), src, Fraction(12))
         return sid, reel.id, rev.id
 
 

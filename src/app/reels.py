@@ -36,7 +36,7 @@ from strata_python.tasks import Conflict
 from strata_python.workflow import request_key
 
 from app import chapters, describe, overrides, planner, scenes, shots, speech
-from app.models import Override, Reel, Revision, Source
+from app.models import Override, Project, ProjectSource, Reel, Revision, Source
 
 PLANNER = "planner"  # the author of a revision the planner made
 KINDS: tuple[planner.Kind, ...] = ("pin", "ban", "lock")
@@ -117,6 +117,7 @@ class ReelOut(ApiModel):
     """A reel in the list: its current revision's length and clip count (None before one is accepted)."""
 
     id: int
+    project_id: int
     source_id: int
     source_name: str
     name: str
@@ -245,17 +246,23 @@ def length(seconds: float | str | Fraction) -> Fraction:
 
 
 def create(
-    db: Session, source: Source, target: Fraction, *, name: str | None = None, author: str = PLANNER
+    db: Session, project: Project, source: Source, target: Fraction, *, name: str | None = None, author: str = PLANNER
 ) -> tuple[Reel, Revision]:
-    """A new reel of `source` and its first proposal. KeyError before the tape's scenes are grouped (nothing is
-    stored then); ValueError for a length that is not above 0 or a name that is empty or too long."""
+    """A new reel of `source` in `project` and its first proposal. KeyError before the tape's scenes are grouped
+    (nothing is stored then); ValueError for a length that is not above 0, a name that is empty or too long, or a
+    source that is not in the project."""
+    db.execute(
+        select(Project.id).where(Project.id == project.id).with_for_update()
+    )  # as projects._lock: not while its source is removed
+    if db.get(ProjectSource, (project.id, source.id)) is None:
+        raise ValueError(f"{source.name} is not in the project {project.name}")
     if target <= 0:
         raise ValueError(f"a reel's length is above 0 seconds, not {planner.clock(target)}")
     material(db, source)  # refuse before a reel with nothing to cut from is stored
     named = " ".join((name or f"{source.name}, {planner.clock(target)}").split())
     if not named or len(named) > NAME_CHARS:
         raise ValueError(f"a reel's name is 1 to {NAME_CHARS} characters")
-    reel = Reel(source_id=source.id, name=named, target=mediatime.text(target))
+    reel = Reel(project_id=project.id, source_id=source.id, name=named, target=mediatime.text(target))
     db.add(reel)
     db.flush()
     return reel, propose(db, reel, author=author)
@@ -268,8 +275,10 @@ def get(db: Session, reel_id: int) -> Reel:
     return found
 
 
-def all_reels(db: Session, source: Source | None = None) -> list[Reel]:
+def all_reels(db: Session, source: Source | None = None, project: Project | None = None) -> list[Reel]:
     q = select(Reel).order_by(Reel.id)
+    if project is not None:
+        q = q.where(Reel.project_id == project.id)
     if source is not None:
         q = q.where(Reel.source_id == source.id)
     return list(db.scalars(q))
@@ -499,6 +508,7 @@ def _summary(db: Session, reel: Reel, head: Revision | None) -> dict[str, Any]:
     source = _source(db, reel)
     return {
         "id": reel.id,
+        "project_id": reel.project_id,
         "source_id": reel.source_id,
         "source_name": source.name,
         "name": reel.name,

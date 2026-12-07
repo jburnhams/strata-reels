@@ -10,9 +10,9 @@ import { mock, server } from '../utils/server'
 
 describe('a tape', () => {
   it('opens from the sources list and answers with how many scenes and what is still to check', async () => {
-    const { user, router } = openApp('/')
+    const { user, router } = openApp('/projects/1')
     await user.click(await screen.findByRole('link', { name: 'christmas-1996.mkv' }))
-    expect(router.state.location.pathname).toBe('/sources/5')
+    expect(router.state.location.pathname).toBe('/projects/1/sources/5')
     expect(await screen.findByRole('heading', { level: 1, name: 'christmas-1996.mkv' })).toBeInTheDocument()
     expect(screen.getByText(/^3\schapters of 6\sscenes over 2:59:48; 1\sscene not described yet; 2 starts to check\.$/)).toBeInTheDocument()
   })

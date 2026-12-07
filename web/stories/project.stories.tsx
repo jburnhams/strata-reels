@@ -1,0 +1,23 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { addFails, projectEmpty, projectError, projectLoading } from '../src/mocks/handlers'
+import { AppAt } from './app-at'
+
+// A project's Sources tab: the Library, which holds the fixtures' five tapes.
+
+const meta = {
+  title: 'Screens/Project',
+  render: () => <AppAt route="/projects/1" />,
+  tags: ['visual-wide'],
+} satisfies Meta
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Ready: Story = {}
+/** Sorted longest first, from the URL (?sort=length.desc). */
+export const SortedByLength: Story = { render: () => <AppAt route="/projects/1?sort=length.desc" /> }
+export const Loading: Story = { beforeEach: ({ msw }) => msw.use(projectLoading) }
+export const Empty: Story = { beforeEach: ({ msw }) => msw.use(projectEmpty) }
+export const ServerError: Story = { beforeEach: ({ msw }) => msw.use(projectError) }
+/** Adding fails; enter a path and press Add to see it. */
+export const AddingFails: Story = { beforeEach: ({ msw }) => msw.use(addFails), tags: ['no-visual'] }
+export const Phone: Story = { tags: ['visual-phone'] }

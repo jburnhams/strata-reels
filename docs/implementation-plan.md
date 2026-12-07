@@ -17,6 +17,15 @@ Goal: one digitised VHS tape becomes a list of scenes a person can browse and an
 
 Done when: a real tape goes through all seven steps on the GPU machine, the reel is watchable without manual fixes beyond overrides, and the time model's round-trip tests pass (source to timeline to source, frame-exact on 25 fps interlaced PAL).
 
+## Projects (agreed 2026-12-07, design in overview §6a)
+
+Collect several sources under a project, so a reel, the people and the songs can span tapes. Each step is its own PR.
+
+1. **Projects and their screens.** *(Built 2026-12-07: the `projects` and `project_sources` tables and the Library migration, `projects.py`, `/api/projects`, `./app projects`, reels made in a project, the Projects and project screens.)*
+2. **A reel across several sources of a project**: the planner reads every source's scenes; the chapter's worth falls across the project; order is the project's source order, then tape time.
+3. **People across tapes**: names suggested from the project's other tapes; a project People tab from the per-tape casts.
+4. **Songs across tapes**: a project Songs tab merging by recognised track id.
+
 ## Later (order to be agreed)
 
 - **R2: people.** *(Started 2026-11-27, at Jonathan's ask, once strata-models had face tracking and recognition: the stages `face_tracks` (strata-models' `face-tracks` through each shot), `store_faces` (the tracks' best stills kept in its face store under this app and the tape's tag, opt-in, so other apps' searches do not see them), the gate `name_people` (the person names the tracks a group at a time on the tape page's People tab, from the face store's grouping and suggestion; it approves itself when nothing is left, or the person skips the rest) and `cast` (who is in each scene, and where on the picture); the describer's preset `scene-describe-v3` is told the cast per frame and answers who does what. Still to do: deleting a person's face data and withdrawing consent (the face store's identities, and the results that used them), "every scene with Grandma" as a pin, a look at a real tape.)* Who is in each scene, from strata-models' face recognition (identities live there, shared with the other apps, not here); "every scene with Grandma" as a pin. Recognition is opt-in per project, with a way to delete a person's face data and to withdraw consent, which invalidates the results that used it (spec S2, §6, risk register).

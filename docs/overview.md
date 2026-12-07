@@ -63,9 +63,21 @@ Built in R1 step 1b: `Source.sha256` and the `hash` job, `Result` (`results.py`)
 
 The edit model is ours (rows above), with OpenTimelineIO as an export, not the store: the spec's open decision 1, taken for R1 because provenance and overrides need fields OTIO does not have; OTIO's round-trip loss is reported when export is built.
 
+## 6a. Projects
+
+Decided with Jonathan, 2026-12-07: a **project** collects sources worked on together (several VHS tapes, a race's files), so the app is no longer one list of tapes and one list of reels.
+
+- **What a project owns**: which sources are in it and in what order (`project_sources`, a join table: a source can be in several projects, and its position is the project's own), and the reels made from them (`reels.project_id`). A project has a name and nothing else; there is no "kind" until 360 sources exist (R3).
+- **What it does not own**: anything the per-source pipeline found. Results, overrides, stages and jobs stay on the source, so a tape in two projects is analysed once and both see the same results. Projects are a layer above the pipeline, not a second pipeline.
+- **The Library**: footage added without naming a project goes to a project called Library. The migration made it from everything that existed, in source order, and gave every reel its project; no result was rewritten or run again, and the face store's per-tape tags are unchanged.
+- **Order across tapes**: a reel across several sources follows the project's order, then tape time. A chronological mode waits until capture dates are reliable on tapes.
+- **Consent and deletion** stay as they are, per tape tag; nothing is offered per project.
+- **Built (step 1)**: `projects.py`, the routes under `/api/projects`, `./app projects`, `./app add --project`, reels made in a project (`reels.create(db, project, source, ...)`, `GET /api/reels?project=`), and the screens: Projects (`/projects`), a project (`/projects/<id>`, tabs Sources and Reels in `?tab=`), and the tape and reel pages under it (`/projects/<id>/sources/<id>`, `/projects/<id>/reels/<id>`; the older `/sources/<id>` and `/reels/<id>` still open them).
+- **Still to do, in this order**: (2) a reel cut across several sources of its project (the planner reads every source's scenes, a chapter's worth falls as it is used across the whole project, and `Reel.source_id` stops being a single tape); (3) people across tapes (names pre-suggested from the project's other tapes, a project People tab built from the per-tape casts at read time, no new table at first); (4) songs (a project Songs tab merging by recognised track id, with where each is heard). Overrides get a `project` scope between "source" and "all" when step 2 needs it.
+
 ## 7. The app skeleton
 
-The repository was made from [python-app-template](https://github.com/jburnhams/python-app-template): a FastAPI server and CLI in `src/app/` on strata-python, and a React app in `web/` on strata-react that builds into `src/app/server/static/`. The template's sample (greetings, a paged log, sample settings) was left out; the screens are Sources, System and Settings (appearance only). Conventions are in [AGENTS.md](../AGENTS.md).
+The repository was made from [python-app-template](https://github.com/jburnhams/python-app-template): a FastAPI server and CLI in `src/app/` on strata-python, and a React app in `web/` on strata-react that builds into `src/app/server/static/`. The template's sample (greetings, a paged log, sample settings) was left out; the screens are Projects (each with its sources and reels), Jobs, System and Settings (appearance only). Conventions are in [AGENTS.md](../AGENTS.md).
 
 ## 8. Principles kept from the template
 
