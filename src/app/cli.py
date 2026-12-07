@@ -238,7 +238,7 @@ def cmd_reel(args: argparse.Namespace) -> int:
             target = None if args.target is None else reels.length(args.target)
             known = reels.all_reels(s, source, None if args.project is None else projects.get(s, args.project))
             where = projects.projects_of(s, source) if args.project is None else [projects.get(s, args.project)]
-            if len(where) != 1 and (args.new or not known):
+            if len(where) != 1:
                 raise ValueError(
                     f"{source.name} is in {len(where)} projects: choose one with --project (./app projects lists them)"
                 )

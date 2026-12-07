@@ -22,7 +22,7 @@ import { TapeScreen } from './screens/TapeScreen'
 
 function ToProjects() {
   const { search } = useLocation()
-  return <Navigate to={{ pathname: 'projects', search }} replace />
+  return <Navigate to={{ pathname: '/projects', search }} replace />
 }
 
 export const routes: RouteObject[] = [

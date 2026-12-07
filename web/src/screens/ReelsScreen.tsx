@@ -119,6 +119,8 @@ export function MakeReel({ project }: { project: ProjectDetail }) {
         json: { project_id: project.id, source_id: Number(tape), target_seconds: parseLength(length) as number },
       })
       await queryClient.invalidateQueries({ queryKey: keys.reels })
+      await queryClient.invalidateQueries({ queryKey: keys.projects })
+      await queryClient.invalidateQueries({ queryKey: keys.project(project.id) })
       await navigate(`/projects/${project.id}/reels/${reel.id}`)
     },
     {

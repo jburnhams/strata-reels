@@ -277,7 +277,7 @@ export const handlers = [
   http.post(at(paths.projects), async ({ request }) => {
     const { name } = (await request.json()) as { name: string }
     const named = name.split(/\s+/).filter(Boolean).join(' ')
-    if (!named) return refused("a project's name is 1 to 200 characters")
+    if (!named || named.length > 200) return refused("a project's name is 1 to 200 characters")
     if (mock.projects.some(p => p.name === named)) return refused(`there is already a project called ${named}`)
     const made = { id: Math.max(0, ...mock.projects.map(p => p.id)) + 1, name: named, created: '2026-12-07T09:00:00Z', sourceIds: [] }
     mock.projects = [...mock.projects, made]
@@ -752,9 +752,11 @@ export const handlers = [
       target_seconds: number
       name?: string
     }
-    if (!projectOf(project_id)) return noProject(project_id)
+    const project = projectOf(project_id)
+    if (!project) return noProject(project_id)
     const source = sourceOf(source_id)
     if (!source) return notFound(`there is no source ${source_id}`)
+    if (!project.sourceIds.includes(source.id)) return refused(`${source.name} is not in the project ${project.name}`)
     if (source.id !== 5) return notFound(`${source.name} has no scenes yet: a reel is cut from them`)
     if (!(target_seconds > 0)) return refused(`a reel's length is above 0 seconds, not ${target_seconds}`)
     const id = Math.max(0, ...mock.reels.map(r => r.id)) + 1

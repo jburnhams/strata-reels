@@ -15,6 +15,15 @@ describe('the app frame', () => {
     expect(within(menu).getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
   })
 
+  it('sends the older list links to the projects list', async () => {
+    for (const path of ['/sources?sort=length.desc', '/reels']) {
+      const { router, unmount } = openApp(path)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Projects' })).toBeInTheDocument()
+      expect(router.state.location.pathname).toBe('/projects')
+      unmount()
+    }
+  })
+
   it('says when a path has no screen, with the way back', async () => {
     const { user, router } = openApp('/old/bookmark')
     expect(screen.getByRole('heading', { level: 1, name: 'No such page' })).toBeInTheDocument()

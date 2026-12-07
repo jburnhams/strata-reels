@@ -6,6 +6,7 @@ From strata-python: GET /api/health, GET and PUT /api/settings, GET /api/system,
 error answers ({detail, payload}) and the web app's pages. This app's own routes:
 
     GET /api/sources                  every source, oldest first
+    POST /api/reels {project_id, source_id, target_seconds, name?}   a reel of a source in the project (400 when it is not)
     POST /api/sources {path, project_id?}  add footage (to the Library without a project): 201 when new, 200 when it is already a source, 400 when it cannot be one;
                                       its tape's analysis is queued (`jobs.TAPE`, one job
                                       that runs every stage not yet done)

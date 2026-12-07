@@ -127,3 +127,14 @@ def test_the_migration_puts_what_existed_into_a_library_and_gives_each_reel_its_
     migrations.upgrade(empty, db.PROJECT.migrations_dir, Base.metadata)
     with Session(empty) as s:
         assert projects.all_projects(s) == []
+
+
+def test_a_reel_from_the_cli_needs_the_project_when_the_source_is_in_several(engine, tmp_path, capsys):
+    with Session(engine) as s:
+        a = tape(s, tmp_path, "a.mkv")
+        for name in ("One", "Two"):
+            projects.add_source(s, projects.create(s, name), a)
+        sid = a.id
+        s.commit()
+    assert cli.main(["reel", str(sid)]) == 1
+    assert "in 2 projects" in capsys.readouterr().err

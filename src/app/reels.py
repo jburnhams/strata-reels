@@ -251,6 +251,9 @@ def create(
     """A new reel of `source` in `project` and its first proposal. KeyError before the tape's scenes are grouped
     (nothing is stored then); ValueError for a length that is not above 0, a name that is empty or too long, or a
     source that is not in the project."""
+    db.execute(
+        select(Project.id).where(Project.id == project.id).with_for_update()
+    )  # as projects._lock: not while its source is removed
     if db.get(ProjectSource, (project.id, source.id)) is None:
         raise ValueError(f"{source.name} is not in the project {project.name}")
     if target <= 0:

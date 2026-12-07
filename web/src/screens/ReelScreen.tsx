@@ -133,7 +133,7 @@ export function ReelScreen() {
             Every proposal was rejected. Plan another version with <code className="font-mono">./app reel {id}</code>, or make a new reel on
             the{' '}
             <TextLink to={load.status === 'ready' ? `/projects/${load.data.project_id}?tab=reels` : '/projects'}>
-              project\u2019s Reels tab
+              project’s Reels tab
             </TextLink>
             .
           </EmptyState>

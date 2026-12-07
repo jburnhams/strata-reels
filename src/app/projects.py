@@ -84,8 +84,16 @@ def rename(db: Session, project: Project, name: str) -> Project:
     return project
 
 
+def _lock(db: Session, project: Project) -> None:
+    """Hold the project's row until the transaction ends, so adding, removing and making a reel in it happen one at a
+    time: two additions cannot take the same position, and a reel cannot be made from a source being removed. A no-op
+    on SQLite, which writes one at a time anyway."""
+    db.execute(select(Project.id).where(Project.id == project.id).with_for_update())
+
+
 def add_source(db: Session, project: Project, source: Source) -> bool:
     """Put `source` in `project`, last in its order; False when it was already there."""
+    _lock(db, project)
     if db.get(ProjectSource, (project.id, source.id)) is not None:
         return False
     last = db.scalar(select(func.max(ProjectSource.position)).where(ProjectSource.project_id == project.id)) or 0
@@ -97,6 +105,7 @@ def add_source(db: Session, project: Project, source: Source) -> bool:
 def remove_source(db: Session, project: Project, source: Source) -> None:
     """Take `source` out of `project`, closing the gap in its order. The source and its results stay, as in any other
     project. ValueError while a reel of the project is cut from it, KeyError when it is not in the project."""
+    _lock(db, project)
     link = db.get(ProjectSource, (project.id, source.id))
     if link is None:
         raise KeyError(f"{source.name} is not in the project {project.name}")
