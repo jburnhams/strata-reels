@@ -62,6 +62,14 @@ export function trackLevels(scenes: Scene[], chapters: Chapter[] | null, duratio
   return levels
 }
 
+/** A turn quieter than this share of its voice's loudest moment is breath or room noise, not speech to jump to. */
+export const MIN_TURN_LEVEL = 0.2
+
+/** The turns loud enough to show. A turn with no level (its voice could not be measured) is kept. */
+export function loudTurns<T extends { level: number | null }>(turns: readonly T[]): T[] {
+  return turns.filter(t => t.level === null || t.level >= MIN_TURN_LEVEL)
+}
+
 /** The seconds of `speaker`'s turns inside `[start, end]`. */
 export function turnSeconds(
   turns: readonly { start: number; end: number; speaker: string }[],
@@ -148,7 +156,9 @@ function TracksBody({
   const levels = useMemo(() => trackLevels(scenes, chapters, duration), [scenes, chapters, duration])
   const chosen = levels.find(l => l.key === params.get('track')) ?? levels[0]
   const groups = [...new Set(levels.map(l => l.group))]
-  const { stems, voices } = tracksInSpan(d, chosen.start, chosen.end)
+  // Quiet turns are left out everywhere: the voices' seconds, their waveform spans and the "Speaks at" list.
+  const turns = useMemo(() => loudTurns(d.turns), [d.turns])
+  const { stems, voices } = tracksInSpan({ ...d, turns }, chosen.start, chosen.end)
   const separate = useAsyncAction(async () => {
     onFresh(await api.post('/api/sources/{source_id}/stems/separate', { path: { source_id: id } }))
   })
@@ -238,12 +248,12 @@ function TracksBody({
                       <span className="type-body-sm tabular-nums text-muted-foreground">{stem.level_db.toFixed(1)} dB</span>
                     )}
                   </div>
-                  <MediaPlayer
+                  <StemTrack
                     key={`${stem.url}-${chosen.key}`}
-                    label={`Play ${stem.label} in ${chosen.label.toLowerCase()}`}
-                    kind="audio"
-                    src={api.url(stem.url)}
-                    window={playWindow}
+                    id={id}
+                    stem={stem}
+                    playLabel={`Play ${stem.label} in ${chosen.label.toLowerCase()}`}
+                    playWindow={playWindow}
                   />
                 </div>
               ))}
@@ -296,7 +306,7 @@ function TracksBody({
                   chosen={chosen}
                   speakerStemsKey={d.speaker_stems_key}
                   playWindow={playWindow}
-                  turns={d.turns}
+                  turns={turns}
                   onFresh={onFresh}
                 />
               ))}
@@ -444,8 +454,39 @@ function Voice({
   )
 }
 
+/** One separated stem's player, with its sound over the whole tape beneath it: the waveform's playhead is this player's
+ *  time, and a click on the waveform seeks this player only. */
+function StemTrack({
+  id,
+  stem,
+  playLabel,
+  playWindow,
+}: {
+  id: number
+  stem: Stems['stems'][number]
+  playLabel: string
+  playWindow: { start: number; end: number } | undefined
+}) {
+  const player = useRef<MediaElementState | null>(null)
+  const [at, setAt] = useState(0)
+  return (
+    <div className="grid gap-2">
+      <MediaPlayer label={playLabel} kind="audio" src={api.url(stem.url)} window={playWindow} mediaRef={player} onTimeChange={setAt} />
+      <SoundWaveform
+        id={id}
+        stem={stem.name}
+        version={stem.url}
+        label={stem.label}
+        spans={[]}
+        time={at}
+        onSeek={t => player.current?.seek(t)}
+      />
+    </div>
+  )
+}
+
 /** One voice's sound over the whole tape, drawn from the server's peaks of its stem, with its speaking as spans and the
- *  voice's playhead; a click seeks the voice's player. Peaks are read once per voice (the server caches the decode). */
+ *  voice's playhead; a click seeks the voice's player. */
 function VoiceWaveform({
   id,
   speaker,
@@ -463,9 +504,31 @@ function VoiceWaveform({
   time: number
   onSeek: (t: number, play?: boolean) => void
 }) {
+  return <SoundWaveform id={id} stem={`speaker:${speaker}`} version={version} label={label} spans={spans} time={time} onSeek={onSeek} />
+}
+
+/** A stem's sound over the whole tape, drawn from the server's peaks of that stem (`stem` is its key: `speech`,
+ *  `speaker:S1`, ...). Peaks are read once per stem (the server caches the decode). */
+function SoundWaveform({
+  id,
+  stem,
+  version,
+  label,
+  spans,
+  time,
+  onSeek,
+}: {
+  id: number
+  stem: string
+  version: string | null
+  label: string
+  spans: WaveformSpan[]
+  time: number
+  onSeek: (t: number, play?: boolean) => void
+}) {
   const load = useLoad({
-    queryKey: keys.stemPeaks(id, speaker, version),
-    queryFn: () => api.get('/api/sources/{source_id}/stems/peaks/{stem_key}', { path: { source_id: id, stem_key: `speaker:${speaker}` } }),
+    queryKey: keys.stemPeaks(id, stem, version),
+    queryFn: () => api.get('/api/sources/{source_id}/stems/peaks/{stem_key}', { path: { source_id: id, stem_key: stem } }),
   })
   return (
     <DataView

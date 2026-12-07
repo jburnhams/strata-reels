@@ -455,8 +455,8 @@ def test_stems_jobs_and_http_api(client, tmp_path, monkeypatch):
 
     marked = client.get(f"/api/sources/{sid}/stems").json()
     assert marked["turns"] == [
-        {"start": 0.0, "end": 1.0, "speaker": "S1"},
-        {"start": 1.0, "end": 2.0, "speaker": "S2"},
+        {"start": 0.0, "end": 1.0, "speaker": "S1", "level": None},
+        {"start": 1.0, "end": 2.0, "speaker": "S2", "level": None},
     ]
     assert marked["turns_stale"] is False
 
@@ -470,7 +470,11 @@ def test_stems_jobs_and_http_api(client, tmp_path, monkeypatch):
     body2 = client.get(f"/api/sources/{sid}/stems").json()
     assert body2["speakers_ready"] is True
     assert [t["name"] for t in body2["speaker_tracks"]] == ["speaker:S1", "speaker:S2"]
-    assert body2["turns"] == marked["turns"]
+    # The turns are the same; now each has a level measured from the built speaker files (a share, 0 to 1).
+    assert [(t["start"], t["end"], t["speaker"]) for t in body2["turns"]] == [
+        (t["start"], t["end"], t["speaker"]) for t in marked["turns"]
+    ]
+    assert all(0.0 <= t["level"] <= 1.0 for t in body2["turns"])
     assert body2["turns_stale"] is False
     assert client.get(f"/api/sources/{sid}/stems/file/speaker:S1").status_code == 200
 

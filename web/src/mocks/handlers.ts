@@ -241,7 +241,7 @@ const speakersOf = (id: number): Speakers => mock.speakers[id] ?? (id === tapeId
 const stemTurns = (id: number) =>
   speakersOf(id)
     .marks.filter(t => t.speaker !== '?')
-    .map(t => ({ start: t.start, end: t.end, speaker: t.speaker }))
+    .map(t => ({ start: t.start, end: t.end, speaker: t.speaker, level: 1 }))
 const revealed = (request: Request) => new URL(request.url).searchParams.get('reveal') === 'true'
 const subjectId = (subject: unknown) => Number(/^source:(\d+)$/.exec(decodeURIComponent(String(subject)))?.[1] ?? Number.NaN)
 

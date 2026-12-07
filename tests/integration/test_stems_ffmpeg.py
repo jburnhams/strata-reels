@@ -69,3 +69,22 @@ def test_stem_peaks_read_the_file_and_place_the_sound(tmp_path):
     assert out.seconds == pytest.approx(2.0, abs=0.05)
     assert max(out.max[:15]) > 0.3  # the first second, in the first half of the buckets
     assert max(abs(v) for v in out.max[25:] + out.min[25:]) < 0.01  # the silent second
+
+
+def test_turn_levels_are_a_share_of_the_voice_loudest_sample(tmp_path):
+    """A turn's level is its loudest sample over the voice's loudest sample on the whole file: a loud turn is 1, a turn
+    of a tenth of that level is about 0.1, and a voice with no file gets None (its turns are kept, not measured)."""
+    sr = stems.SAMPLE_RATE
+    loud = [0.5 * math.sin(2 * math.pi * 440 * i / sr) for i in range(sr)]  # 1 s at 0.5
+    quiet = [0.05 * math.sin(2 * math.pi * 440 * i / sr) for i in range(sr)]  # 1 s at 0.05
+    path = str(tmp_path / "speaker.flac")
+    stems._write_flac_mono(array.array("f", loud + quiet), path)  # pyright: ignore[reportPrivateUsage]
+
+    levels = stems.turn_levels(
+        [(0.0, 1.0, "S1"), (1.0, 2.0, "S1"), (0.0, 1.0, "S9")],
+        {"S1": path},
+    )
+
+    assert levels[0] == pytest.approx(1.0, abs=0.02)
+    assert levels[1] == pytest.approx(0.1, abs=0.02)
+    assert levels[2] is None

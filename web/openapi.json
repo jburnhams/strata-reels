@@ -3176,11 +3176,22 @@
     "type": "object"
    },
    "SpeakerTurnOut": {
-    "description": "One turn of the turns the current speaker stems were built from (marks when saved, else the diarization\nanswer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut.",
+    "description": "One turn of the turns the current speaker stems were built from (marks when saved, else the diarization\nanswer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut. `level` is the turn's\nloudest sample as a share (0 to 1) of its voice's loudest sample over the whole tape; None when the voice's file\ncould not be measured. The Tracks tab leaves out quiet turns (breath, room noise) by this, not by a fixed level.",
     "properties": {
      "end": {
       "title": "End",
       "type": "number"
+     },
+     "level": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Level"
      },
      "speaker": {
       "title": "Speaker",
@@ -3194,7 +3205,8 @@
     "required": [
      "start",
      "end",
-     "speaker"
+     "speaker",
+     "level"
     ],
     "title": "SpeakerTurnOut",
     "type": "object"

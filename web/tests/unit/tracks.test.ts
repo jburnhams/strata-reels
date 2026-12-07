@@ -31,8 +31,8 @@ const stems = (over: Partial<Stems> = {}): Stems => ({
   speaker_tracks: [stem('speaker:S1', 'S1'), stem('speaker:S2', 'S2')],
   identities: [],
   turns: [
-    { start: 10, end: 20, speaker: 'S1' },
-    { start: 50, end: 70, speaker: 'S2' },
+    { start: 10, end: 20, speaker: 'S1', level: 1 },
+    { start: 50, end: 70, speaker: 'S2', level: 1 },
   ],
   turns_stale: false,
   has_turns: true,

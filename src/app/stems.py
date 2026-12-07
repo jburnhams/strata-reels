@@ -684,11 +684,14 @@ class SpeakerIdentityOut(ApiModel):
 
 class SpeakerTurnOut(ApiModel):
     """One turn of the turns the current speaker stems were built from (marks when saved, else the diarization
-    answer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut."""
+    answer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut. `level` is the turn's
+    loudest sample as a share (0 to 1) of its voice's loudest sample over the whole tape; None when the voice's file
+    could not be measured. The Tracks tab leaves out quiet turns (breath, room noise) by this, not by a fixed level."""
 
     start: float
     end: float
     speaker: str
+    level: float | None = None
 
 
 class VoiceSuggestionOut(ApiModel):
@@ -764,6 +767,29 @@ def _normalised_turns(turns: Sequence[tuple[float, float, str]]) -> list[tuple[f
     return [(round(float(a), 3), round(float(b), 3), str(who)) for a, b, who in turns]
 
 
+def turn_levels(turns: Sequence[tuple[float, float, str]], files: Mapping[str, str]) -> list[float | None]:
+    """Each turn's loudness relative to its voice: the loudest sample in the turn over the loudest sample of that voice's
+    file, 0 to 1. Turns of a voice with no file in `files` (keyed by speaker label) get None. The file decode is ffmpeg,
+    so call this with the database session released."""
+    loudest: dict[str, float] = {}
+    slices: dict[str, tuple[list[float], list[float]]] = {}
+    for label, path in files.items():
+        lo, hi = _peaks_of_file(path, os.stat(path).st_mtime_ns)
+        slices[label] = (lo, hi)
+        loudest[label] = max(max(hi, default=0.0), -min(lo, default=0.0))
+    out: list[float | None] = []
+    for start, end, who in turns:
+        if who not in slices or loudest[who] <= 0:
+            out.append(None)
+            continue
+        lo, hi = slices[who]
+        a = max(0, int(start * STEM_PEAKS_PER_SECOND))
+        z = max(a + 1, math.ceil(end * STEM_PEAKS_PER_SECOND))
+        loud = max(max(hi[a:z], default=0.0), -min(lo[a:z], default=0.0))
+        out.append(round(min(1.0, loud / loudest[who]), 3))
+    return out
+
+
 def _stem_url(source_id: int, key: str, version: str) -> str:
     return f"/api/sources/{source_id}/stems/file/{quote(key, safe='')}?v={quote(version, safe='')}"
 
@@ -810,9 +836,11 @@ def status(
     speaker_tracks: list[StemFileOut] = []
     speakers_degraded = False
     identities_out: list[SpeakerIdentityOut] = []
+    speaker_files: dict[str, str] = {}
     if spk_res is not None:
         speakers_degraded = bool(spk_res.payload.get("degraded"))
         spk_paths = stem_paths(spk_res)
+        speaker_files = {k.removeprefix("speaker:"): v for k, v in spk_paths.items() if k.startswith("speaker:")}
         confirmed = speaker_identities(db, source, speaker_stems_result=spk_res)
         for key in sorted(k for k in spk_paths if k.startswith("speaker:")):
             label = key.removeprefix("speaker:")
@@ -840,6 +868,10 @@ def status(
     behind = _turns_behind(spk_res) if spk_res is not None else []
     turns = behind or live_turns
     turns_stale = bool(behind) and _normalised_turns(behind) != _normalised_turns(live_turns)
+    # Measuring each turn decodes the speaker files (ffmpeg, cached after the first time). Everything above is read
+    # first, then the transaction ends so no connection is held while the files are decoded.
+    results.release(db)
+    levels = turn_levels(turns, speaker_files) if speaker_files else [None] * len(turns)
 
     return StemsOut(
         has_audio=has_audio,
@@ -853,7 +885,10 @@ def status(
         speakers_degraded=speakers_degraded,
         speaker_tracks=speaker_tracks,
         identities=identities_out,
-        turns=[SpeakerTurnOut(start=float(a), end=float(b), speaker=str(who)) for a, b, who in turns],
+        turns=[
+            SpeakerTurnOut(start=float(a), end=float(b), speaker=str(who), level=lv)
+            for (a, b, who), lv in zip(turns, levels, strict=True)
+        ],
         turns_stale=turns_stale,
         has_turns=bool(live_turns),
         separating=separating,
@@ -875,7 +910,8 @@ STEM_PEAKS_PER_SECOND = 50
 STEM_PEAKS_RATE = 8000
 
 
-@lru_cache(maxsize=8)
+# A tape has a few voices and each page draws each of them: 32 files keep every voice of a long tape decoded once.
+@lru_cache(maxsize=32)
 def _peaks_of_file(path: str, mtime_ns: int) -> tuple[list[float], list[float]]:
     """The full-length peaks of one stem file. Cached on its path and modification time, so a page that draws the
     same voice again does not decode the whole file again; a file rebuilt in place has a new time and is read afresh.
