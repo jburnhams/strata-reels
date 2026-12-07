@@ -22,7 +22,16 @@ import {
   waitingScenes,
 } from '../../src/mocks/tape'
 import { describeJob, describeMore, describeQueue, isBusy } from '../../src/screens/JobsScreen'
-import { aspectNumber, describeReel, describeRender, describeRevision, editOf, shownOf } from '../../src/screens/ReelScreen'
+import {
+  aspectNumber,
+  describeReel,
+  describeRender,
+  describeRevision,
+  editOf,
+  playerSource,
+  reelScope,
+  shownOf,
+} from '../../src/screens/ReelScreen'
 import { describeReels, parseLength } from '../../src/screens/ReelsScreen'
 import { describePicture, describeSources, followRuns, framesPerSecond } from '../../src/screens/SourcesScreen'
 import { describeDisk, describeSystem, homeDisk } from '../../src/screens/SystemScreen'
@@ -419,5 +428,22 @@ describe('the speakers tab', () => {
     const [a] = tapeSpeakersDraft.answers
     expect(answerName({ ...a, model: null })).toBe(`A: ${format.count(3, 'voice')}`)
     expect(answerName(a)).toBe(`A: pyannote-community-1, ${format.count(3, 'voice')}`)
+  })
+})
+
+describe('reelScope', () => {
+  it('names the tape, or the whole project', () => {
+    expect(reelScope(null)).toBe('A highlight reel of a tape')
+    expect(reelScope({ source_id: 5, source_name: 'wedding.mp4' })).toBe('A highlight reel of wedding.mp4')
+    expect(reelScope({ source_id: null, source_name: 'Whole project' })).toBe('A highlight reel across the whole project')
+  })
+})
+
+describe('playerSource', () => {
+  it('takes the tape of the reel, else of the first clip', () => {
+    const tapes = [{ id: 1 }, { id: 2 }]
+    expect(playerSource(tapes, 2, [{ source_id: 1 }])).toEqual({ id: 2 })
+    expect(playerSource(tapes, null, [{ source_id: 1 }, { source_id: 2 }])).toEqual({ id: 1 })
+    expect(playerSource(tapes, null, [])).toBeUndefined()
   })
 })

@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Projects: a reel across several sources (step 2 of 4; branch `claude/project-thread-omq9mc`).** Jonathan said to continue after step 1 merged (#57). A reel can now be cut from every tape of a project at once; one-tape reels work as before.
+- `src/app/planner.py`: `Scene` gains `source`, `order`, `rate` and `chapter`; `Constraint` and `Clip` gain `source`; clips sort by the project's tape order, then time; the jitter changes only for tapes after the first, so one-tape plans are unchanged.
+- `src/app/reels.py`: `Reel.source_id` may be null (the whole project); `project_material`, `tapes_of`; `create` takes an optional source; pins, bans and locks name their tape.
+- `src/app/models.py`, `src/app/migrations/20261207_7c2e9a41b5d3_reels_across_sources.py` (new): `reels.source_id` nullable.
+- `src/app/server/app.py`, `src/app/cli.py`: `source_id` optional on `POST /api/reels` and constraints; `./app reel --project`. `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `web/src/screens/ReelsScreen.tsx`, `ReelScreen.tsx`, `web/src/mocks/handlers.ts`: "All N sources" choice, header scope (`reelScope`), preview source (`playerSource`), mock for a null source.
+- `tests/`, `web/tests/`: planner, reels, route, CLI, screen and logic tests.
+- `docs/overview.md` §6a, `docs/implementation-plan.md`: step 2 marked built.
+
 **Projects: collect several sources under a project (step 1 of 4; branch `claude/project-thread-omq9mc`).** Jonathan asked for projects so several tapes (or race files) are worked on together, and agreed the design in the thread: a source can be in several projects, no project kind yet, reels across tapes follow the project's order then tape time, and consent handling is unchanged. This step adds the collection and its screens and changes no analysis; reels across several sources, people and songs follow in their own PRs (`docs/overview.md` §6a).
 - `src/app/models.py`: `Project` and `ProjectSource` (new; a join table with the project's own order); `Reel.project_id` (new).
 - `src/app/migrations/20261207_5b1c0d7e2a41_projects.py` (new): creates both tables, makes a Library project from every existing source in order (only when there is a source or a reel) and gives every reel its project. No result or override is touched.

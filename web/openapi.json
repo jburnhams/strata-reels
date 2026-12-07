@@ -904,6 +904,17 @@
        }
       ],
       "title": "Scene"
+     },
+     "source_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Id"
      }
     },
     "required": [
@@ -2370,8 +2381,16 @@
       "type": "integer"
      },
      "source_id": {
-      "title": "Source Id",
-      "type": "integer"
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the one tape it is cut from; None for a reel across the whole project",
+      "title": "Source Id"
      },
      "source_name": {
       "title": "Source Name",
@@ -2420,8 +2439,15 @@
       "type": "integer"
      },
      "source_id": {
-      "title": "Source Id",
-      "type": "integer"
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Id"
      },
      "target_seconds": {
       "title": "Target Seconds",
@@ -2430,7 +2456,6 @@
     },
     "required": [
      "project_id",
-     "source_id",
      "target_seconds"
     ],
     "title": "ReelIn",
@@ -2495,8 +2520,16 @@
       "type": "integer"
      },
      "source_id": {
-      "title": "Source Id",
-      "type": "integer"
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the one tape it is cut from; None for a reel across the whole project",
+      "title": "Source Id"
      },
      "source_name": {
       "title": "Source Name",

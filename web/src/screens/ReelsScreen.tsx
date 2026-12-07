@@ -27,6 +27,9 @@ import {
 } from 'strata-react'
 import { api, keys, type ProjectDetail, type Reel } from '../api'
 
+/** The tape choice that cuts across the whole project. */
+const WHOLE = 'all'
+
 /** Seconds from "2:00", "1:02:30" or "90", or null for anything else (and for 0). */
 export function parseLength(text: string): number | null {
   const t = text.trim()
@@ -112,11 +115,12 @@ export function MakeReel({ project }: { project: ProjectDetail }) {
   const tapes = project.members.filter(s => s.video)
   const [chosen, setChosen] = useState('')
   const [length, setLength] = useState('2:00')
+  // The choice is a tape (the first by default), or every tape of the project that has its scenes.
   const tape = chosen || String(tapes[0]?.id ?? '')
   const make = useAsyncAction(
     async () => {
       const reel = await api.post('/api/reels', {
-        json: { project_id: project.id, source_id: Number(tape), target_seconds: parseLength(length) as number },
+        json: { project_id: project.id, source_id: tape === WHOLE ? null : Number(tape), target_seconds: parseLength(length) as number },
       })
       await queryClient.invalidateQueries({ queryKey: keys.reels })
       await queryClient.invalidateQueries({ queryKey: keys.projects })
@@ -145,6 +149,7 @@ export function MakeReel({ project }: { project: ProjectDetail }) {
             make.clearFieldError('tape')
           }}
         >
+          {tapes.length > 1 && <option value={WHOLE}>All {tapes.length} sources</option>}
           {tapes.map(s => (
             <option key={s.id} value={String(s.id)}>
               {s.name}

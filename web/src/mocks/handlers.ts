@@ -748,25 +748,31 @@ export const handlers = [
   http.post(at(paths.reels), async ({ request }) => {
     const { project_id, source_id, target_seconds, name } = (await request.json()) as {
       project_id: number
-      source_id: number
+      source_id: number | null
       target_seconds: number
       name?: string
     }
     const project = projectOf(project_id)
     if (!project) return noProject(project_id)
-    const source = sourceOf(source_id)
-    if (!source) return notFound(`there is no source ${source_id}`)
-    if (!project.sourceIds.includes(source.id)) return refused(`${source.name} is not in the project ${project.name}`)
-    if (source.id !== 5) return notFound(`${source.name} has no scenes yet: a reel is cut from them`)
+    // null = the whole project: only the tapes with scenes count (here, tape 5)
+    const source = source_id === null ? undefined : sourceOf(source_id)
+    if (source_id !== null) {
+      if (!source) return notFound(`there is no source ${source_id}`)
+      if (!project.sourceIds.includes(source.id)) return refused(`${source.name} is not in the project ${project.name}`)
+      if (source.id !== 5) return notFound(`${source.name} has no scenes yet: a reel is cut from them`)
+    } else if (!project.sourceIds.includes(5)) {
+      return refused(`no tape in ${project.name} has scenes yet: a reel is cut from them`)
+    }
+    const label = source?.name ?? 'Whole project'
     if (!(target_seconds > 0)) return refused(`a reel's length is above 0 seconds, not ${target_seconds}`)
     const id = Math.max(0, ...mock.reels.map(r => r.id)) + 1
     const rev = revisionOf(nextRevision(), id, 'proposal', clipsOf(Math.max(1, Math.round(target_seconds / 10)), 40, 600, 10))
     const reel = recount({
       id,
       project_id,
-      name: name ?? `${source.name}, ${Math.floor(target_seconds / 60)}:${String(target_seconds % 60).padStart(2, '0')}`,
-      source_id: source.id,
-      source_name: source.name,
+      name: name ?? `${label}, ${Math.floor(target_seconds / 60)}:${String(target_seconds % 60).padStart(2, '0')}`,
+      source_id: source?.id ?? null,
+      source_name: label,
       target_seconds,
       created: '2026-11-27T09:00:00Z',
       current_id: null,
