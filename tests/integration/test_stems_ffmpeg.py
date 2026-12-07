@@ -101,4 +101,5 @@ def test_turn_levels_ignore_the_neighbouring_turn_across_a_fractional_boundary(t
     levels = stems.turn_levels([(0.0, 1.015, "S1"), (1.015, 2.015, "S1")], {"S1": path})
 
     assert levels[0] == pytest.approx(1.0, abs=0.02)
-    assert levels[1] is not None and levels[1] < 0.2  # the quiet turn stays quiet
+    assert levels[1] is not None  # measured, not left out
+    assert levels[1] < 0.2  # the quiet turn stays quiet
