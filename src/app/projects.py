@@ -1,0 +1,144 @@
+"""Projects (overview §6a): a named collection of sources worked on together. A project owns which sources are in it and
+in what order, and the reels made from them; it owns none of what the per-source pipeline found, so a tape in two
+projects is analysed once and both see the same results. The "Library" is where footage goes when the person does not
+say a project, and where the migration put everything that existed before projects."""
+
+import datetime
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+from strata_python.contracts import ApiModel
+
+from app import sources
+from app.models import Project, ProjectSource, Reel, Source
+
+LIBRARY = "Library"
+NAME_CHARS = 200
+
+
+class ProjectOut(ApiModel):
+    """A project in the list."""
+
+    id: int
+    name: str
+    created: datetime.datetime
+    sources: int
+    reels: int
+
+
+class ProjectDetail(ProjectOut):
+    """A project with its sources, in the order it plays them."""
+
+    members: list[sources.Described]
+
+
+def _utc(t: datetime.datetime) -> datetime.datetime:
+    return t.replace(tzinfo=datetime.UTC) if t.tzinfo is None else t.astimezone(datetime.UTC)  # SQLite keeps no zone
+
+
+def _clean(name: str) -> str:
+    named = " ".join(name.split())
+    if not named or len(named) > NAME_CHARS:
+        raise ValueError(f"a project's name is 1 to {NAME_CHARS} characters")
+    return named
+
+
+def create(db: Session, name: str) -> Project:
+    """A new, empty project. ValueError for a name that is empty, too long or already a project's."""
+    named = _clean(name)
+    if db.scalars(select(Project).where(Project.name == named)).first() is not None:
+        raise ValueError(f"there is already a project called {named}")
+    project = Project(name=named)
+    db.add(project)
+    db.flush()
+    return project
+
+
+def library(db: Session) -> Project:
+    """The Library, made when it is first needed."""
+    found = db.scalars(select(Project).where(Project.name == LIBRARY)).first()
+    return found if found is not None else create(db, LIBRARY)
+
+
+def get(db: Session, project_id: int) -> Project:
+    found = db.get(Project, project_id)
+    if found is None:
+        raise KeyError(f"there is no project {project_id}")
+    return found
+
+
+def all_projects(db: Session) -> list[Project]:
+    """Every project, oldest first."""
+    return list(db.scalars(select(Project).order_by(Project.id)))
+
+
+def rename(db: Session, project: Project, name: str) -> Project:
+    """Give a project another name (ValueError as `create`)."""
+    named = _clean(name)
+    other = db.scalars(select(Project).where(Project.name == named, Project.id != project.id)).first()
+    if other is not None:
+        raise ValueError(f"there is already a project called {named}")
+    project.name = named
+    db.flush()
+    return project
+
+
+def add_source(db: Session, project: Project, source: Source) -> bool:
+    """Put `source` in `project`, last in its order; False when it was already there."""
+    if db.get(ProjectSource, (project.id, source.id)) is not None:
+        return False
+    last = db.scalar(select(func.max(ProjectSource.position)).where(ProjectSource.project_id == project.id)) or 0
+    db.add(ProjectSource(project_id=project.id, source_id=source.id, position=last + 1))
+    db.flush()
+    return True
+
+
+def remove_source(db: Session, project: Project, source: Source) -> None:
+    """Take `source` out of `project`, closing the gap in its order. The source and its results stay, as in any other
+    project. ValueError while a reel of the project is cut from it, KeyError when it is not in the project."""
+    link = db.get(ProjectSource, (project.id, source.id))
+    if link is None:
+        raise KeyError(f"{source.name} is not in the project {project.name}")
+    if db.scalars(select(Reel).where(Reel.project_id == project.id, Reel.source_id == source.id)).first() is not None:
+        raise ValueError(f"{source.name} has a reel in {project.name}: take the reel away first")
+    db.delete(link)
+    db.flush()
+    left = db.scalars(
+        select(ProjectSource).where(ProjectSource.project_id == project.id).order_by(ProjectSource.position)
+    )
+    for position, row in enumerate(left, start=1):
+        row.position = position
+    db.flush()
+
+
+def members(db: Session, project: Project) -> list[Source]:
+    """The project's sources in the order it plays them."""
+    q = (
+        select(Source)
+        .join(ProjectSource, ProjectSource.source_id == Source.id)
+        .where(ProjectSource.project_id == project.id)
+        .order_by(ProjectSource.position)
+    )
+    return list(db.scalars(q))
+
+
+def contains(db: Session, project: Project, source: Source) -> bool:
+    return db.get(ProjectSource, (project.id, source.id)) is not None
+
+
+def projects_of(db: Session, source: Source) -> list[Project]:
+    """The projects a source is in, oldest first."""
+    q = select(Project).join(ProjectSource, ProjectSource.project_id == Project.id)
+    return list(db.scalars(q.where(ProjectSource.source_id == source.id).order_by(Project.id)))
+
+
+def out(db: Session, project: Project) -> ProjectOut:
+    n = db.scalar(select(func.count()).select_from(ProjectSource).where(ProjectSource.project_id == project.id)) or 0
+    r = db.scalar(select(func.count()).select_from(Reel).where(Reel.project_id == project.id)) or 0
+    return ProjectOut(id=project.id, name=project.name, created=_utc(project.created), sources=n, reels=r)
+
+
+def detail(db: Session, project: Project) -> ProjectDetail:
+    base: dict[str, Any] = out(db, project).model_dump()
+    return ProjectDetail(**base, members=[sources.Described.of(s) for s in members(db, project)])

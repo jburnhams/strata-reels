@@ -6,7 +6,7 @@ Vitest 5, Testing Library, user-event, MSW, and strata-react's test helpers (`st
 
 - `unit/`: node environment, no DOM. Pure functions: the field checks (`api.ts`), the screens' findings, the mock server's paging, and that `index.html` inlines Strata's colour-scheme script.
 - `integration/`: jsdom. One file per screen (`SourcesScreen`, `SystemScreen`, `SettingsScreen`) plus `App` for the frame and routing. Each test opens the app at a URL with `openApp('/?sort=length.desc')` (`utils/render.tsx`), which renders the app's own route tree (`src/routes.tsx`) through `renderRoutes` from `strata-react/testing`, with a fresh query client (retries off) and ThemeProvider (storage off).
-- `utils/`: `server.ts` is the msw server over the app's mock handlers (`src/mocks/handlers.ts`: **every endpoint the app calls needs a handler there**; an unanswered request fails the test). Put the server into another state with the named handlers (`server.use(sourcesError)`); the store resets after each test. `setup.ts` installs Strata's layout shims so tables and lists measure in jsdom. `render.tsx` provides `openApp()`.
+- `utils/`: `server.ts` is the msw server over the app's mock handlers (`src/mocks/handlers.ts`: **every endpoint the app calls needs a handler there**; an unanswered request fails the test). Put the server into another state with the named handlers (`server.use(projectError)`); the store resets after each test. `setup.ts` installs Strata's layout shims so tables and lists measure in jsdom. `render.tsx` provides `openApp()`.
 - `visual/baselines/`: committed PNGs written by `strata-visual` (see below).
 
 ## Conventions

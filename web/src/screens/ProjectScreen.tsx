@@ -1,0 +1,51 @@
+// The one question: "What is in this project, and what has been made from it?" A project (src/app/projects.py) holds
+// sources in the order it plays them, and the reels cut from them. The finding is the sources' (how many, how long in
+// all, which need the person); the tabs are the sources (adding footage here puts it in this project) and the reels.
+// The tab is in the URL (?tab=reels), so a project's reels can be linked and reloaded. People and songs across the
+// project's tapes will be tabs of their own.
+import { useParams } from 'react-router'
+import { DataView, EmptyState, PageHeader, Tabs, TextLink, useLoad } from 'strata-react'
+import { api, keys } from '../api'
+import { ReelsPanel } from './ReelsScreen'
+import { describeSources, SourcesPanel, useRuns } from './SourcesScreen'
+
+export function ProjectScreen() {
+  const id = Number(useParams().projectId)
+  const load = useLoad({ queryKey: keys.project(id), queryFn: () => api.get('/api/projects/{project_id}', { path: { project_id: id } }) })
+  const runs = useRuns()
+  return (
+    <>
+      <PageHeader
+        title={load.status === 'ready' ? load.data.name : 'Project'}
+        scope="Footage worked on together, and the reels cut from it"
+        finding={
+          load.status === 'ready'
+            ? { text: describeSources(load.data.members, runs.status === 'ready' ? runs.data : undefined) }
+            : undefined
+        }
+      />
+      <DataView
+        state={load}
+        isEmpty={() => false}
+        skeleton={<div aria-busy="true" className="h-40" />}
+        empty={<EmptyState title="No such project">There is no project here.</EmptyState>}
+      >
+        {project => (
+          <Tabs
+            param="tab"
+            label="Sources or reels"
+            items={[
+              { value: 'sources', label: 'Sources' },
+              { value: 'reels', label: 'Reels' },
+            ]}
+          >
+            {tab => (tab === 'reels' ? <ReelsPanel project={project} /> : <SourcesPanel project={project} />)}
+          </Tabs>
+        )}
+      </DataView>
+      <p>
+        <TextLink to="/projects">All projects</TextLink>
+      </p>
+    </>
+  )
+}

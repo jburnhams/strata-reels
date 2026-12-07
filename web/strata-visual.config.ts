@@ -28,8 +28,8 @@ export default defineVisualConfig({
     viewports: ['wide', 'phone'],
     routes: [
       {
-        name: 'sources',
-        path: '/sources',
+        name: 'project',
+        path: '/projects/1',
         states: {
           ready: [],
           refused: {
@@ -42,9 +42,10 @@ export default defineVisualConfig({
           },
         },
       },
-      { name: 'tape', path: '/sources/5' },
-      { name: 'reels', path: '/reels' },
-      { name: 'reel', path: '/reels/1' },
+      { name: 'projects', path: '/projects' },
+      { name: 'project-reels', path: '/projects/1?tab=reels' },
+      { name: 'tape', path: '/projects/1/sources/5' },
+      { name: 'reel', path: '/projects/1/reels/1' },
       { name: 'jobs', path: '/jobs' },
       { name: 'system', path: '/system' },
       { name: 'settings', path: '/settings' },

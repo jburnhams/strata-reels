@@ -1,7 +1,7 @@
-// The one question: "What footage does the app have to work from?" A source is a file the app knows
-// by its content (src/app/sources.py): a tape transfer, a phone clip. The finding answers in a
-// sentence (how many, how long in all); then adding one (the one filled button, a one-field form, as
-// the server reads paths on its own disk) and the list itself.
+// The Sources tab of a project (ProjectScreen), which asks "What footage does this project have to work from?" A
+// source is a file the app knows by its content (src/app/sources.py): a tape transfer, a phone clip. The project's
+// finding (`describeSources`) answers in a sentence (how many, how long in all); this tab is adding one (the one filled
+// button, a one-field form, as the server reads paths on its own disk) and the list itself.
 //
 // - the read is useLoad -> DataView, with a skeleton shaped like the table and an empty state that
 //   teaches both ways in (the form here, `./app add` on the command line);
@@ -22,22 +22,19 @@ import {
   AsyncButton,
   type Column,
   DataTable,
-  DataView,
   EmptyState,
   Field,
   format,
   Input,
   isWorkflowRunning,
   LoadError,
-  PageHeader,
   summariseWorkflow,
-  TableSkeleton,
   TextLink,
   useAsyncAction,
   useLoad,
   WorkflowSummary,
 } from 'strata-react'
-import { allRuns, api, FINISHED, keys, type Source, type Video, type WorkflowRun } from '../api'
+import { allRuns, api, FINISHED, keys, type ProjectDetail, type Source, type Video, type WorkflowRun } from '../api'
 
 /** Frames a second from ffprobe's "25/1" or "30000/1001", or null when it gave none (or 0/0). */
 export function framesPerSecond(rate: string | null): number | null {
@@ -90,7 +87,7 @@ export function followRuns(runs: Map<number, WorkflowRun> | undefined): number |
 /** The order the analysis column sorts in: what needs the person first. */
 const NEEDS = ['waiting', 'failed', 'running', 'stale', 'partial', 'ready', 'done']
 
-function columnsFor(runs: Map<number, WorkflowRun> | null): Column<Source>[] {
+function columnsFor(runs: Map<number, WorkflowRun> | null, projectId: number): Column<Source>[] {
   const runOf = (s: Source) => runs?.get(s.id) ?? null
   return [
     {
@@ -100,7 +97,7 @@ function columnsFor(runs: Map<number, WorkflowRun> | null): Column<Source>[] {
       // the tape's scenes: its own page
       cell: s => (
         <span title={s.path}>
-          <TextLink to={`/sources/${s.id}`}>{s.name}</TextLink>
+          <TextLink to={`/projects/${projectId}/sources/${s.id}`}>{s.name}</TextLink>
         </span>
       ),
       truncate: true,
@@ -125,23 +122,18 @@ function columnsFor(runs: Map<number, WorkflowRun> | null): Column<Source>[] {
   ]
 }
 
-export function SourcesScreen() {
-  const load = useLoad({ queryKey: keys.sources, queryFn: () => api.get('/api/sources') })
-  const runs = useLoad({
-    queryKey: keys.runs,
-    queryFn: allRuns,
-    refetchInterval: q => followRuns(q.state.data),
-  })
+/** Each tape's run through its pipeline, read again while any runs. A read of its own: a slow one never holds the list. */
+export function useRuns() {
+  return useLoad({ queryKey: keys.runs, queryFn: allRuns, refetchInterval: q => followRuns(q.state.data) })
+}
+
+export function SourcesPanel({ project }: { project: ProjectDetail }) {
+  const runs = useRuns()
   const known = runs.status === 'ready' ? runs.data : null
-  const columns = useMemo(() => columnsFor(known), [known])
+  const columns = useMemo(() => columnsFor(known, project.id), [known, project.id])
   return (
-    <>
-      <PageHeader
-        title="Sources"
-        scope="Footage the app can work from, kept in its database"
-        finding={load.status === 'ready' ? { text: describeSources(load.data, known ?? undefined) } : undefined}
-      />
-      <AddSource />
+    <div className="grid gap-8">
+      <AddSource projectId={project.id} />
       <section aria-labelledby="footage" className="grid gap-3">
         <h2 id="footage" className="type-heading">
           Footage
@@ -151,33 +143,36 @@ export function SourcesScreen() {
             <LoadError message={`Each tape’s analysis could not be read: ${runs.message}`} retry={runs.retry} />
           </div>
         )}
-        <DataView
-          state={load}
-          isEmpty={rows => rows.length === 0}
-          skeleton={<TableSkeleton rows={6} columns={6} />}
-          empty={
-            <EmptyState title="No footage yet">
-              Add a file with the form above, or from the command line with <code className="font-mono">./app add /path/to/tape.mkv</code>.
-              The file stays where it is; the app reads it there.
-            </EmptyState>
-          }
-        >
-          {rows => <DataTable caption="Sources, newest first" columns={columns} rows={rows} rowKey={s => String(s.id)} sortParam="sort" />}
-        </DataView>
+        {project.members.length === 0 ? (
+          <EmptyState title="No footage yet">
+            Add a file with the form above, or from the command line with{' '}
+            <code className="font-mono">./app add --project {project.id} /path/to/tape.mkv</code>. The file stays where it is; the app reads
+            it there.
+          </EmptyState>
+        ) : (
+          <DataTable
+            caption="Sources, in the project's order"
+            columns={columns}
+            rows={project.members}
+            rowKey={s => String(s.id)}
+            sortParam="sort"
+          />
+        )}
       </section>
-    </>
+    </div>
   )
 }
 
 /** Add a file by its path on the server's disk. Its own component so typing does not re-render the table. */
-export function AddSource() {
+export function AddSource({ projectId }: { projectId: number }) {
   const queryClient = useQueryClient()
   const [path, setPath] = useState('')
   const add = useAsyncAction(
     async () => {
-      await api.post('/api/sources', { json: { path: path.trim() } })
+      await api.post('/api/sources', { json: { path: path.trim(), project_id: projectId } })
       setPath('')
       await queryClient.invalidateQueries({ queryKey: keys.sources })
+      await queryClient.invalidateQueries({ queryKey: keys.projects })
       await queryClient.invalidateQueries({ queryKey: keys.system })
     },
     { validate: () => ({ path: path.trim() ? undefined : 'Enter the path of a video file, such as /home/ada/tapes/1994.mkv.' }) },

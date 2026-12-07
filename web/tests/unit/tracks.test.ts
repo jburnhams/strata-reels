@@ -129,6 +129,12 @@ describe('loud turns', () => {
     expect(loudTurns([{ start: 99, end: 140 }], quietAndLoud())).toHaveLength(1)
   })
 
+  it('takes the slice at the middle of a turn shorter than a slice', () => {
+    const peaks = { seconds: 4, min: [-1, 0, 0, 0], max: [1, 0, 0, 0] }
+    expect(loudTurns([{ start: 0.2, end: 0.4 }], peaks)).toHaveLength(1)
+    expect(loudTurns([{ start: 2.2, end: 2.4 }], peaks)).toHaveLength(0)
+  })
+
   it('has no loud turns without peaks to read', () => {
     expect(loudTurns([{ start: 1, end: 2 }], { seconds: 4, min: [], max: [] })).toEqual([])
     expect(loudTurns([{ start: 1, end: 2 }], { seconds: 0, min: [1], max: [1] })).toEqual([])
