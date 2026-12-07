@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Chapter, Stems } from '../../src/api'
 import { tapeScenes } from '../../src/mocks/tape'
-import { trackLevels, tracksInSpan, turnSeconds } from '../../src/screens/TapeTracks'
+import { loudTurns, trackLevels, tracksInSpan, turnSeconds } from '../../src/screens/TapeTracks'
 
 const chapter = (index: number, title: string | null, named: string | null): Chapter => ({
   index,
@@ -92,5 +92,49 @@ describe('the voices in a span', () => {
     expect(first.voices[0].person?.name).toBe('Mum')
     expect(first.voices[1].person).toBeNull()
     expect(first.stems).toEqual(d.stems)
+  })
+})
+
+// A track of 100 one-second slices: loud (amplitude 1) except for a quiet stretch at 50 to 60 seconds (amplitude 0.05).
+const quietAndLoud = () => {
+  const amp = Array.from({ length: 100 }, (_, i) => (i >= 50 && i < 60 ? 0.05 : 1))
+  return { seconds: 100, min: amp.map(a => -a), max: amp }
+}
+
+describe('loud turns', () => {
+  it('keeps the turns that reach a fifth of the loudest moment, and drops the quiet bleed', () => {
+    const turns = [
+      { start: 10, end: 20, speaker: 'S1' }, // loud
+      { start: 52, end: 58, speaker: 'S1' }, // quiet all through
+      { start: 45, end: 55, speaker: 'S1' }, // quiet, but reaches the loud slices at 45 to 49
+    ]
+    expect(loudTurns(turns, quietAndLoud())).toEqual([turns[0], turns[2]])
+  })
+
+  it('takes the amplitude from the lowest sample as well as the highest', () => {
+    const peaks = { seconds: 4, min: [-1, 0, 0, 0], max: [0, 0, 0, 0] }
+    expect(
+      loudTurns(
+        [
+          { start: 0, end: 1 },
+          { start: 2, end: 3 },
+        ],
+        peaks,
+      ),
+    ).toEqual([{ start: 0, end: 1 }])
+  })
+
+  it('has no loud turns in a silent track, and a turn past the end still counts its last slice', () => {
+    expect(loudTurns([{ start: 1, end: 2 }], { seconds: 4, min: [0, 0, 0, 0], max: [0, 0, 0, 0] })).toEqual([])
+    expect(loudTurns([{ start: 99, end: 140 }], quietAndLoud())).toHaveLength(1)
+  })
+
+  it('has no loud turns without peaks to read', () => {
+    expect(loudTurns([{ start: 1, end: 2 }], { seconds: 4, min: [], max: [] })).toEqual([])
+    expect(loudTurns([{ start: 1, end: 2 }], { seconds: 0, min: [1], max: [1] })).toEqual([])
+  })
+
+  it('takes a share of its own', () => {
+    expect(loudTurns([{ start: 52, end: 58 }], quietAndLoud(), 0.01)).toHaveLength(1)
   })
 })
