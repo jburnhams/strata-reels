@@ -19,7 +19,21 @@ from strata_python import cli as shared
 from strata_python import mediatime
 from strata_python.tasks import Conflict
 
-from app import __version__, chapters, db, describe, jobs, planner, reels, renders, scenes, settings, shots, sources
+from app import (
+    __version__,
+    chapters,
+    db,
+    describe,
+    jobs,
+    planner,
+    reels,
+    renders,
+    scenes,
+    settings,
+    shots,
+    songs,
+    sources,
+)
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -141,6 +155,35 @@ def cmd_chapters(args: argparse.Namespace) -> int:
         print(f"  {i + 1:>3}  {start:9.2f} to {end:9.2f} s  {len(ch['scenes']):3} scenes{sure}{title}")
         if ch["name"] is not None:
             print(f"       {ch['name'].get('summary', '')}")
+    return 0
+
+
+def cmd_songs(args: argparse.Namespace) -> int:
+    with db.session() as s:
+        source = s.get(sources.Source, args.source)
+        if source is None:
+            print(f"  there is no source {args.source} (./app sources lists them)", file=sys.stderr)
+            return 1
+        if args.identify:
+            # Posts clips of the tape's music to the recognition service (AudD bills each; Shazam is rate limited).
+            # Only on request, never from the pipeline.
+            print("  asking the recognition service about the music stem (this can take minutes)...", file=sys.stderr)
+            songs.identify(s, source)
+        out = songs.status(s, source)
+    if args.json:
+        print(out.model_dump_json(indent=1))
+        return 0
+    if not out.has_music:
+        print(f"  {source.name} has no music stem yet: split its audio first (./app work runs queued jobs)")
+        return 1
+    if not out.ready:
+        print(
+            f"  {source.name}: songs not asked for yet. ./app songs {source.id} --identify sends its music to a service"
+        )
+        return 1
+    for sg in out.songs:
+        print(f"  {sg.start:9.2f} to {sg.end:9.2f} s  {sg.artist} - {sg.title}")
+    print(f"  {len(out.songs)} songs; {out.queried} clips asked about, {out.model}")
     return 0
 
 
@@ -313,6 +356,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     ch.add_argument("source", type=int)
     ch.add_argument("--json", action="store_true")
     ch.set_defaults(fn=cmd_chapters)
+    so = sub.add_parser(
+        "songs", help="list the songs found in a source's music stem; --identify asks a recognition service"
+    )
+    so.add_argument("source", type=int)
+    so.add_argument(
+        "--identify", action="store_true", help="send clips of the music to the service (outside this machine)"
+    )
+    so.add_argument("--json", action="store_true")
+    so.set_defaults(fn=cmd_songs)
     fi = sub.add_parser(
         "fit-chapters", help="fit the chapter grouping's weights to your marks and checked tapes (prints them)"
     )

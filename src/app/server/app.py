@@ -114,6 +114,7 @@ from app import (
     results,
     scenes,
     settings,
+    songs,
     sources,
     speakers,
     speech,
@@ -465,6 +466,22 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             raise ValueError(f"{source.name} has no sound: nothing to separate")
         jobs.separate_stems_later(jobs.queue(records.engine()), source)
         return stems_of(s, source)
+
+    def songs_of(s: Session, source: sources.Source) -> songs.SongsOut:
+        return songs.status(s, source, identifying=jobs.identifying_songs(jobs.queue(records.engine()), source))
+
+    @app.get("/api/sources/{source_id}/songs")
+    def get_songs(source_id: int, s: DbSession) -> songs.SongsOut:
+        return songs_of(s, one(s, source_id))
+
+    @app.post("/api/sources/{source_id}/songs/identify", status_code=202)
+    def post_songs_identify(source_id: int, s: DbSession) -> songs.SongsOut:
+        """Ask the recognition service about the music stem. A person's request only: the clips leave this machine."""
+        source = one(s, source_id)
+        if stems.current(s, source) is None:
+            raise ValueError(f"{source.name} has no audio stems yet: separate audio before looking for songs")
+        jobs.identify_songs_later(jobs.queue(records.engine()), source)
+        return songs_of(s, source)
 
     @app.post("/api/sources/{source_id}/stems/speakers", status_code=202)
     def post_stems_speakers(source_id: int, s: DbSession, b: SpeakerStemsIn | None = None) -> stems.StemsOut:

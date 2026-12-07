@@ -3119,6 +3119,145 @@
     "title": "ServiceStatus",
     "type": "object"
    },
+   "SongOut": {
+    "description": "One song and where it plays, in seconds into the tape.",
+    "properties": {
+     "artist": {
+      "title": "Artist",
+      "type": "string"
+     },
+     "backend": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the recognition service that named it (audd or shazamio)",
+      "title": "Backend"
+     },
+     "end": {
+      "title": "End",
+      "type": "number"
+     },
+     "start": {
+      "title": "Start",
+      "type": "number"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     }
+    },
+    "required": [
+     "start",
+     "end",
+     "title",
+     "artist",
+     "url",
+     "backend"
+    ],
+    "title": "SongOut",
+    "type": "object"
+   },
+   "SongsOut": {
+    "description": "The songs found in the tape's music stem, and whether they can be asked for.",
+    "properties": {
+     "has_music": {
+      "description": "the soundtrack has been split, so there is a music stem to ask about",
+      "title": "Has Music",
+      "type": "boolean"
+     },
+     "identifying": {
+      "title": "Identifying",
+      "type": "boolean"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "music_s": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "seconds of the music stem that sounded like music",
+      "title": "Music S"
+     },
+     "named_music_s": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "of those, the seconds inside a named song",
+      "title": "Named Music S"
+     },
+     "queried": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "how many clips were sent to the service",
+      "title": "Queried"
+     },
+     "ready": {
+      "description": "songs were asked for this split of the soundtrack",
+      "title": "Ready",
+      "type": "boolean"
+     },
+     "songs": {
+      "items": {
+       "$ref": "#/components/schemas/SongOut"
+      },
+      "title": "Songs",
+      "type": "array"
+     }
+    },
+    "required": [
+     "has_music",
+     "ready",
+     "identifying",
+     "model",
+     "queried",
+     "music_s",
+     "named_music_s",
+     "songs"
+    ],
+    "title": "SongsOut",
+    "type": "object"
+   },
    "SourceIn": {
     "properties": {
      "path": {
@@ -6474,6 +6613,85 @@
      }
     },
     "summary": "Put Scene Mark"
+   }
+  },
+  "/api/sources/{source_id}/songs": {
+   "get": {
+    "operationId": "get_songs_api_sources__source_id__songs_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SongsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Songs"
+   }
+  },
+  "/api/sources/{source_id}/songs/identify": {
+   "post": {
+    "description": "Ask the recognition service about the music stem. A person's request only: the clips leave this machine.",
+    "operationId": "post_songs_identify_api_sources__source_id__songs_identify_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SongsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Songs Identify"
    }
   },
   "/api/sources/{source_id}/speakers": {

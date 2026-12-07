@@ -7,7 +7,7 @@
 // state: `server.use(sourcesError)` in a test, `msw.use(sourcesError)` in a story's beforeEach,
 // `states: { error: [sourcesError] }` in the visual config.
 import { delay, HttpResponse, http } from 'msw'
-import type { Chapter, People, ReelDetail, Render, Revision, Scenes, Source, Speakers, Stems, WorkflowRun } from '../api'
+import type { Chapter, People, ReelDetail, Render, Revision, Scenes, Songs, Source, Speakers, Stems, WorkflowRun } from '../api'
 import { initialSources, systemModelsDown as modelsDown, systemNearlyFull as nearlyFull, readSource, systemStatus } from './fixtures'
 import { clipsOf, initialReels, initialRenders, listed, renderOf, revisionOf } from './reels'
 import { shown, speakersWaiting, tapeSpeakersDraft, tapeSpeakersMarked, tapeSpeakersOne } from './speakers'
@@ -59,6 +59,8 @@ export const mock = {
   /** Each tape's audio/speaker stems state, updated by POST /stems/separate, /stems/speakers, and /stems/confirm. */
   stems: {} as Record<number, Stems>,
   stemsSeparating: new Set<number>(),
+  /** Each tape's songs, once asked for (POST /songs/identify). */
+  songs: {} as Record<number, Songs>,
   stemsExtracting: new Set<number>(),
 }
 
@@ -84,6 +86,7 @@ export function resetMock() {
   mock.asked = new Set()
   mock.stems = {}
   mock.stemsSeparating = new Set()
+  mock.songs = {}
   mock.stemsExtracting = new Set()
 }
 
@@ -204,6 +207,8 @@ export const paths = {
   speakerLabels: '/api/sources/:id/speakers/labels',
   speakerTrack: '/api/sources/:id/speakers/:answer/tracks/:speaker',
   stems: '/api/sources/:id/stems',
+  songs: '/api/sources/:id/songs',
+  songsIdentify: '/api/sources/:id/songs/identify',
   stemsSeparate: '/api/sources/:id/stems/separate',
   stemsSpeakers: '/api/sources/:id/stems/speakers',
   stemsFile: '/api/sources/:id/stems/file/*',
@@ -237,6 +242,17 @@ const versionOf = (r: ReelDetail, rev: unknown): Revision | undefined =>
 const peopleOf = (id: number): People => mock.people[id] ?? (id === tapeId ? structuredClone(tapePeople) : peopleWaiting())
 /** A source's speakers as the server would answer them now. */
 const speakersOf = (id: number): Speakers => mock.speakers[id] ?? (id === tapeId ? structuredClone(tapeSpeakersDraft) : speakersWaiting())
+const noSongs = (id: number): Songs => ({
+  has_music: Boolean(mock.stems[id]?.ready),
+  ready: false,
+  identifying: false,
+  model: null,
+  queried: null,
+  music_s: null,
+  named_music_s: null,
+  songs: [],
+})
+
 /** The turns the current speaker stems were built from (the draft's marks, unclear turns left out). */
 const stemTurns = (id: number) =>
   speakersOf(id)
@@ -471,6 +487,29 @@ export const handlers = [
       }
     }
     return HttpResponse.json(mock.stems[found.id] ?? base)
+  }),
+  http.get(at(paths.songs), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    return HttpResponse.json(mock.songs[found.id] ?? noSongs(found.id))
+  }),
+  http.post(at(paths.songsIdentify), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    if (!mock.stems[found.id]?.ready) return refused(`${found.name} has no audio stems yet`)
+    mock.songs[found.id] = {
+      ...noSongs(found.id),
+      ready: true,
+      model: 'shazamio',
+      queried: 4,
+      music_s: 40,
+      named_music_s: 30,
+      songs: [
+        { start: 20, end: 42, title: 'Carol of the Bells', artist: 'Choir', url: null, backend: 'shazamio' },
+        { start: 1220, end: 1460, title: 'Happy New Year', artist: 'ABBA', url: 'https://example.com/song', backend: 'shazamio' },
+      ],
+    }
+    return HttpResponse.json(mock.songs[found.id], { status: 202 })
   }),
   http.post(at(paths.stemsSeparate), ({ params }) => {
     const found = sourceOf(params.id)

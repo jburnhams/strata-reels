@@ -32,6 +32,7 @@ import {
   type WaveformSpan,
 } from 'strata-react'
 import { api, type Chapter, type Known, keys, type Scene, type Stems } from '../api'
+import { TapeSongs } from './TapeSongs'
 import { followWhileStemsRunning } from './TapeSpeakers'
 
 type Level = { key: string; group: string; label: string; start: number; end: number }
@@ -249,6 +250,8 @@ function TracksBody({
               ))}
             </div>
           </section>
+
+          <TapeSongs id={id} onSeek={onSeek} />
 
           <section aria-labelledby="voices-heading" className="grid gap-3 border-t border-border pt-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
