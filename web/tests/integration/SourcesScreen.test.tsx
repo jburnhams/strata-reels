@@ -1,14 +1,14 @@
 import { delay, HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vitest'
-import { addFails, sourcesEmpty, sourcesError } from '../../src/mocks/handlers'
+import { addFails, projectError } from '../../src/mocks/handlers'
 import { tapeRunDone } from '../../src/mocks/tape'
 import { openApp, screen, waitFor, within } from '../utils/render'
 import { mock, server } from '../utils/server'
 
-describe('Sources', () => {
+describe('A project’s sources', () => {
   it('lists the footage, newest first, and answers with how much there is', async () => {
-    openApp('/')
-    const table = await screen.findByRole('grid', { name: /Sources, newest first/ })
+    openApp('/projects/1')
+    const table = await screen.findByRole('grid', { name: /Sources, in the project/ })
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows).toHaveLength(5)
     expect(rows[0]).toHaveTextContent('christmas-1996.mkv')
@@ -21,7 +21,7 @@ describe('Sources', () => {
   })
 
   it('says where each tape’s analysis stands, and sorts what needs the person first', async () => {
-    const { user } = openApp('/sources')
+    const { user } = openApp('/projects/1')
     const table = await screen.findByRole('grid', { name: /Sources/ })
     const row = (name: RegExp) => within(table).getByRole('row', { name })
     await waitFor(() => expect(row(/christmas-1996/)).toHaveTextContent(/Needs review\s*Check the chapters/))
@@ -35,7 +35,7 @@ describe('Sources', () => {
 
   it('lists the footage while the analysis is still being read, and reads every page of it', async () => {
     server.use(http.get('*/api/workflows/tape/subjects', () => delay('infinite')))
-    openApp('/sources')
+    openApp('/projects/1')
     const table = await screen.findByRole('grid', { name: /Sources/ })
     expect(within(table).getByRole('row', { name: /christmas-1996/ })).not.toHaveTextContent('Needs review')
     expect(screen.getByText(/^5\ssources running 8:37:23 in all\.$/)).toBeInTheDocument()
@@ -50,7 +50,7 @@ describe('Sources', () => {
         return HttpResponse.json(after ? { items: [], next: null } : { items: [tapeRunDone], next: 'source:5' })
       }),
     )
-    const { user } = openApp('/sources')
+    const { user } = openApp('/projects/1')
     const table = await screen.findByRole('grid', { name: /Sources/ })
     await waitFor(() => expect(within(table).getByRole('row', { name: /christmas-1996/ })).toHaveTextContent('Needs review'))
     expect(pages).toEqual([null, 'source:5'])
@@ -68,7 +68,7 @@ describe('Sources', () => {
           : HttpResponse.json({ items: [tapeRunDone], next: null }),
       ),
     )
-    const { user } = openApp('/sources')
+    const { user } = openApp('/projects/1')
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/Each tape’s analysis could not be read/)
     expect(screen.getByRole('grid', { name: /Sources/ })).toBeInTheDocument()
@@ -81,13 +81,13 @@ describe('Sources', () => {
 
   it('keeps the sort of an older link to the list at the app’s root', async () => {
     const { router } = openApp('/?sort=length.desc')
-    await screen.findByRole('grid', { name: /Sources/ })
-    expect(router.state.location.pathname).toBe('/sources')
+    await screen.findByRole('heading', { level: 1, name: 'Projects' })
+    expect(router.state.location.pathname).toBe('/projects')
     expect(router.state.location.search).toBe('?sort=length.desc')
   })
 
   it('keeps the sort in the URL', async () => {
-    const { user, router } = openApp('/')
+    const { user, router } = openApp('/projects/1')
     const table = await screen.findByRole('grid', { name: /Sources/ })
     await user.click(within(table).getByRole('columnheader', { name: /Length/ }))
     expect(router.state.location.search).toMatch(/sort=length/)
@@ -95,17 +95,18 @@ describe('Sources', () => {
   })
 
   it('adds a file by its path and lists it', async () => {
-    const { user } = openApp('/')
+    const { user } = openApp('/projects/1')
     await screen.findByRole('grid', { name: /Sources/ })
     await user.type(screen.getByRole('textbox', { name: 'Add footage' }), '/home/ada/tapes/1997.mkv')
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByRole('row', { name: /1997\.mkv/ })).toBeInTheDocument()
     expect(mock.sources[0].path).toBe('/home/ada/tapes/1997.mkv')
+    expect(mock.projects[0].sourceIds).toContain(mock.sources[0].id)
     expect(screen.getByRole('textbox', { name: 'Add footage' })).toHaveValue('')
   })
 
   it('asks for a path before sending anything, and says why the server refused one', async () => {
-    const { user } = openApp('/')
+    const { user } = openApp('/projects/1')
     const field = await screen.findByRole('textbox', { name: 'Add footage' })
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(field).toHaveAccessibleDescription(/Enter the path of a video file/)
@@ -119,23 +120,23 @@ describe('Sources', () => {
 
   it('says what happened when adding fails', async () => {
     server.use(addFails)
-    const { user } = openApp('/')
+    const { user } = openApp('/projects/1')
     await user.type(await screen.findByRole('textbox', { name: 'Add footage' }), '/home/ada/tapes/1997.mkv')
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByRole('textbox', { name: 'Add footage' })).toHaveAccessibleDescription(/The server could not answer \(503\)/)
   })
 
   it('teaches how to add the first file', async () => {
-    server.use(sourcesEmpty)
-    openApp('/')
+    mock.projects[0].sourceIds = []
+    openApp('/projects/1')
     expect(await screen.findByText('No footage yet')).toBeInTheDocument()
-    expect(screen.getByText('./app add /path/to/tape.mkv')).toBeInTheDocument()
+    expect(screen.getByText('./app add --project 1 /path/to/tape.mkv')).toBeInTheDocument()
     expect(screen.getByText('No footage yet. Add a tape transfer or a clip below.')).toBeInTheDocument()
   })
 
   it('says the server could not answer', async () => {
-    server.use(sourcesError)
-    openApp('/')
+    server.use(projectError)
+    openApp('/projects/1')
     expect(await screen.findByRole('alert')).toHaveTextContent('The server could not answer (503)')
   })
 })

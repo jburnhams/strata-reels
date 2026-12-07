@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from strata_python import mediatime, render
 from strata_python.clients import models as sm
 
-from app import jobs, renders, sources, stems
+from app import jobs, projects, renders, sources, stems
 from app.models import Reel, Render, Revision, Source
 
 
@@ -193,7 +193,7 @@ def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, m
         assert by_name["sfx"]["mute"] is True
         assert by_name["speaker:S1"]["gain_db"] == 0.0
 
-        reel = Reel(source_id=src.id, name="Test", target="60")
+        reel = Reel(project_id=projects.library(s).id, source_id=src.id, name="Test", target="60")
         s.add(reel)
         s.flush()
         rev_plain = _rev(reel.id, "r1", [{"id": "c1", "source_id": src.id, "start": "0", "end": "2"}])

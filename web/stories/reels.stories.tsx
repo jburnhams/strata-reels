@@ -5,8 +5,8 @@ import { AppAt } from './app-at'
 // The reels list: the tape's reel with a current version and one waiting, and side A's, not accepted yet.
 
 const meta = {
-  title: 'Screens/Reels',
-  render: () => <AppAt route="/reels" />,
+  title: 'Screens/Project reels',
+  render: () => <AppAt route="/projects/1?tab=reels" />,
   tags: ['visual-wide'],
 } satisfies Meta
 export default meta

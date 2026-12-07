@@ -233,7 +233,7 @@ def test_render_cuts_a_revision_from_the_raw_tape_frame_exact(cli: Cli, tmp_path
     cli("work")  # the hash (the shots wait for strata-models, which is not here)
     spans = [("13/25", "1"), ("3", "86/25"), ("1/5", "2/5")]
     with db.session() as s:
-        reel = Reel(source_id=1, name="Test reel", target="2")
+        reel = Reel(project_id=1, source_id=1, name="Test reel", target="2")
         s.add(reel)
         s.flush()
         clips = [

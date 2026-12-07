@@ -1,4 +1,4 @@
-// The one question: "Which reels are there, and which wait for me?" A reel is a highlight reel of one tape
+// The Reels tab of a project (ProjectScreen): "Which reels are there, and which wait for me?" A reel is a highlight reel of one tape
 // (src/app/reels.py): a length the person asked for and a run of revisions, each a list of clips the planner cut from
 // the tape's scenes. The finding counts the reels and the ones whose newest version waits to be accepted; then making
 // one (the one filled button: a tape and a length) and the list.
@@ -20,13 +20,12 @@ import {
   format,
   Input,
   NativeSelect,
-  PageHeader,
   TableSkeleton,
   TextLink,
   useAsyncAction,
   useLoad,
 } from 'strata-react'
-import { api, keys, type Reel } from '../api'
+import { api, keys, type ProjectDetail, type Reel } from '../api'
 
 /** Seconds from "2:00", "1:02:30" or "90", or null for anything else (and for 0). */
 export function parseLength(text: string): number | null {
@@ -45,7 +44,13 @@ export function describeReels(reels: readonly Pick<Reel, 'proposals'>[]): string
 }
 
 const columns: Column<Reel>[] = [
-  { key: 'name', header: 'Name', value: r => r.name, cell: r => <TextLink to={`/reels/${r.id}`}>{r.name}</TextLink>, truncate: true },
+  {
+    key: 'name',
+    header: 'Name',
+    value: r => r.name,
+    cell: r => <TextLink to={`/projects/${r.project_id}/reels/${r.id}`}>{r.name}</TextLink>,
+    truncate: true,
+  },
   { key: 'tape', header: 'Tape', value: r => r.source_name, truncate: true },
   {
     key: 'length',
@@ -61,16 +66,15 @@ const columns: Column<Reel>[] = [
   { key: 'created', header: 'Made', value: r => new Date(r.created), cell: r => format.date(r.created), className: 'whitespace-nowrap' },
 ]
 
-export function ReelsScreen() {
-  const load = useLoad({ queryKey: keys.reels, queryFn: () => api.get('/api/reels') })
+export function ReelsPanel({ project }: { project: ProjectDetail }) {
+  const load = useLoad({
+    queryKey: keys.projectReels(project.id),
+    queryFn: () => api.get('/api/reels', { query: { project: project.id } }),
+  })
   return (
-    <>
-      <PageHeader
-        title="Reels"
-        scope="Highlight reels cut from a tape's scenes, each a run of versions"
-        finding={load.status === 'ready' ? { text: describeReels(load.data) } : undefined}
-      />
-      <MakeReel />
+    <div className="grid gap-8">
+      {load.status === 'ready' && <p className="type-body">{describeReels(load.data)}</p>}
+      <MakeReel project={project} />
       <section aria-labelledby="reels" className="grid gap-3">
         <h2 id="reels" className="type-heading">
           All reels
@@ -97,28 +101,31 @@ export function ReelsScreen() {
           )}
         </DataView>
       </section>
-    </>
+    </div>
   )
 }
 
 /** A tape and a length: the planner's first version, opened on the reel's page. */
-export function MakeReel() {
+export function MakeReel({ project }: { project: ProjectDetail }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const sources = useLoad({ queryKey: keys.sources, queryFn: () => api.get('/api/sources') })
-  const tapes = sources.status === 'ready' ? sources.data.filter(s => s.video) : []
+  const tapes = project.members.filter(s => s.video)
   const [chosen, setChosen] = useState('')
   const [length, setLength] = useState('2:00')
   const tape = chosen || String(tapes[0]?.id ?? '')
   const make = useAsyncAction(
     async () => {
-      const reel = await api.post('/api/reels', { json: { source_id: Number(tape), target_seconds: parseLength(length) as number } })
+      const reel = await api.post('/api/reels', {
+        json: { project_id: project.id, source_id: Number(tape), target_seconds: parseLength(length) as number },
+      })
       await queryClient.invalidateQueries({ queryKey: keys.reels })
-      await navigate(`/reels/${reel.id}`)
+      await queryClient.invalidateQueries({ queryKey: keys.projects })
+      await queryClient.invalidateQueries({ queryKey: keys.project(project.id) })
+      await navigate(`/projects/${project.id}/reels/${reel.id}`)
     },
     {
       validate: () => ({
-        tape: tape ? undefined : 'Add a tape on the Sources page first: a reel is cut from one.',
+        tape: tape ? undefined : 'Add a tape on the Sources tab first: a reel is cut from one.',
         length: parseLength(length) ? undefined : 'Enter a length as minutes and seconds, such as 2:00, or as seconds.',
       }),
     },

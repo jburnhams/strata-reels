@@ -50,6 +50,7 @@ export function revisionOf(id: number, reelId: number, state: Revision['state'],
 export const tapeReel: ReelDetail = {
   id: 1,
   name: 'christmas-1996.mkv, 2:00',
+  project_id: 1,
   source_id: 5,
   source_name: 'christmas-1996.mkv',
   target_seconds: 120,
@@ -67,6 +68,7 @@ export const tapeReel: ReelDetail = {
 export const sideAReel: ReelDetail = {
   id: 2,
   name: 'Wedding highlights',
+  project_id: 1,
   source_id: 1,
   source_name: 'wedding-1994-side-a.mkv',
   target_seconds: 60,

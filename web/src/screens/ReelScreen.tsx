@@ -109,10 +109,16 @@ const EVERY = 3000
 const going = (renders: readonly Render[] | undefined) => !!renders?.some(r => r.state === 'queued' || r.state === 'running')
 
 export function ReelScreen() {
-  const id = Number(useParams().id)
+  const { id: idParam, projectId } = useParams()
+  const id = Number(idParam)
   const load = useLoad({ queryKey: keys.reel(id), queryFn: () => api.get('/api/reels/{reel_id}', { path: { reel_id: id } }) })
   return (
     <>
+      {projectId ? (
+        <p>
+          <TextLink to={`/projects/${projectId}`}>Back to the project</TextLink>
+        </p>
+      ) : null}
       <PageHeader
         title={load.status === 'ready' ? load.data.name : 'Reel'}
         scope={load.status === 'ready' ? `A highlight reel of ${load.data.source_name}` : 'A highlight reel of a tape'}
@@ -125,7 +131,11 @@ export function ReelScreen() {
         empty={
           <EmptyState title="No version to show">
             Every proposal was rejected. Plan another version with <code className="font-mono">./app reel {id}</code>, or make a new reel on
-            the <TextLink to="/reels">Reels page</TextLink>.
+            the{' '}
+            <TextLink to={load.status === 'ready' ? `/projects/${load.data.project_id}?tab=reels` : '/projects'}>
+              project’s Reels tab
+            </TextLink>
+            .
           </EmptyState>
         }
       >

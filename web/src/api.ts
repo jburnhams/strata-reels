@@ -51,6 +51,10 @@ export type WorkflowRun = Schema<'WorkflowRun'>
  *  AppNumbers), merged into one schema by `add_system`. */
 export type SystemStatus = Schema<'StrataReelsSystemInfo'>
 
+/** A project in the list, and one with its sources in the order it plays them (src/app/projects.py). */
+export type Project = Schema<'ProjectOut'>
+export type ProjectDetail = Schema<'ProjectDetail'>
+
 /** A reel in the list, and one with its versions (src/app/reels.py). */
 export type Reel = Schema<'ReelOut'>
 export type ReelDetail = Schema<'ReelDetail'>
@@ -70,6 +74,8 @@ export const api = createTypedApi<paths>()
 export const keys = {
   system: ['system'],
   sources: ['sources'],
+  projects: ['projects'],
+  project: (id: number) => ['projects', id] as const,
   scenes: (id: number) => ['sources', id, 'scenes'] as const,
   transcript: (id: number) => ['sources', id, 'transcript'] as const,
   peaks: (id: number) => ['sources', id, 'peaks'] as const,
@@ -87,6 +93,7 @@ export const keys = {
   run: (id: number) => ['sources', id, 'run'] as const,
   runs: ['sources', 'runs'],
   reels: ['reels'],
+  projectReels: (id: number) => ['reels', 'project', id] as const,
   reel: (id: number) => ['reels', id] as const,
   renders: (id: number) => ['reels', id, 'renders'] as const,
 } as const
