@@ -24,13 +24,14 @@ import hashlib
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 
 from sqlalchemy.orm import Session
-from strata_python import files, grade, media
+from strata_python import files, grade, media, mediatime
 from strata_python.contracts import ApiModel
 
 from app import browse, settings
-from app.models import Project
+from app.models import Project, Source
 
 RGB = tuple[float, float, float]
 CUBE_SIZE = 33
@@ -249,16 +250,18 @@ def resolve(look_id: str | None, strength: float) -> grade.Look | None:
     return grade.Look(path_of(look_id), strength=strength)
 
 
-def preview(frame: str, look_id: str | None, strength: float) -> str:
+def preview(frame: str, look_id: str | None, strength: float, fix: grade.Grade | None = None) -> str:
     """A JPEG of the thumbnail at `frame` with the look applied through the render's own graph, made once and kept
     under `looks/previews`. With no look (or strength 0) it is the frame as the render would give it, so the page can
-    show before and after from one source. KeyError for an id that is not a look."""
+    show before and after from one source. `fix` is the shot's colour fix (`colour`), applied before the look as the render
+    does. KeyError for an id that is not a look."""
     look = resolve(look_id, strength)
+    fix = None if fix is not None and fix.is_identity else fix
     stamp = hashlib.sha256()
     with open(frame, "rb") as f:
         stamp.update(f.read())
     shown = None if look is None or look.strength == 0.0 else (files.sha256_hex(look.path), round(look.strength, 3))
-    stamp.update(repr((shown, PREVIEW_HEIGHT, RECIPE)).encode())
+    stamp.update(repr((shown, PREVIEW_HEIGHT, RECIPE, None if fix is None else fix.to_json())).encode())
     out = os.path.join(folder(), "previews", stamp.hexdigest()[:32] + ".jpg")
     if os.path.isfile(out):
         return out
@@ -268,6 +271,9 @@ def preview(frame: str, look_id: str | None, strength: float) -> str:
         f"scale=w=-2:h={PREVIEW_HEIGHT}:in_range=pc:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709,"
         "format=yuv420p"
     )
+    fixed = grade.fix_filters(fix)
+    if fixed:
+        pre = ",".join([pre, *fixed, "format=yuv420p"])
     post = "scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=bt601:out_range=pc,format=yuvj420p"
     extra: list[str] = []
     if look is None or look.strength == 0.0:
@@ -336,6 +342,37 @@ def _pool(db: Session, project: Project) -> list[tuple[SampleOut, str]]:
 
 def samples(db: Session, project: Project) -> list[SampleOut]:
     return [o for o, _ in _pool(db, project)]
+
+
+def sample_fix(db: Session, project: Project, n: int) -> grade.Grade | None:
+    """The colour fix of the shot sample `n` was taken from (None where there is none, or the person left that shot)."""
+    return pick(db, project, n, fix=True)[1]
+
+
+def pick(db: Session, project: Project, n: int, *, fix: bool) -> tuple[str, grade.Grade | None]:
+    """Sample `n`'s picture and (with `fix`) its shot's colour fix, from one reading of the pool, so a thumbnail finishing
+    between two reads cannot pair one tape's picture with another's grade."""
+    from app import colour, shots
+
+    for o, path in _pool(db, project):
+        if o.n != n:
+            continue
+        source = db.get(Source, o.source_id) if fix else None
+        if source is None:
+            return path, None
+        found = shots.current(db, source)
+        if found is None:
+            return path, None
+        rate = mediatime.Rate.parse(found.payload["rate"])
+        at = mediatime.rational(o.time)
+        frame = rate.frame_at(at)
+        if (
+            rate.time_of(frame) < at
+        ):  # the thumbnail is the first frame at or after its nominal time, not the one before
+            frame += 1
+        start = rate.time_of(frame)
+        return path, colour.spans(db, source, start, start + Fraction(1, 25), fix=True)[0].grade
+    raise KeyError(f"{project.name} has no sample {n}: its tapes have no thumbnails yet")
 
 
 def sample_path(db: Session, project: Project, n: int) -> str:

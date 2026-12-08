@@ -180,7 +180,7 @@ def test_a_look_changed_while_a_render_waited_is_refused_not_rendered_wrong(engi
     job = q.get(job_id)
     assert job is not None
     assert job.state in ("queued", "failed")  # failed once, waiting for its retry
-    assert "look changed" in (job.error or "")
+    assert "look or colour fix changed" in (job.error or "")
     assert not any(c[1] == "render" for c in made)
 
 

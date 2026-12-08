@@ -85,6 +85,26 @@ def FACES(params):  # a role's answer, named like the others
     }
 
 
+def COLOUR(params):
+    """One grade per shot, different for each of SHOTS' three (by the shot its first frame is in), so a test can tell which shot's grade a cut got."""
+    out = []
+    for paths in params["shots"]:
+        n = (0 if _frame(paths[0]) < 100 else 1 if _frame(paths[0]) < 250 else 2) if paths else 0
+        out.append(
+            {
+                "grade": {
+                    "black": 0.02 + 0.01 * n,
+                    "white": 0.98,
+                    "gain": [1.0 + 0.05 * n, 1.0, 1.0 - 0.05 * n],
+                    "saturation": 1.1,
+                },
+                "frames": len(paths),
+                "dominant": 0.1,
+            }
+        )
+    return {"shots": out, "version": 1}
+
+
 def describe_scene(params):
     """A description that says which frames and speech it was given, so a test can read them back."""
     frames = [_frame(p) for p in params["images"]]

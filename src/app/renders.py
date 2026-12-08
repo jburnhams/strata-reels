@@ -30,12 +30,12 @@ from typing import Any, Literal
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from strata_python import files, mediatime, render
+from strata_python import files, grade, mediatime, render
 from strata_python.contracts import ApiModel
 from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
-from app import looks, results, settings
+from app import colour, looks, results, settings
 from app.models import Project, Reel, Render, Revision, Source
 
 KIND = "render"
@@ -53,11 +53,29 @@ def output_for(db: Session, reel: Reel) -> render.Output:
     return dataclasses.replace(OUTPUT, look=look)
 
 
-def snapshot(db: Session, reel: Reel) -> tuple[render.Output, dict[str, Any] | None]:
-    """The output and the look's key entry read once, so the key a render is checked with and the look it is made with
-    cannot differ when the person applies another look in between."""
+@dataclasses.dataclass(frozen=True)
+class Snapshot:
+    """What a render's key and its encode must agree on, read once: the output, the look's key entry and, for each clip, its
+    pieces (a clip cut where its shots change, each with the fix to apply: `colour.spans`). Read together so the key a render
+    is checked with and what it is made with cannot differ when the person applies another look, or the colour fix is
+    made again, in between."""
+
+    output: render.Output
+    look_key: dict[str, Any] | None
+    pieces: list[list[tuple[Fraction, Fraction, grade.Grade | None]]]
+
+
+def snapshot(db: Session, reel: Reel, rev: Revision) -> Snapshot:
+    project = db.get(Project, reel.project_id)
     output = output_for(db, reel)
-    return output, _look_key(output, db.get(Project, reel.project_id))
+    fix = project is not None and project.neutralise
+    pieces: list[list[tuple[Fraction, Fraction, grade.Grade | None]]] = []
+    for c in rev.clips:
+        start, end = mediatime.rational(c["start"]), mediatime.rational(c["end"])
+        source = db.get(Source, int(c["source_id"]))
+        found = [colour.Piece(start, end, None)] if source is None else colour.spans(db, source, start, end, fix=fix)
+        pieces.append([(p.start, p.end, p.grade) for p in found])
+    return Snapshot(output, _look_key(output, project), pieces)
 
 
 def _look_key(output: render.Output, project: Project | None) -> dict[str, Any] | None:
@@ -93,7 +111,7 @@ def _utc(t: datetime.datetime) -> datetime.datetime:
     return t if t.tzinfo is not None else t.replace(tzinfo=datetime.UTC)
 
 
-def key_of(db: Session, rev: Revision, snap: tuple[render.Output, dict[str, Any] | None] | None = None) -> str:
+def key_of(db: Session, rev: Revision, snap: Snapshot | None = None) -> str:
     """hash(clips, sources' SHA-256, stem mix + stem cache keys, recipe, output): two revisions with the same clips
     share a render."""
     from app import stems
@@ -117,13 +135,20 @@ def key_of(db: Session, rev: Revision, snap: tuple[render.Output, dict[str, Any]
     reel = db.get(Reel, rev.reel_id)
     if reel is None:
         raise KeyError(f"revision {rev.id}'s reel is gone")
-    output, look_key = snap if snap is not None else snapshot(db, reel)
+    snap = snap if snap is not None else snapshot(db, reel, rev)
+    for cut, pieces in zip(cuts, snap.pieces, strict=True):
+        if any(
+            g is not None for _, _, g in pieces
+        ):  # the colour fix, only where there is one: a key without one is unchanged
+            cut.append(
+                [[mediatime.text(a), mediatime.text(b), None if g is None else g.to_json()] for a, b, g in pieces]
+            )
     body: dict[str, Any] = {
         "cuts": cuts,
         "sources": shas,
         "recipe": render.RECIPE,
-        "output": dataclasses.replace(output, look=None).to_json(),
-        "look": look_key,
+        "output": dataclasses.replace(snap.output, look=None).to_json(),
+        "look": snap.look_key,
     }
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
@@ -258,15 +283,16 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
     reel = db.get(Reel, r.reel_id)
     if reel is None:
         raise KeyError(f"render {r.id}'s reel is gone")
-    output, look_key = snapshot(db, reel)
-    if key_of(db, rev, (output, look_key)) != r.key:  # the stems or the project's look changed while it waited
+    snap = snapshot(db, reel, rev)
+    output, look_key = snap.output, snap.look_key
+    if key_of(db, rev, snap) != r.key:  # the stems, the project's look or a colour fix changed while it waited
         raise ValueError(
-            f"render {r.id}'s audio stems or look changed since it was queued (expected key {r.key[:12]}); request a new render"
+            f"render {r.id}'s audio stems, look or colour fix changed since it was queued (expected key {r.key[:12]}); request a new render"
         )
     stem_labels: dict[str, str] = {}
     cuts: list[render.Cut] = []
     audio_stem_cls = getattr(render, "AudioStem", None)
-    for c in rev.clips:
+    for c, pieces in zip(rev.clips, snap.pieces, strict=True):
         src = sources[int(c["source_id"])]
         mix = c.get("stem_mix")
         if mix:
@@ -276,16 +302,21 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
             for st in resolved:
                 stem_labels[st["path"]] = f"stem:{src.id}:{st['name']}"
             audio_stems = tuple(audio_stem_cls(st["path"], gain_db=st["gain_db"], mute=st["mute"]) for st in resolved)
-            cut_kwargs: dict[str, Any] = {"gain_db": float(c.get("gain_db", 0.0)), "audio_stems": audio_stems}
-            cuts.append(render.Cut(src.path, mediatime.Span.of(c["start"], c["end"]), **cut_kwargs))
-        else:
-            cuts.append(
-                render.Cut(
-                    src.path,
-                    mediatime.Span.of(c["start"], c["end"]),
-                    gain_db=float(c.get("gain_db", 0.0)),
+            for a, b, g in pieces:
+                cuts.append(
+                    render.Cut(
+                        src.path,
+                        mediatime.Span.of(a, b),
+                        gain_db=float(c.get("gain_db", 0.0)),
+                        audio_stems=audio_stems,
+                        grade=g,
+                    )
                 )
-            )
+        else:
+            for a, b, g in pieces:
+                cuts.append(
+                    render.Cut(src.path, mediatime.Span.of(a, b), gain_db=float(c.get("gain_db", 0.0)), grade=g)
+                )
     total = float(sum((mediatime.rational(c["end"]) - mediatime.rational(c["start"]) for c in rev.clips), Fraction(0)))
     rel = os.path.join(folder(r.key), "reel.mp4")
     home = settings.SETTINGS.home()

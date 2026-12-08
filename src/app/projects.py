@@ -28,6 +28,7 @@ class ProjectOut(ApiModel):
     reels: int
     look: str | None = Field(description="the id of the look applied to every render, None for none (`looks`)")
     look_strength: float = Field(description="how much of the look, 0 to 1")
+    neutralise: bool = Field(description="whether renders get each shot's colour fix (`colour`)")
 
 
 class ProjectDetail(ProjectOut):
@@ -87,13 +88,17 @@ def rename(db: Session, project: Project, name: str) -> Project:
     return project
 
 
-def set_look(db: Session, project: Project, look: str | None, strength: float) -> Project:
+def set_look(
+    db: Session, project: Project, look: str | None, strength: float, neutralise: bool | None = None
+) -> Project:
     """Choose the project's look (None for none) and how much of it. KeyError for an id that is not a look, ValueError for
-    a strength outside 0 to 1. Renders already made keep the look they were made with; the next one uses this."""
+    a strength outside 0 to 1; `neutralise` (None leaves it) says whether renders get each shot's colour fix. Renders already made keep the look they were made with; the next one uses this."""
     if not 0.0 <= strength <= 1.0:
         raise ValueError("a look's strength is 0 to 1")
     project.look = None if look is None else looks.check(look)
     project.look_strength = strength
+    if neutralise is not None:
+        project.neutralise = neutralise
     db.flush()
     return project
 
@@ -175,6 +180,7 @@ def out(db: Session, project: Project) -> ProjectOut:
         reels=r,
         look=project.look,
         look_strength=project.look_strength,
+        neutralise=project.neutralise,
     )
 
 

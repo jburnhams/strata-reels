@@ -673,6 +673,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/colour": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Colour */
+        get: operations["get_colour_api_sources__source_id__colour_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/colour/{start_frame}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Colour */
+        put: operations["put_colour_api_sources__source_id__colour__start_frame__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/keyframes/{name}": {
         parameters: {
             query?: never;
@@ -1820,6 +1854,20 @@ export interface components {
             /** Target Age */
             target_age?: number | null;
         };
+        /** GradeOut */
+        GradeOut: {
+            /** Black */
+            black: number;
+            /**
+             * Gain
+             * @description red, green and blue multipliers (white balance)
+             */
+            gain: number[];
+            /** Saturation */
+            saturation: number;
+            /** White */
+            white: number;
+        };
         /**
          * Group
          * @description Tracks that look like one person, nobody's yet: name it, say it is not faces, or skip it; or any of its
@@ -1896,10 +1944,17 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /** LeaveIn */
+        LeaveIn: {
+            /** Leave */
+            leave: boolean;
+        };
         /** LookIn */
         LookIn: {
             /** Look */
             look?: string | null;
+            /** Neutralise */
+            neutralise?: boolean | null;
             /**
              * Strength
              * @default 1
@@ -2228,6 +2283,11 @@ export interface components {
             members: components["schemas"]["Described"][];
             /** Name */
             name: string;
+            /**
+             * Neutralise
+             * @description whether renders get each shot's colour fix (`colour`)
+             */
+            neutralise: boolean;
             /** Reels */
             reels: number;
             /** Sources */
@@ -2262,6 +2322,11 @@ export interface components {
             look_strength: number;
             /** Name */
             name: string;
+            /**
+             * Neutralise
+             * @description whether renders get each shot's colour fix (`colour`)
+             */
+            neutralise: boolean;
             /** Reels */
             reels: number;
             /** Sources */
@@ -2723,6 +2788,34 @@ export interface components {
             url: string;
             /** Version */
             version: string | null;
+        };
+        /**
+         * ShotColour
+         * @description One shot's colour fix and whether the person has said to leave the shot as it was.
+         */
+        ShotColour: {
+            /** End */
+            end: number;
+            /** End Frame */
+            end_frame: number;
+            /**
+             * Frames
+             * @description how many keyframes the estimate was made from
+             */
+            frames: number;
+            grade: components["schemas"]["GradeOut"];
+            /**
+             * Left
+             * @description the person left this shot as it was: the render applies no fix to it
+             */
+            left: boolean;
+            /**
+             * Start
+             * @description seconds on the tape
+             */
+            start: number;
+            /** Start Frame */
+            start_frame: number;
         };
         /**
          * SongOut
@@ -3674,6 +3767,7 @@ export interface operations {
             query?: {
                 look?: string | null;
                 strength?: number;
+                fix?: boolean;
             };
             header?: never;
             path: {
@@ -4603,6 +4697,73 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_colour_api_sources__source_id__colour_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShotColour"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_colour_api_sources__source_id__colour__start_frame__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                start_frame: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShotColour"][];
+                };
             };
             /** @description Validation Error */
             422: {

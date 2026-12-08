@@ -26,6 +26,7 @@ STAGES = [
     "shots",
     "keyframes",
     "scenes",
+    "colour",
     "faces",
     "face_tracks",
     "store_faces",
@@ -123,7 +124,7 @@ def test_a_cleared_stage_runs_again_and_finds_its_result_stored(engine: Engine, 
     assert job.state == "done"
     # the shots and what follows them ran again, each finding the same request stored; the rest were not touched
     assert made(source) == {"hash": None, "proxy": True, "thumbnails": True, "peaks": True, "transcript": True, "speakers": True} | {
-        "shots": False, "keyframes": False, "scenes": False, "faces": False, "describe": 0,
+        "shots": False, "keyframes": False, "scenes": False, "colour": False, "faces": False, "describe": 0,
         "chapters": False, "name_chapters": 0, "face_tracks": False, "store_faces": False, "name_people": None,
         "cast": False,
     }  # fmt: skip
@@ -251,7 +252,7 @@ def test_a_tape_added_again_checks_each_step_against_what_is_stored(engine: Engi
     (job,) = jobs.work(q)
     assert job.state == "done"
     assert made(source) == {"hash": None, "proxy": True, "thumbnails": False, "peaks": False, "shots": True} | {
-        "transcript": False, "speakers": False, "keyframes": True, "scenes": True, "faces": True, "describe": 2,
+        "transcript": False, "speakers": False, "keyframes": True, "scenes": True, "colour": True, "faces": True, "describe": 2,
         "chapters": True, "name_chapters": 2, "face_tracks": True, "store_faces": True, "name_people": None,
         "cast": True,
     }  # fmt: skip
@@ -295,3 +296,15 @@ def test_a_tape_analysed_before_a_new_stage_is_taken_up_for_it_alone(engine: Eng
     }  # fmt: skip
     assert jobs.adopt(q) == []
     assert not jobs._unstarted(jobs.store(), jobs.subject_of(999))  # pyright: ignore[reportPrivateUsage]  a gone source
+
+
+def test_a_colour_stage_that_fails_does_not_hold_up_the_rest_of_the_tape(engine: Engine, tmp_path, tape_models):
+    tape_models.results.pop("colour-estimate")  # strata-models without the role yet: its job fails
+    source = add(engine, tmp_path, b"\x01\x02" * 300_000)
+    q = jobs.queue(engine)
+    jobs.ingest_later(q, source)
+    (job,) = jobs.work(q)
+    states = jobs.stages_of(job)
+    assert states["colour"] != "done"
+    assert states["describe"] == "done"
+    assert states["chapters"] == "done"

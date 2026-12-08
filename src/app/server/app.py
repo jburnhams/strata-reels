@@ -26,6 +26,9 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
                                       chapters again; answers the scenes as they are now (`regrouping` true meanwhile)
     PUT /api/sources/{id}/scenes/{n}/chapter-title {title}  the person's title for the chapter that starts at scene n
                                       (null: the namer's again; 400 when none starts there now)
+    GET /api/sources/{id}/colour      each shot's colour fix (`colour.ShotColour`) and whether the person left it as it was
+    PUT /api/sources/{id}/colour/{start_frame} {leave}   leave a shot as it was (true) or fix it again (false); 404 for a
+                                      frame no shot starts at
     GET /api/sources/{id}/people      its faces (`people.People`): groups of tracks left to name, the people named
     POST /api/sources/{id}/people {tracks, answer: name|not-faces|skip, name?, person?}   the person's answer for a
                                       group; queues the tape's job (the gate asks again, the cast is made again)
@@ -113,6 +116,7 @@ from app import (
     browse,
     chapters,
     clips,
+    colour,
     dates,
     db,
     jobs,
@@ -160,10 +164,15 @@ class LookIn(BaseModel):
 
     look: str | None = None  # the id of a look from /api/looks, None for none
     strength: float = 1.0
+    neutralise: bool | None = None  # whether renders get each shot's colour fix; None leaves it as it is
 
 
 class ProjectSourceIn(BaseModel):
     source_id: int
+
+
+class LeaveIn(BaseModel):
+    leave: bool  # True: leave the shot as it was; False: fix it again
 
 
 class MarkIn(BaseModel):
@@ -338,7 +347,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
 
     @app.put("/api/projects/{project_id}/look")
     def put_project_look(project_id: int, b: LookIn, s: DbSession) -> projects.ProjectDetail:
-        project = projects.set_look(s, projects.get(s, project_id), b.look, b.strength)
+        project = projects.set_look(s, projects.get(s, project_id), b.look, b.strength, b.neutralise)
         s.commit()
         return projects.detail(s, project)
 
@@ -348,13 +357,14 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
 
     @app.get("/api/projects/{project_id}/look/samples/{n}", response_class=FileResponse)
     def get_look_sample(
-        project_id: int, n: int, s: DbSession, look: str | None = None, strength: float = 1.0
+        project_id: int, n: int, s: DbSession, look: str | None = None, strength: float = 1.0, fix: bool = False
     ) -> FileResponse:
         look = look or None  # the page sends no look as an empty value
-        frame = looks.sample_path(s, projects.get(s, project_id), n)
+        project = projects.get(s, project_id)
+        frame, grade = looks.pick(s, project, n, fix=fix)  # the shot's colour fix, as the render would lay it
         results.release(s)
         return FileResponse(
-            looks.preview(frame, look, strength), media_type="image/jpeg", headers={"Cache-Control": REVALIDATE}
+            looks.preview(frame, look, strength, grade), media_type="image/jpeg", headers={"Cache-Control": REVALIDATE}
         )
 
     @app.post("/api/projects/{project_id}/sources", status_code=201)
@@ -461,6 +471,16 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         people.answer(s, source, b.tracks, b.answer, author=WHO, name=b.name, person=b.person)
         jobs.ingest_later(jobs.queue(records.engine()), source, by=WHO)
         return people.people_of(s, source, done=named(source))
+
+    @app.get("/api/sources/{source_id}/colour")
+    def get_colour(source_id: int, s: DbSession) -> list[colour.ShotColour]:
+        return colour.shots_of(s, one(s, source_id))
+
+    @app.put("/api/sources/{source_id}/colour/{start_frame}")
+    def put_colour(source_id: int, start_frame: int, b: LeaveIn, s: DbSession) -> list[colour.ShotColour]:
+        source = one(s, source_id)
+        colour.leave(s, source, start_frame, b.leave, author=WHO)
+        return colour.shots_of(s, source)
 
     @app.get("/api/sources/{source_id}/capture-date")
     def get_capture_date(source_id: int, s: DbSession) -> people.CaptureDate | None:
