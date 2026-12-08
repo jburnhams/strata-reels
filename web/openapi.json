@@ -6050,6 +6050,17 @@
       }
      }
     ],
+    "requestBody": {
+     "content": {
+      "application/octet-stream": {
+       "schema": {
+        "format": "binary",
+        "type": "string"
+       }
+      }
+     },
+     "required": true
+    },
     "responses": {
      "201": {
       "content": {

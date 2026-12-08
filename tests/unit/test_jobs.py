@@ -346,5 +346,5 @@ def test_a_still_is_hashed_and_nothing_else_runs_on_it(engine: Engine, tmp_path,
     assert done.result["state"] == "done"
     assert "hash" not in skipped(source)
     assert sorted(skipped(source)) == sorted(s for s in STAGES if s not in ("hash", "name_people", "check_chapters"))
-    assert sha256_of(engine, source.id) is not None
+    assert sha256_of(engine, source.id) == hashlib.sha256(b"photo.png" * 1000).hexdigest()
     assert tape_models.jobs == []  # strata-models was never asked

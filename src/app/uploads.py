@@ -14,6 +14,7 @@ dropping a spreadsheet hears it at once), then by what ffprobe finds in the save
 A file that fails that is deleted again."""
 
 import contextlib
+import filecmp
 import os
 import re
 import shutil
@@ -34,7 +35,7 @@ EXTENSIONS: dict[str, tuple[str, ...]] = {
     "image": (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"),
 }  # fmt: skip
 ALLOWED = tuple(e for kind in EXTENSIONS.values() for e in kind)
-NAME_CHARS = 200
+NAME_BYTES = 200
 SPARE = 256 * 1024 * 1024  # left free on the disk after an upload: the derived files and the database need room too
 
 
@@ -54,9 +55,12 @@ def check_name(name: str) -> str:
         raise ValueError(
             f"{clean} is not a video, sound or picture file this takes (video, audio or still images such as .mp4, .wav, .jpg)"
         )
-    if len(clean) > NAME_CHARS:
-        clean = stem[: NAME_CHARS - len(ext)] + ext
-    return clean
+    # 255 bytes is a Linux file name's limit (and room is left for " (2)"): count bytes, since one character of
+    # Chinese is three of them, and cut on a character so the name stays valid UTF-8
+    room = NAME_BYTES - len(ext.encode())
+    if len(stem.encode()) > room:
+        stem = stem.encode()[:room].decode(errors="ignore")
+    return stem + ext
 
 
 def begin(db: Session, project_id: int, name: str, size: int | None) -> tuple[str, str]:
@@ -72,6 +76,7 @@ def begin(db: Session, project_id: int, name: str, size: int | None) -> tuple[st
         raise ValueError(
             f"{clean} is {size / 1e9:.1f} GB and the disk has {shutil.disk_usage(where).free / 1e9:.1f} GB free"
         )
+    db.rollback()  # end the read: the transfer can take minutes and must not hold a transaction open (a server may drop an idle one)
     return clean, os.path.join(where, f".{uuid.uuid4().hex}.part")
 
 
@@ -99,6 +104,13 @@ def finish(
     try:
         known = sources.by_fingerprint(db, files.quick_fingerprint(part))
         if known is not None and os.path.isfile(known.path):
+            # The fingerprint is the size and both ends, so two recordings could share it: the upload is dropped as a
+            # duplicate only when every byte matches, and otherwise refused (the app cannot hold both as sources).
+            if not filecmp.cmp(part, known.path, shallow=False):
+                raise sources.SourceError(
+                    f"{name} has the same size and the same start and end as {known.name}, which is already a source, but the contents differ: "
+                    "the app cannot tell the two apart"
+                )
             os.remove(part)
             projects.add_source(db, project, known)
             db.commit()

@@ -381,7 +381,16 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         s.commit()
         return projects.detail(s, project)
 
-    @app.put("/api/projects/{project_id}/uploads", status_code=201)
+    @app.put(
+        "/api/projects/{project_id}/uploads",
+        status_code=201,
+        openapi_extra={  # the body is read from the stream, so FastAPI cannot see it: say it is the file's bytes
+            "requestBody": {
+                "required": True,
+                "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+            }
+        },
+    )
     async def put_upload(
         project_id: int, request: Request, s: DbSession, response: Response, name: Annotated[str, Query()]
     ) -> sources.Described:

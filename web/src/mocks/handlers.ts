@@ -22,6 +22,7 @@ import type {
   Stems,
   WorkflowRun,
 } from '../api'
+import { ACCEPT } from '../upload'
 import { initialSources, systemModelsDown as modelsDown, systemNearlyFull as nearlyFull, pal, readSource, systemStatus } from './fixtures'
 import { clipsOf, initialReels, initialRenders, listed, renderOf, revisionOf } from './reels'
 import { shown, speakersWaiting, tapeSpeakersDraft, tapeSpeakersMarked, tapeSpeakersOne } from './speakers'
@@ -269,6 +270,10 @@ export const paths = {
   renderFile: '/api/reels/:id/renders/:render/file',
 } as const
 
+// What the server tells apart by extension in this mock (the real one asks ffprobe): the rest of what ACCEPT lists is video.
+const EXTENSIONS_OF_SOUND = ['.wav', '.flac', '.mp3', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.aif', '.aiff', '.wma']
+const EXTENSIONS_OF_STILLS = ['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tif', '.tiff']
+
 const refused = (detail: string, status = 400) => HttpResponse.json({ detail }, { status })
 const notFound = (detail: string) => HttpResponse.json({ detail }, { status: 404 })
 const sourceOf = (id: unknown) => mock.sources.find(s => s.id === Number(id))
@@ -480,13 +485,14 @@ export const handlers = [
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)
     const name = new URL(request.url).searchParams.get('name') ?? ''
-    const kind = /\.(wav|mp3|flac|m4a)$/i.test(name)
-      ? 'audio'
-      : /\.(jpe?g|png|webp)$/i.test(name)
-        ? 'image'
-        : /\.(mp4|mkv|mov)$/i.test(name)
-          ? 'video'
-          : null
+    const ext = name.slice(name.lastIndexOf('.')).toLowerCase()
+    const kind = !(ACCEPT as readonly string[]).includes(ext)
+      ? null
+      : EXTENSIONS_OF_SOUND.includes(ext)
+        ? 'audio'
+        : EXTENSIONS_OF_STILLS.includes(ext)
+          ? 'image'
+          : 'video'
     if (kind === null)
       return refused(`${name} is not a video, sound or picture file this takes (video, audio or still images such as .mp4, .wav, .jpg)`)
     const known = mock.sources.find(s => s.name === name)
