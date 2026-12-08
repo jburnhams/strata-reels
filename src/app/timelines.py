@@ -23,8 +23,8 @@ from app.models import Project, Source, Timeline, TimelineRevision
 Kind = Literal["chapter", "scene", "shot"]
 
 
-class RevisionOut(ApiModel):
-    """One saved state of the timeline."""
+class StepOut(ApiModel):
+    """One saved state of the timeline (named apart from reels' `RevisionOut`: the API schema names must be unique)."""
 
     id: int
     base_id: int | None
@@ -75,7 +75,7 @@ def get(db: Session, project: Project) -> TimelineOut:
     )
 
 
-def revisions(db: Session, project: Project) -> list[RevisionOut]:
+def revisions(db: Session, project: Project) -> list[StepOut]:
     """Every saved state, newest first: the history an undo walks back through."""
     tl = _timeline(db, project)
     if tl is None:
@@ -84,7 +84,7 @@ def revisions(db: Session, project: Project) -> list[RevisionOut]:
         select(TimelineRevision).where(TimelineRevision.timeline_id == tl.id).order_by(TimelineRevision.id.desc())
     )
     return [
-        RevisionOut(
+        StepOut(
             id=r.id,
             base_id=r.base_id,
             author=r.author,

@@ -373,7 +373,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         return timelines.get(s, projects.get(s, project_id))
 
     @app.get("/api/projects/{project_id}/timeline/revisions")
-    def get_timeline_revisions(project_id: int, s: DbSession) -> list[timelines.RevisionOut]:
+    def get_timeline_revisions(project_id: int, s: DbSession) -> list[timelines.StepOut]:
         return timelines.revisions(s, projects.get(s, project_id))
 
     @app.post("/api/projects/{project_id}/timeline/add", status_code=201)

@@ -2741,7 +2741,7 @@
      "current": {
       "anyOf": [
        {
-        "$ref": "#/components/schemas/app__reels__RevisionOut"
+        "$ref": "#/components/schemas/RevisionOut"
        },
        {
         "type": "null"
@@ -2781,7 +2781,7 @@
      "open": {
       "description": "proposals not accepted or rejected, newest first (stale ones too)",
       "items": {
-       "$ref": "#/components/schemas/app__reels__RevisionOut"
+       "$ref": "#/components/schemas/RevisionOut"
       },
       "title": "Open",
       "type": "array"
@@ -3248,6 +3248,121 @@
      "manifest"
     ],
     "title": "RenderOut",
+    "type": "object"
+   },
+   "RevisionOut": {
+    "description": "One revision of a reel. `state`: `proposal` (can be accepted), `stale` (made on a revision that is no longer the\ncurrent one: plan again), `current`, `past` (was current) or `rejected`.",
+    "properties": {
+     "accepted": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Accepted"
+     },
+     "accepted_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Accepted By"
+     },
+     "author": {
+      "title": "Author",
+      "type": "string"
+     },
+     "base_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Id"
+     },
+     "clips": {
+      "items": {
+       "$ref": "#/components/schemas/Clip"
+      },
+      "title": "Clips",
+      "type": "array"
+     },
+     "conflicts": {
+      "items": {
+       "$ref": "#/components/schemas/Clash"
+      },
+      "title": "Conflicts",
+      "type": "array"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "duration_seconds": {
+      "title": "Duration Seconds",
+      "type": "number"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "planner": {
+      "$ref": "#/components/schemas/Planned"
+     },
+     "rate": {
+      "description": "the source's frame rate, exact",
+      "title": "Rate",
+      "type": "string"
+     },
+     "reel_id": {
+      "title": "Reel Id",
+      "type": "integer"
+     },
+     "state": {
+      "enum": [
+       "proposal",
+       "stale",
+       "current",
+       "past",
+       "rejected"
+      ],
+      "title": "State",
+      "type": "string"
+     },
+     "target_seconds": {
+      "title": "Target Seconds",
+      "type": "number"
+     }
+    },
+    "required": [
+     "id",
+     "reel_id",
+     "base_id",
+     "state",
+     "author",
+     "planner",
+     "created",
+     "accepted",
+     "accepted_by",
+     "target_seconds",
+     "duration_seconds",
+     "rate",
+     "clips",
+     "conflicts"
+    ],
+    "title": "RevisionOut",
     "type": "object"
    },
    "SampleOut": {
@@ -4305,6 +4420,59 @@
     "title": "StemsOut",
     "type": "object"
    },
+   "StepOut": {
+    "description": "One saved state of the timeline.",
+    "properties": {
+     "author": {
+      "title": "Author",
+      "type": "string"
+     },
+     "base_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Id"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "duration": {
+      "description": "exact seconds (mediatime text)",
+      "title": "Duration",
+      "type": "string"
+     },
+     "duration_seconds": {
+      "title": "Duration Seconds",
+      "type": "number"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "base_id",
+     "author",
+     "label",
+     "duration",
+     "duration_seconds",
+     "created"
+    ],
+    "title": "StepOut",
+    "type": "object"
+   },
    "StrataReelsSystemInfo": {
     "additionalProperties": true,
     "properties": {
@@ -5145,174 +5313,6 @@
      "job"
     ],
     "title": "WorkflowRun",
-    "type": "object"
-   },
-   "app__reels__RevisionOut": {
-    "description": "One revision of a reel. `state`: `proposal` (can be accepted), `stale` (made on a revision that is no longer the\ncurrent one: plan again), `current`, `past` (was current) or `rejected`.",
-    "properties": {
-     "accepted": {
-      "anyOf": [
-       {
-        "format": "date-time",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Accepted"
-     },
-     "accepted_by": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Accepted By"
-     },
-     "author": {
-      "title": "Author",
-      "type": "string"
-     },
-     "base_id": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Base Id"
-     },
-     "clips": {
-      "items": {
-       "$ref": "#/components/schemas/Clip"
-      },
-      "title": "Clips",
-      "type": "array"
-     },
-     "conflicts": {
-      "items": {
-       "$ref": "#/components/schemas/Clash"
-      },
-      "title": "Conflicts",
-      "type": "array"
-     },
-     "created": {
-      "format": "date-time",
-      "title": "Created",
-      "type": "string"
-     },
-     "duration_seconds": {
-      "title": "Duration Seconds",
-      "type": "number"
-     },
-     "id": {
-      "title": "Id",
-      "type": "integer"
-     },
-     "planner": {
-      "$ref": "#/components/schemas/Planned"
-     },
-     "rate": {
-      "description": "the source's frame rate, exact",
-      "title": "Rate",
-      "type": "string"
-     },
-     "reel_id": {
-      "title": "Reel Id",
-      "type": "integer"
-     },
-     "state": {
-      "enum": [
-       "proposal",
-       "stale",
-       "current",
-       "past",
-       "rejected"
-      ],
-      "title": "State",
-      "type": "string"
-     },
-     "target_seconds": {
-      "title": "Target Seconds",
-      "type": "number"
-     }
-    },
-    "required": [
-     "id",
-     "reel_id",
-     "base_id",
-     "state",
-     "author",
-     "planner",
-     "created",
-     "accepted",
-     "accepted_by",
-     "target_seconds",
-     "duration_seconds",
-     "rate",
-     "clips",
-     "conflicts"
-    ],
-    "title": "RevisionOut",
-    "type": "object"
-   },
-   "app__timelines__RevisionOut": {
-    "description": "One saved state of the timeline.",
-    "properties": {
-     "author": {
-      "title": "Author",
-      "type": "string"
-     },
-     "base_id": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Base Id"
-     },
-     "created": {
-      "format": "date-time",
-      "title": "Created",
-      "type": "string"
-     },
-     "duration": {
-      "description": "exact seconds (mediatime text)",
-      "title": "Duration",
-      "type": "string"
-     },
-     "duration_seconds": {
-      "title": "Duration Seconds",
-      "type": "number"
-     },
-     "id": {
-      "title": "Id",
-      "type": "integer"
-     },
-     "label": {
-      "title": "Label",
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "base_id",
-     "author",
-     "label",
-     "duration",
-     "duration_seconds",
-     "created"
-    ],
-    "title": "RevisionOut",
     "type": "object"
    }
   }
@@ -6453,7 +6453,7 @@
        "application/json": {
         "schema": {
          "items": {
-          "$ref": "#/components/schemas/app__timelines__RevisionOut"
+          "$ref": "#/components/schemas/StepOut"
          },
          "title": "Response Get Timeline Revisions Api Projects  Project Id  Timeline Revisions Get",
          "type": "array"
@@ -6803,7 +6803,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/app__reels__RevisionOut"
+         "$ref": "#/components/schemas/RevisionOut"
         }
        }
       },
@@ -6983,7 +6983,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/app__reels__RevisionOut"
+         "$ref": "#/components/schemas/RevisionOut"
         }
        }
       },
@@ -7031,7 +7031,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/app__reels__RevisionOut"
+         "$ref": "#/components/schemas/RevisionOut"
         }
        }
       },
@@ -7079,7 +7079,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/app__reels__RevisionOut"
+         "$ref": "#/components/schemas/RevisionOut"
         }
        }
       },

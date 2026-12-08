@@ -2521,7 +2521,7 @@ export interface components {
              * Format: date-time
              */
             created: string;
-            current: components["schemas"]["app__reels__RevisionOut"] | null;
+            current: components["schemas"]["RevisionOut"] | null;
             /** Current Id */
             current_id: number | null;
             /** Duration Seconds */
@@ -2534,7 +2534,7 @@ export interface components {
              * Open
              * @description proposals not accepted or rejected, newest first (stale ones too)
              */
-            open: components["schemas"]["app__reels__RevisionOut"][];
+            open: components["schemas"]["RevisionOut"][];
             /** Project Id */
             project_id: number;
             /**
@@ -2700,6 +2700,49 @@ export interface components {
              * @description the file, relative to the app's base; None until it is made
              */
             url: string | null;
+        };
+        /**
+         * RevisionOut
+         * @description One revision of a reel. `state`: `proposal` (can be accepted), `stale` (made on a revision that is no longer the
+         *     current one: plan again), `current`, `past` (was current) or `rejected`.
+         */
+        RevisionOut: {
+            /** Accepted */
+            accepted: string | null;
+            /** Accepted By */
+            accepted_by: string | null;
+            /** Author */
+            author: string;
+            /** Base Id */
+            base_id: number | null;
+            /** Clips */
+            clips: components["schemas"]["Clip"][];
+            /** Conflicts */
+            conflicts: components["schemas"]["Clash"][];
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Duration Seconds */
+            duration_seconds: number;
+            /** Id */
+            id: number;
+            planner: components["schemas"]["Planned"];
+            /**
+             * Rate
+             * @description the source's frame rate, exact
+             */
+            rate: string;
+            /** Reel Id */
+            reel_id: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "proposal" | "stale" | "current" | "past" | "rejected";
+            /** Target Seconds */
+            target_seconds: number;
         };
         /**
          * SampleOut
@@ -3120,6 +3163,32 @@ export interface components {
              */
             turns_stale: boolean;
         };
+        /**
+         * StepOut
+         * @description One saved state of the timeline.
+         */
+        StepOut: {
+            /** Author */
+            author: string;
+            /** Base Id */
+            base_id: number | null;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /**
+             * Duration
+             * @description exact seconds (mediatime text)
+             */
+            duration: string;
+            /** Duration Seconds */
+            duration_seconds: number;
+            /** Id */
+            id: number;
+            /** Label */
+            label: string;
+        };
         /** StrataReelsSystemInfo */
         StrataReelsSystemInfo: {
             /** Commit */
@@ -3398,75 +3467,6 @@ export interface components {
             subject: string;
             /** Waiting */
             waiting: string[];
-        };
-        /**
-         * RevisionOut
-         * @description One revision of a reel. `state`: `proposal` (can be accepted), `stale` (made on a revision that is no longer the
-         *     current one: plan again), `current`, `past` (was current) or `rejected`.
-         */
-        app__reels__RevisionOut: {
-            /** Accepted */
-            accepted: string | null;
-            /** Accepted By */
-            accepted_by: string | null;
-            /** Author */
-            author: string;
-            /** Base Id */
-            base_id: number | null;
-            /** Clips */
-            clips: components["schemas"]["Clip"][];
-            /** Conflicts */
-            conflicts: components["schemas"]["Clash"][];
-            /**
-             * Created
-             * Format: date-time
-             */
-            created: string;
-            /** Duration Seconds */
-            duration_seconds: number;
-            /** Id */
-            id: number;
-            planner: components["schemas"]["Planned"];
-            /**
-             * Rate
-             * @description the source's frame rate, exact
-             */
-            rate: string;
-            /** Reel Id */
-            reel_id: number;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "proposal" | "stale" | "current" | "past" | "rejected";
-            /** Target Seconds */
-            target_seconds: number;
-        };
-        /**
-         * RevisionOut
-         * @description One saved state of the timeline.
-         */
-        app__timelines__RevisionOut: {
-            /** Author */
-            author: string;
-            /** Base Id */
-            base_id: number | null;
-            /**
-             * Created
-             * Format: date-time
-             */
-            created: string;
-            /**
-             * Duration
-             * @description exact seconds (mediatime text)
-             */
-            duration: string;
-            /** Duration Seconds */
-            duration_seconds: number;
-            /** Id */
-            id: number;
-            /** Label */
-            label: string;
         };
     };
     responses: never;
@@ -4237,7 +4237,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__timelines__RevisionOut"][];
+                    "application/json": components["schemas"]["StepOut"][];
                 };
             };
             /** @description Validation Error */
@@ -4472,7 +4472,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__reels__RevisionOut"];
+                    "application/json": components["schemas"]["RevisionOut"];
                 };
             };
             /** @description Validation Error */
@@ -4597,7 +4597,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__reels__RevisionOut"];
+                    "application/json": components["schemas"]["RevisionOut"];
                 };
             };
             /** @description Validation Error */
@@ -4629,7 +4629,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__reels__RevisionOut"];
+                    "application/json": components["schemas"]["RevisionOut"];
                 };
             };
             /** @description Validation Error */
@@ -4661,7 +4661,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__reels__RevisionOut"];
+                    "application/json": components["schemas"]["RevisionOut"];
                 };
             };
             /** @description Validation Error */
