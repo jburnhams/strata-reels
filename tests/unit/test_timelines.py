@@ -158,3 +158,31 @@ def test_a_chapter_made_from_other_scenes_than_the_ones_read_is_refused(engine, 
         monkeypatch.setattr(chapters, "current", lambda db, src: stale)
         with pytest.raises(ValueError, match="grouped again"):
             timelines.add(s, project, None, source_id=sid, kind="chapter", index=0, at=None, author="a")
+
+
+def test_the_routes_add_move_set_and_delete_filters_and_refuse_bad_settings(
+    client: TestClient, engine, tmp_path, tape_models
+):
+    sid, pid = analysed(engine, tmp_path)
+    base = f"/api/projects/{pid}/timeline"
+    first = client.post(f"{base}/add", json={"base": None, "source_id": sid, "kind": "scene", "index": 0}).json()
+    shot = first["doc"]["shots"][0]["id"]
+    added = client.post(
+        f"{base}/edit",
+        json={"base": first["revision"], "op": "filter_add", "kind": "vhs", "at": "0", "length": "2", "seed": 3},
+    )
+    assert added.status_code == 200, added.text
+    body = added.json()
+    fid = body["doc"]["filters"][0]["id"]
+    assert body["doc"]["filters"][0]["kind"] == "vhs"
+    bad = client.post(
+        f"{base}/edit",
+        json={"base": body["revision"], "op": "filter_set", "filter": fid, "params": {"no_such_setting": 1}},
+    )
+    assert bad.status_code == 400
+    attached = client.post(
+        f"{base}/edit", json={"base": body["revision"], "op": "filter_attach", "filter": fid, "shots": [shot]}
+    ).json()
+    assert attached["doc"]["filters"][0]["attach"]["shot"] == shot
+    gone = client.post(f"{base}/edit", json={"base": attached["revision"], "op": "filter_delete", "filter": fid}).json()
+    assert gone["doc"]["filters"] == []
