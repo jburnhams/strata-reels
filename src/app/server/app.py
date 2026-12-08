@@ -8,6 +8,8 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
     GET /api/sources                  every source, oldest first
     POST /api/reels {project_id, source_id?, target_seconds, name?}   a reel of a source in the project (400 when it is
                                       not), or without source_id across every tape of the project with its scenes grouped
+    PUT /api/projects/{id}/uploads?name=<file name>   a file sent as the request body (any video, sound or still picture): saved in the
+                                      project's folder and added as its source; 201 new, 200 already a source, 400 not footage
     POST /api/sources {path, project_id?}  add footage (to the Library without a project): 201 when new, 200 when it is already a source, 400 when it cannot be one;
                                       its tape's analysis is queued (`jobs.TAPE`, one job
                                       that runs every stage not yet done)
@@ -98,10 +100,11 @@ import os
 from collections.abc import AsyncGenerator, Sequence
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, Query, Response
+from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from strata_python import web
 from strata_python.client import ServiceClient
 from strata_python.clients import faces as face_store
@@ -135,6 +138,7 @@ from app import (
     speech,
     stems,
     system,
+    uploads,
 )
 
 # A thumbnail or keyframe URL carries its result's key (`?v=`, browse.py), so a new recipe is a new URL and the browser
@@ -376,6 +380,40 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             response.status_code = 200
         s.commit()
         return projects.detail(s, project)
+
+    @app.put(
+        "/api/projects/{project_id}/uploads",
+        status_code=201,
+        openapi_extra={  # the body is read from the stream, so FastAPI cannot see it: say it is the file's bytes
+            "requestBody": {
+                "required": True,
+                "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+            }
+        },
+    )
+    async def put_upload(
+        project_id: int, request: Request, s: DbSession, response: Response, name: Annotated[str, Query()]
+    ) -> sources.Described:
+        """A file sent from the browser as the request body: streamed to the project's folder, then added to the project as a
+        source (201; 200 when its content was already a source). 400 for a file that is not footage, 404 for no such project."""
+        length = request.headers.get("content-length")
+        clean, part = await run_in_threadpool(
+            uploads.begin, s, project_id, name, int(length) if length and length.isdigit() else None
+        )
+        try:
+            with open(part, "wb") as out:
+                async for chunk in request.stream():  # a dropped connection raises here: the partial file goes below
+                    await run_in_threadpool(out.write, chunk)
+        except BaseException as e:
+            await run_in_threadpool(uploads.discard, part)
+            if isinstance(e, OSError):  # the disk filled up, or the folder went: say so, not "internal error"
+                raise ValueError(f"{clean} could not be saved: {e.strerror or e}") from e
+            raise
+        source, new = await run_in_threadpool(uploads.finish, s, project_id, clean, part)
+        await run_in_threadpool(jobs.ingest_later, jobs.queue(records.engine()), source, again=not new, by="person")
+        if not new:
+            response.status_code = 200
+        return sources.Described.of(source)
 
     @app.delete("/api/projects/{project_id}/sources/{source_id}")
     def delete_project_source(project_id: int, source_id: int, s: DbSession) -> projects.ProjectDetail:

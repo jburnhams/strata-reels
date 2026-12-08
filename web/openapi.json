@@ -1078,6 +1078,10 @@
       "title": "Id",
       "type": "integer"
      },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
      "name": {
       "title": "Name",
       "type": "string"
@@ -1104,6 +1108,7 @@
     "required": [
      "id",
      "name",
+     "kind",
      "path",
      "size",
      "duration",
@@ -6019,6 +6024,66 @@
      }
     },
     "summary": "Delete Project Source"
+   }
+  },
+  "/api/projects/{project_id}/uploads": {
+   "put": {
+    "description": "A file sent from the browser as the request body: streamed to the project's folder, then added to the project as a\nsource (201; 200 when its content was already a source). 400 for a file that is not footage, 404 for no such project.",
+    "operationId": "put_upload_api_projects__project_id__uploads_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/octet-stream": {
+       "schema": {
+        "format": "binary",
+        "type": "string"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Described"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Upload"
    }
   },
   "/api/reels": {

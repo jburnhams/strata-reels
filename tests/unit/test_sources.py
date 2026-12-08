@@ -2,7 +2,7 @@
 tests/integration/test_sources.py runs the real ffprobe."""
 
 import pytest
-from probes import TAPE, answer
+from probes import AUDIO, STILL, TAPE, answer
 from sqlalchemy.orm import Session
 from strata_python import media
 
@@ -31,10 +31,10 @@ def test_a_tape_is_added_once_and_found_again_after_a_move(db_session: Session, 
 
 
 def test_files_that_cannot_be_sources_are_refused_before_anything_is_stored(db_session: Session, tmp_path):
-    sound = tmp_path / "sound.m4a"
-    sound.write_bytes(b"a")
-    with pytest.raises(sources.SourceError, match="has no video stream"):
-        sources.add(db_session, str(sound), probe=answer({"format": {}, "streams": [{"codec_type": "audio"}]}))
+    empty = tmp_path / "data.bin"
+    empty.write_bytes(b"a")
+    with pytest.raises(sources.SourceError, match="has no picture or sound"):
+        sources.add(db_session, str(empty), probe=answer({"format": {}, "streams": [{"codec_type": "data"}]}))
     junk = tmp_path / "junk.mp4"
     junk.write_bytes(b"j")
     with pytest.raises(sources.SourceError, match="not footage ffprobe can read: Invalid data"):
@@ -76,3 +76,30 @@ def test_a_file_that_cannot_be_read_is_refused(db_session: Session, tmp_path, mo
     with pytest.raises(sources.SourceError, match=r"locked\.mkv cannot be read: Permission denied"):
         sources.add(db_session, str(tape), probe=answer(TAPE))
     assert sources.all_sources(db_session) == []
+
+
+def test_a_sound_and_a_still_are_sources_of_their_own_kind(db_session: Session, tmp_path):
+    """What ffprobe finds decides the kind, never the extension: a still has no length, a sound has no picture."""
+    memo = tmp_path / "memo.wav"
+    memo.write_bytes(b"s" * 100)
+    still = tmp_path / "photo.png"
+    still.write_bytes(b"p" * 100)
+    clip = tmp_path / "tape.mkv"
+    clip.write_bytes(b"v" * 100)
+    s, _ = sources.add(db_session, str(memo), probe=answer(AUDIO))
+    p, _ = sources.add(db_session, str(still), probe=answer(STILL))
+    v, _ = sources.add(db_session, str(clip), probe=answer(TAPE))
+    assert [(x["kind"], x["duration"], x["video"] is None) for x in map(sources.as_json, (s, p, v))] == [
+        ("audio", 61.5, True),
+        ("image", None, False),  # the picture's size is known, its length is not
+        ("video", 5400.04, False),
+    ]
+    jpeg = {"format": {"format_name": "image2"}, "streams": [{"codec_type": "video", "codec_name": "mjpeg"}]}
+    gif = {"format": {"format_name": "gif"}, "streams": [{"codec_type": "video", "codec_name": "gif"}]}
+    cover = {
+        "format": {"format_name": "mp3"},
+        "streams": [{"codec_type": "audio"}, {"codec_type": "video", "disposition": {"attached_pic": 1}}],
+    }
+    kinds = [sources.kind_of(media.Probe.from_json("x", raw)) for raw in (jpeg, gif, cover)]
+    assert kinds == ["image", "video", "audio"]  # an animated gif moves; a song with cover art is still a song
+    assert sources.kind(s) == "audio"

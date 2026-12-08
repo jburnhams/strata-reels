@@ -1,7 +1,7 @@
 // The Sources tab of a project (ProjectScreen), which asks "What footage does this project have to work from?" A
 // source is a file the app knows by its content (src/app/sources.py): a tape transfer, a phone clip. The project's
-// finding (`describeSources`) answers in a sentence (how many, how long in all); this tab is adding one (the one filled
-// button, a one-field form, as the server reads paths on its own disk) and the list itself.
+// finding (`describeSources`) answers in a sentence (how many, how long in all); this tab is adding one: sending files (the drop zone, UploadFootage.tsx, which saves them
+// in the project's folder on the server) or naming a path on the server's own disk (the one filled button, a one-field form) and the list itself.
 //
 // - the read is useLoad -> DataView, with a skeleton shaped like the table and an empty state that
 //   teaches both ways in (the form here, `./app add` on the command line);
@@ -35,6 +35,7 @@ import {
   WorkflowSummary,
 } from 'strata-react'
 import { allRuns, api, FINISHED, keys, type ProjectDetail, type Source, type Video, type WorkflowRun } from '../api'
+import { UploadFootage } from './UploadFootage'
 
 /** Frames a second from ffprobe's "25/1" or "30000/1001", or null when it gave none (or 0/0). */
 export function framesPerSecond(rate: string | null): number | null {
@@ -43,14 +44,14 @@ export function framesPerSecond(rate: string | null): number | null {
 }
 
 /** "720 × 576, 25 fps, interlaced": what a person checks of a tape's picture, or null when there is no video stream. */
-export function describePicture(v: Video | null): string | null {
+export function describePicture(v: Video | null, kind?: string): string | null {
   if (!v) return null
-  const fps = framesPerSecond(v.rate)
+  const fps = kind === 'image' ? null : framesPerSecond(v.rate) // a still has the one frame, whatever rate ffprobe names
   const parts = [
     v.width && v.height ? `${v.width} × ${v.height}` : null,
     fps === null ? null : format.withUnit(Math.round(fps * 100) / 100, 'fps'),
     // ffprobe's field_order: progressive, or tt/bb/tb/bt for the two interlaced orders.
-    v.field_order && v.field_order !== 'progressive' && v.field_order !== 'unknown' ? 'interlaced' : null,
+    kind !== 'image' && v.field_order && v.field_order !== 'progressive' && v.field_order !== 'unknown' ? 'interlaced' : null,
   ].filter(Boolean)
   return parts.length ? parts.join(', ') : null
 }
@@ -75,6 +76,8 @@ export function describeSources(sources: Source[], runs?: Map<number, WorkflowRu
   ].filter(Boolean)
   return need.length ? `${first}; ${need.join(', ')}.` : `${first}.`
 }
+
+const KIND_WORDS: Record<string, string> = { video: 'Video', audio: 'Sound', image: 'Picture' }
 
 /** How often the list reads the runs again while a tape's job runs. */
 const FOLLOW = 5000
@@ -103,7 +106,8 @@ function columnsFor(runs: Map<number, WorkflowRun> | null, projectId: number): C
       truncate: true,
     },
     { key: 'length', header: 'Length', numeric: true, value: s => s.duration, cell: s => format.runningTime(s.duration) },
-    { key: 'picture', header: 'Picture', value: s => describePicture(s.video), missing: 'No video' },
+    { key: 'kind', header: 'Type', value: s => KIND_WORDS[s.kind] },
+    { key: 'picture', header: 'Picture', value: s => describePicture(s.video, s.kind), missing: 'None' },
     { key: 'size', header: 'Size', numeric: true, value: s => s.size, cell: s => format.bytes(s.size) },
     {
       key: 'analysis',
@@ -133,6 +137,7 @@ export function SourcesPanel({ project }: { project: ProjectDetail }) {
   const columns = useMemo(() => columnsFor(known, project.id), [known, project.id])
   return (
     <div className="grid gap-8">
+      <UploadFootage projectId={project.id} />
       <AddSource projectId={project.id} />
       <section aria-labelledby="footage" className="grid gap-3">
         <h2 id="footage" className="type-heading">
@@ -145,9 +150,9 @@ export function SourcesPanel({ project }: { project: ProjectDetail }) {
         )}
         {project.members.length === 0 ? (
           <EmptyState title="No footage yet">
-            Add a file with the form above, or from the command line with{' '}
-            <code className="font-mono">./app add --project {project.id} /path/to/tape.mkv</code>. The file stays where it is; the app reads
-            it there.
+            Drop files above, name one with the form, or from the command line with{' '}
+            <code className="font-mono">./app add --project {project.id} /path/to/tape.mkv</code>. A file named by its path stays where it
+            is; the app reads it there.
           </EmptyState>
         ) : (
           <DataTable
@@ -175,7 +180,7 @@ export function AddSource({ projectId }: { projectId: number }) {
       await queryClient.invalidateQueries({ queryKey: keys.projects })
       await queryClient.invalidateQueries({ queryKey: keys.system })
     },
-    { validate: () => ({ path: path.trim() ? undefined : 'Enter the path of a video file, such as /home/ada/tapes/1994.mkv.' }) },
+    { validate: () => ({ path: path.trim() ? undefined : 'Enter the path of a media file, such as /home/ada/tapes/1994.mkv.' }) },
   )
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -185,7 +190,7 @@ export function AddSource({ projectId }: { projectId: number }) {
     <form onSubmit={onSubmit} noValidate className="grid max-w-2xl gap-2">
       <Field
         label="Add footage"
-        hint="The path of a video file on this computer. Each file is read once, to learn its length and picture."
+        hint="The path of a video, sound or picture file on this computer. Each file is read once, to learn its length and picture."
         error={add.fieldErrors.path ?? (add.phase === 'error' ? add.error : undefined)}
         action={
           <AsyncButton

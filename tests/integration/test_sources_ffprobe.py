@@ -20,6 +20,27 @@ def make(path, *inputs):
     return str(path)
 
 
+def still(path) -> str:
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=s=64x48",
+            "-frames:v",
+            "1",
+            str(path),
+        ],
+        check=True,
+    )
+    return str(path)
+
+
 def test_a_file_is_added_once_and_found_again_after_a_move(db_session: Session, tmp_path):
     clip = make(tmp_path / "tape.mp4", "testsrc=d=2:s=96x72:r=25", "sine=d=2")
     source, new = sources.add(db_session, clip)
@@ -38,9 +59,18 @@ def test_a_file_is_added_once_and_found_again_after_a_move(db_session: Session, 
     assert [s.id for s in sources.all_sources(db_session)] == [source.id]
 
 
-def test_sound_only_and_unreadable_files_are_refused(db_session: Session, tmp_path):
-    with pytest.raises(sources.SourceError, match="no video stream"):
-        sources.add(db_session, make(tmp_path / "sound.m4a", "sine=d=1"))
+def test_a_sound_and_a_still_are_sources_of_their_own_kind(db_session: Session, tmp_path):
+    """The kind comes from what the real ffprobe finds, whatever the extension says: a still is a one-frame video in an image container."""
+    sound, _ = sources.add(db_session, make(tmp_path / "sound.m4a", "sine=d=1"))
+    png, _ = sources.add(db_session, still(tmp_path / "still.png"))
+    jpg, _ = sources.add(db_session, still(tmp_path / "still.jpg"))
+    clip, _ = sources.add(db_session, make(tmp_path / "clip.mp4", "testsrc=d=1:s=64x48:r=25"))
+    assert [sources.as_json(s)["kind"] for s in (sound, png, jpg, clip)] == ["audio", "image", "image", "video"]
+    assert sources.as_json(sound)["video"] is None
+    assert sources.as_json(png)["duration"] is None
+
+
+def test_unreadable_files_are_refused(db_session: Session, tmp_path):
     junk = tmp_path / "junk.mp4"
     junk.write_text("not a video")
     with pytest.raises(sources.SourceError, match="not footage ffprobe can read"):

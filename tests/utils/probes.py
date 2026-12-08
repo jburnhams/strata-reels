@@ -207,3 +207,17 @@ def diarize_into(folder):
         return out
 
     return answer
+
+
+# A sound recording (an interview, a voice memo) and a still picture, as ffprobe describes them: a still is a one-frame video in an
+# image container, which is how `sources.kind_of` tells it from footage.
+AUDIO = {
+    "format": {"duration": "61.5", "format_name": "wav"},
+    "streams": [{"index": 0, "codec_type": "audio", "codec_name": "pcm_s16le", "sample_rate": "48000", "channels": 2}],
+}
+STILL = {
+    "format": {"duration": "0.040000", "format_name": "png_pipe"},
+    "streams": [
+        {"index": 0, "codec_type": "video", "codec_name": "png", "width": 640, "height": 480, "r_frame_rate": "25/1"}
+    ],
+}
