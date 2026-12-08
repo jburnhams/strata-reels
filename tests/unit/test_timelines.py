@@ -158,3 +158,27 @@ def test_a_chapter_made_from_other_scenes_than_the_ones_read_is_refused(engine, 
         monkeypatch.setattr(chapters, "current", lambda db, src: stale)
         with pytest.raises(ValueError, match="grouped again"):
             timelines.add(s, project, None, source_id=sid, kind="chapter", index=0, at=None, author="a")
+
+
+def test_going_back_to_a_saved_state_saves_it_again_as_the_newest(client: TestClient, engine, tmp_path, tape_models):
+    sid, pid = analysed(engine, tmp_path)
+    base = f"/api/projects/{pid}/timeline"
+    first = client.post(f"{base}/add", json={"base": None, "source_id": sid, "kind": "scene", "index": 0}).json()
+    gid = first["doc"]["groups"][0]["id"]
+    deleted = client.post(f"{base}/edit", json={"base": first["revision"], "op": "delete", "group": gid}).json()
+    assert deleted["doc"]["shots"] == []
+    back = client.post(
+        f"{base}/edit", json={"base": deleted["revision"], "op": "restore", "revision": first["revision"]}
+    )
+    assert back.status_code == 200
+    assert back.json()["doc"] == first["doc"]
+    assert back.json()["revision"] > deleted["revision"]
+    assert back.json()["label"].startswith("Went back to: ")
+    # a state that is not this timeline's, or none named, is a 404
+    assert (
+        client.post(
+            f"{base}/edit", json={"base": back.json()["revision"], "op": "restore", "revision": 99999}
+        ).status_code
+        == 404
+    )
+    assert client.post(f"{base}/edit", json={"base": back.json()["revision"], "op": "restore"}).status_code == 404

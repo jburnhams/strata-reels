@@ -1,0 +1,159 @@
+// A stand-in for src/app/timelines.py: one timeline per project as a list of saved states, each edit saving a new one. Written
+// to answer like the server for what the screens do (add, move, trim, group, ungroup, delete, go back, and a refusal when the
+// edit names an older state), with plain numbers where the server keeps exact fractions.
+import type { Step, TimelineState } from '../api'
+import { tapeScenes } from './tape'
+
+type Shot = { id: string; source_id: number; start: string; end: string; at: string; gain_db: number; stems: never[] }
+type Group = { id: string; name: string; how: string; members: string[] }
+type Doc = { version: 1; seq: number; shots: Shot[]; groups: Group[] }
+type State = { id: number; label: string; created: string; doc: Doc }
+export type TimelineSteps = State[]
+type Refusal = { detail: string; status: number }
+
+const empty = (): Doc => ({ version: 1, seq: 0, shots: [], groups: [] })
+const num = (t: string) => Number(t)
+const end = (d: Doc) => Math.max(0, ...d.shots.map(s => num(s.at) + num(s.end) - num(s.start)))
+const head = (steps?: TimelineSteps) => steps?.at(-1)
+const stale = (): Refusal => ({ detail: 'The timeline has changed since you loaded it: reload it and make the edit again.', status: 409 })
+
+export function stateOf(steps?: TimelineSteps): TimelineState {
+  const h = head(steps)
+  const doc = h?.doc ?? empty()
+  return {
+    project_id: 1,
+    revision: h?.id ?? null,
+    label: h?.label ?? null,
+    duration_seconds: end(doc),
+    doc: doc as unknown as Record<string, unknown>,
+  }
+}
+
+export function stepsOf(steps: TimelineSteps = []): Step[] {
+  return steps
+    .map((s, i) => ({
+      id: s.id,
+      base_id: steps[i - 1]?.id ?? null,
+      author: 'you',
+      label: s.label,
+      duration: String(end(s.doc)),
+      duration_seconds: end(s.doc),
+      created: s.created,
+    }))
+    .reverse()
+}
+
+const save = (steps: TimelineSteps = [], doc: Doc, label: string): TimelineSteps => [
+  ...steps,
+  { id: (head(steps)?.id ?? 0) + 1, label, created: new Date(Date.UTC(2026, 11, 8, 12, steps.length)).toISOString(), doc },
+]
+
+type AddBody = { base: number | null; source_id: number; kind: 'chapter' | 'scene' | 'shot'; index: number; at?: string | null }
+
+/** Adds a chapter or scene of the fixture tape as a group, a shot alone. */
+export function addTo(steps: TimelineSteps | undefined, b: AddBody): TimelineSteps | Refusal {
+  if ((head(steps)?.id ?? null) !== b.base) return stale()
+  const doc = structuredClone(head(steps)?.doc ?? empty())
+  const scenes = tapeScenes.scenes
+  const found =
+    b.kind === 'shot'
+      ? scenes.flatMap(s => s.cuts).filter(c => c.shot === b.index)
+      : b.kind === 'scene'
+        ? scenes.filter(s => s.index === b.index)
+        : (tapeScenes.chapters?.find(c => c.index === b.index)?.scenes ?? []).flatMap(i => scenes.filter(s => s.index === i))
+  if (!found.length) return { detail: `This tape has no ${b.kind} ${b.index}.`, status: 404 }
+  let at = b.at ? num(b.at) : end(doc)
+  const ids: string[] = []
+  for (const r of found) {
+    doc.seq += 1
+    const id = `s${doc.seq}`
+    ids.push(id)
+    doc.shots.push({ id, source_id: b.source_id, start: String(r.start), end: String(r.end), at: String(at), gain_db: 0, stems: [] })
+    at += r.end - r.start
+  }
+  if (b.kind !== 'shot') {
+    doc.seq += 1
+    doc.groups.push({ id: `g${doc.seq}`, name: `${b.kind === 'scene' ? 'Scene' : 'Chapter'} ${b.index + 1}`, how: b.kind, members: ids })
+  }
+  return save(steps, doc, `Added ${b.kind} ${b.index + 1}`)
+}
+
+type EditBody = {
+  base: number | null
+  op: string
+  shots?: string[]
+  group?: string | null
+  name?: string
+  at?: string | null
+  start?: string | null
+  end?: string | null
+  revision?: number | null
+}
+
+function overlaps(d: Doc): boolean {
+  const placed = d.shots.map(s => [num(s.at), num(s.at) + num(s.end) - num(s.start)]).sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0))
+  return placed.some((p, i) => i > 0 && (p[0] ?? 0) < (placed[i - 1]?.[1] ?? 0) - 1e-9)
+}
+
+/** One edit, as `timeline_doc` does it; an edit that would overlap shots is the server's 400. */
+export function editTo(steps: TimelineSteps | undefined, b: EditBody): TimelineSteps | Refusal {
+  if ((head(steps)?.id ?? null) !== b.base) return stale()
+  const prior = head(steps)?.doc ?? empty()
+  if (b.op === 'restore') {
+    const old = steps?.find(s => s.id === b.revision)
+    return old
+      ? save(steps, structuredClone(old.doc), `Went back to: ${old.label}`)
+      : { detail: `The timeline has no saved state ${String(b.revision)}.`, status: 404 }
+  }
+  const doc = structuredClone(prior)
+  const shot = (id?: string) => doc.shots.find(s => s.id === id)
+  let label = ''
+  if (b.op === 'move') {
+    const group = doc.groups.find(g => g.id === b.group)
+    const moving = group ? doc.shots.filter(s => group.members.includes(s.id)) : [shot(b.shots?.[0])].flatMap(s => s ?? [])
+    const by = num(b.at ?? '0') - Math.min(...moving.map(s => num(s.at)))
+    for (const s of moving) s.at = String(num(s.at) + by)
+    label = group ? 'Moved a group' : 'Moved a shot'
+  } else if (b.op === 'trim') {
+    const s = shot(b.shots?.[0])
+    if (!s) return { detail: 'there is no such shot on the timeline', status: 404 }
+    if (b.start != null) {
+      s.at = String(num(s.at) + num(b.start) - num(s.start))
+      s.start = b.start
+    }
+    if (b.end != null) s.end = b.end
+    label = 'Trimmed a shot'
+  } else if (b.op === 'delete') {
+    const gone = new Set([...(b.shots ?? []), ...(doc.groups.find(g => g.id === b.group)?.members ?? [])])
+    doc.shots = doc.shots.filter(s => !gone.has(s.id))
+    doc.groups = doc.groups.map(g => ({ ...g, members: g.members.filter(m => !gone.has(m)) })).filter(g => g.members.length)
+    label = 'Deleted from the timeline'
+  } else if (b.op === 'group') {
+    doc.seq += 1
+    const members = b.shots ?? []
+    doc.groups = doc.groups.map(g => ({ ...g, members: g.members.filter(m => !members.includes(m)) })).filter(g => g.members.length)
+    doc.groups.push({ id: `g${doc.seq}`, name: b.name ?? 'Group', how: 'manual', members })
+    label = `Grouped ${members.length} shots as ${b.name ?? 'Group'}`
+  } else if (b.op === 'ungroup') {
+    doc.groups = doc.groups.filter(g => g.id !== b.group)
+    label = 'Ungrouped'
+  } else return { detail: `The mock does not do ${b.op}.`, status: 400 }
+  doc.shots.sort((a, c) => num(a.at) - num(c.at))
+  if (overlaps(doc)) return { detail: 'shots would play at the same moment', status: 400 }
+  return save(steps, doc, label)
+}
+
+/** A timeline with something on it, for stories: scene 2 as a group, then a lone shot, then scene 4 after a gap. */
+export function exampleTimeline(source: number): TimelineSteps {
+  let steps: TimelineSteps | undefined
+  for (const [kind, index] of [
+    ['scene', 1],
+    ['shot', 40],
+    ['scene', 3],
+  ] as const) {
+    const made = addTo(steps, { base: head(steps)?.id ?? null, source_id: source, kind, index })
+    if ('detail' in made) throw new Error(made.detail)
+    steps = made
+  }
+  return steps ?? []
+}

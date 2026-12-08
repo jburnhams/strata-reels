@@ -1,0 +1,200 @@
+import { HttpResponse, http } from 'msw'
+import { describe, expect, it } from 'vitest'
+import { openApp, screen, waitFor, within } from '../utils/render'
+import { mock, server } from '../utils/server'
+
+const TAPE = 'christmas-1996.mkv'
+
+async function openOnTape() {
+  const app = openApp('/projects/1?tab=timeline')
+  await screen.findByRole('region', { name: 'Add from a tape' })
+  await app.user.selectOptions(screen.getByRole('combobox', { name: 'Tape' }), TAPE)
+  return app
+}
+
+describe('Timeline tab', () => {
+  it('starts empty and says where to add from', async () => {
+    openApp('/projects/1?tab=timeline')
+    expect((await screen.findAllByText('Nothing on the timeline yet')).length).toBeGreaterThan(0)
+    expect(await screen.findByText('Nothing saved yet')).toBeInTheDocument()
+  })
+
+  it('adds a scene as a group, saved as a revision listed in the history', async () => {
+    const { user } = await openOnTape()
+    const table = await screen.findByRole('grid', { name: 'Scenes of the tape' })
+    await user.click(within(table).getByRole('button', { name: 'Add scene Scene 1' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
+    expect(mock.timelines[1]?.[0]?.doc.groups[0]?.name).toBe('Scene 1')
+    const history = await screen.findByRole('grid', { name: /saved states/ })
+    expect(await within(history).findByText('Added scene 1')).toBeInTheDocument()
+  })
+
+  it('ungroups the selection and goes back to an earlier state', async () => {
+    const { user } = await openOnTape()
+    const table = await screen.findByRole('grid', { name: 'Scenes of the tape' })
+    await user.click(within(table).getByRole('button', { name: 'Add scene Scene 1' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
+    await user.click((await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ }))[0]!)
+    await user.click(screen.getByRole('button', { name: 'Ungroup' }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.groups).toEqual([]))
+    await user.click(await screen.findByRole('button', { name: /Go back to: Added scene 1/ }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.label).toBe('Went back to: Added scene 1'))
+    expect(mock.timelines[1]?.at(-1)?.doc.groups).toHaveLength(1)
+  })
+
+  it('says so when another window saved first, and reads the timeline again', async () => {
+    const { user } = await openOnTape()
+    const table = await screen.findByRole('grid', { name: 'Scenes of the tape' })
+    server.use(
+      http.post('*/api/projects/1/timeline/add', () =>
+        HttpResponse.json({ detail: 'The timeline has changed since you loaded it: reload it and make the edit again.' }, { status: 409 }),
+      ),
+    )
+    await user.click(within(table).getByRole('button', { name: 'Add scene Scene 1' }))
+    expect(await screen.findByText('That edit was not saved')).toBeInTheDocument()
+  })
+
+  it('lists chapters and shots to add from', async () => {
+    const { user } = await openOnTape()
+    await user.click(await screen.findByRole('radio', { name: 'Chapters' }))
+    expect(await screen.findByRole('grid', { name: 'Chapters of the tape' })).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'Shots' }))
+    expect(await screen.findByRole('grid', { name: 'Shots of the tape' })).toBeInTheDocument()
+  })
+
+  it('moves a group together and ungroups it', async () => {
+    const { user } = await openOnTape()
+    const table = await screen.findByRole('grid', { name: 'Scenes of the tape' })
+    await user.click(within(table).getByRole('button', { name: 'Add scene Scene 1' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
+    const last = () => mock.timelines[1]?.at(-1)
+    const member = (await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ }))[0]!
+    await user.click(member)
+    await user.keyboard('{Control>}{ArrowRight}{/Control}')
+    await waitFor(() => expect(last()?.label).toBe('Moved a group'))
+    expect(Number(last()?.doc.shots[0]?.at)).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: 'Ungroup' }))
+    await waitFor(() => expect(last()?.label).toBe('Ungrouped'))
+  })
+
+  it('moves a shot alone and trims it at either end', async () => {
+    const { user } = await openOnTape()
+    await user.click(await screen.findByRole('radio', { name: 'Shots' }))
+    const list = await screen.findByRole('grid', { name: 'Shots of the tape' })
+    for (const n of [1, 2]) {
+      await user.click(within(list).getByRole('button', { name: `Add shot Shot ${n}` }))
+      await waitFor(() => expect(mock.timelines[1]?.length).toBe(n))
+    }
+    const last = () => mock.timelines[1]?.at(-1)
+    const shots = () => screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ })
+    ;(await shots()).at(-1)!.focus()
+    await user.keyboard('{Alt>}{ArrowRight}{/Alt}')
+    await waitFor(() => expect(last()?.label).toBe('Trimmed a shot'))
+    ;(await shots()).at(-1)!.focus()
+    await user.keyboard('{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}')
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(4))
+    ;(await shots()).at(-1)!.focus()
+    await user.keyboard('{Control>}{ArrowRight}{/Control}')
+    await waitFor(() => expect(last()?.label).toBe('Moved a shot'))
+  }, 30_000)
+
+  it('groups two shots by hand', async () => {
+    const { user } = await openOnTape()
+    await user.click(await screen.findByRole('radio', { name: 'Shots' }))
+    const list = await screen.findByRole('grid', { name: 'Shots of the tape' })
+    for (const n of [1, 2]) {
+      await user.click(within(list).getByRole('button', { name: `Add shot Shot ${n}` }))
+      await waitFor(() => expect(mock.timelines[1]?.length).toBe(n))
+    }
+    const last = () => mock.timelines[1]?.at(-1)
+    const [a, b] = await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ })
+    await user.click(a!)
+    await user.keyboard('{Control>}')
+    await user.click(b!)
+    await user.keyboard('{/Control}')
+    await user.click(screen.getByRole('button', { name: 'Group selection' }))
+    await waitFor(() => expect(last()?.doc.groups[0]?.how).toBe('manual'))
+  })
+
+  it('deletes a selected group and a lone shot, each as its own saved edit', async () => {
+    const { user } = await openOnTape()
+    await user.click(await screen.findByRole('radio', { name: 'Shots' }))
+    const shotsTable = await screen.findByRole('grid', { name: 'Shots of the tape' })
+    await user.click(within(shotsTable).getByRole('button', { name: 'Add shot Shot 1' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
+    await user.click(await screen.findByRole('radio', { name: 'Scenes' }))
+    const table = await screen.findByRole('grid', { name: 'Scenes of the tape' })
+    await user.click(within(table).getByRole('button', { name: 'Add scene Scene 1' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(2))
+    const all = await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ })
+    expect(all).toHaveLength(2)
+    await user.click(all[0]!)
+    await user.keyboard('{Control>}')
+    await user.click(all[1]!)
+    await user.keyboard('{/Control}')
+    await user.click(screen.getByRole('button', { name: 'Delete selection' }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots).toEqual([]))
+    expect(mock.timelines[1]?.length).toBe(4)
+  })
+
+  it("refuses a move onto another shot with the server's sentence", async () => {
+    const { user } = await openOnTape()
+    await user.click(await screen.findByRole('radio', { name: 'Shots' }))
+    const shotsTable = await screen.findByRole('grid', { name: 'Shots of the tape' })
+    await user.click(within(shotsTable).getByRole('button', { name: 'Add shot Shot 1' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
+    await user.click(within(shotsTable).getByRole('button', { name: 'Add shot Shot 2' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(2))
+    const [first] = await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ })
+    first!.focus()
+    await user.keyboard('{Control>}{ArrowRight}{/Control}')
+    expect(await screen.findByText(/would play at the same moment/)).toBeInTheDocument()
+  })
+
+  it('names a shot of a tape that has left the project, and fits the timeline to the view', async () => {
+    mock.timelines[1] = [
+      {
+        id: 1,
+        label: 'Added scene 1',
+        created: '2026-12-08T12:00:00Z',
+        doc: {
+          version: 1,
+          seq: 1,
+          groups: [],
+          shots: [{ id: 's1', source_id: 999, start: '0', end: '5', at: '0', gain_db: 0, stems: [] }],
+        },
+      },
+    ]
+    const { user } = openApp('/projects/1?tab=timeline')
+    expect(await screen.findByRole('button', { name: /Tape 999 from 0:00/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Fit to view' }))
+  })
+
+  it('deletes just a group when no lone shot is chosen', async () => {
+    const { user } = await openOnTape()
+    const table = await screen.findByRole('grid', { name: 'Scenes of the tape' })
+    await user.click(within(table).getByRole('button', { name: 'Add scene Scene 1' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
+    await user.click((await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ }))[0]!)
+    await user.click(screen.getByRole('button', { name: 'Delete selection' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(2))
+    expect(mock.timelines[1]?.at(-1)?.doc.shots).toEqual([])
+  })
+
+  it('says what is missing for a project with no tapes and for a tape with no chapters yet', async () => {
+    const { user } = openApp('/projects/1?tab=timeline')
+    await screen.findByRole('region', { name: 'Add from a tape' })
+    const other = within(screen.getByRole('combobox', { name: 'Tape' }))
+      .getAllByRole('option')
+      .find(o => o.textContent !== TAPE)
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Tape' }), other!)
+    await user.click(await screen.findByRole('radio', { name: 'Chapters' }))
+    expect(await screen.findByText('No chapters yet')).toBeInTheDocument()
+  })
+
+  it('says to add footage first when the project has no tapes', async () => {
+    mock.projects[0]!.sourceIds = []
+    openApp('/projects/1?tab=timeline')
+    expect(await screen.findByText('No tapes yet')).toBeInTheDocument()
+  })
+})

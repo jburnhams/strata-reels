@@ -77,6 +77,11 @@ export type CastPersonPacks = Schema<'CastPersonPacks'>
 export type ReferencePack = Schema<'ReferencePack'>
 export type ReferencePackSlot = Schema<'ReferencePackSlot'>
 
+/** A project's one timeline as the editor loads it, one saved state of it, and one edit of it (src/app/timelines.py). */
+export type TimelineState = Schema<'TimelineOut'>
+export type Step = Schema<'StepOut'>
+export type TimelineEdit = Omit<Schema<'TimelineEditIn'>, 'base' | 'name' | 'shots'> & { name?: string; shots?: string[] }
+
 export const api = createTypedApi<paths>()
 
 /** Whether a query key is a project's People tab (`keys.projectPeople`), for the writes that change who is named. */
@@ -110,6 +115,8 @@ export const keys = {
   runs: ['sources', 'runs'],
   looks: ['looks'],
   lookSamples: (id: number) => ['projects', id, 'look-samples'] as const,
+  timeline: (id: number) => ['projects', id, 'timeline'] as const,
+  timelineSteps: (id: number) => ['projects', id, 'timeline', 'steps'] as const,
   reels: ['reels'],
   projectReels: (id: number) => ['reels', 'project', id] as const,
   reel: (id: number) => ['reels', id] as const,

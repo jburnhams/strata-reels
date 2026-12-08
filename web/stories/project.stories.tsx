@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { addFails, projectEmpty, projectError, projectLoading } from '../src/mocks/handlers'
+import { addFails, mock, projectEmpty, projectError, projectLoading } from '../src/mocks/handlers'
+import { tapeId } from '../src/mocks/tape'
+import { exampleTimeline } from '../src/mocks/timeline'
 import { AppAt } from './app-at'
 
 // A project's Sources tab: the Library, which holds the fixtures' five tapes.
@@ -27,3 +29,12 @@ export const AddingFails: Story = { beforeEach: ({ msw }) => msw.use(addFails), 
 export const Phone: Story = { tags: ['visual-phone'] }
 /** The Look tab: the project's footage with no look, to choose one on. */
 export const LookTab: Story = { render: () => <AppAt route="/projects/1?tab=look" /> }
+/** The Timeline tab with nothing on it yet: the tapes to add from, an empty preview and timeline, no history. */
+export const TimelineTab: Story = { render: () => <AppAt route="/projects/1?tab=timeline" /> }
+/** The Timeline tab with a scene (a group), a lone shot and another scene on it, and the history of adding them. */
+export const TimelineEdited: Story = {
+  render: () => <AppAt route="/projects/1?tab=timeline" />,
+  beforeEach: () => {
+    mock.timelines[1] = exampleTimeline(tapeId)
+  },
+}

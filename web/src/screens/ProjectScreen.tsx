@@ -11,6 +11,7 @@ import { ProjectPeople } from './ProjectPeople'
 import { ProjectSongs } from './ProjectSongs'
 import { ReelsPanel } from './ReelsScreen'
 import { describeSources, SourcesPanel, useRuns } from './SourcesScreen'
+import { TimelinePanel } from './TimelinePanel'
 
 export function ProjectScreen() {
   const id = Number(useParams().projectId)
@@ -41,12 +42,15 @@ export function ProjectScreen() {
               { value: 'sources', label: 'Sources' },
               { value: 'people', label: 'People' },
               { value: 'songs', label: 'Songs' },
+              { value: 'timeline', label: 'Timeline' },
               { value: 'reels', label: 'Reels' },
               { value: 'look', label: 'Look' },
             ]}
           >
             {tab =>
-              tab === 'reels' ? (
+              tab === 'timeline' ? (
+                <TimelinePanel project={project} />
+              ) : tab === 'reels' ? (
                 <ReelsPanel project={project} />
               ) : tab === 'people' ? (
                 <ProjectPeople project={project} />

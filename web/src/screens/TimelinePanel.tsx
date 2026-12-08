@@ -1,0 +1,343 @@
+// The one question: "What am I putting together from this project's footage, and how does it play?" A project has one
+// timeline (src/app/timelines.py, docs/overview.md §6d): shots, each a stretch of one tape placed in time, some grouped
+// because they were added together (a chapter, a scene) or by the person. This is its editor: the project's tapes' chapters,
+// scenes and shots to add from, the preview of what is on the timeline, and the timeline itself to move, trim, group and delete on.
+//
+// - Every edit is its own saved revision (the server's history): the screen holds the revision it showed (`base`) and a
+//   save made on an older one is refused (409), so two windows do not overwrite each other; the screen then reads again and
+//   says so. There is no unsaved state to lose, so there is no Save button; History lists the saved states, and Go back saves
+//   one of them again as the newest.
+// - Adding copies the chapter's, scene's or shot's exact range, so later regrouping of the tape does not move what is cut.
+// - The preview is strata-react's EditListPlayer over the shots in timeline order; a gap between shots is skipped, not played.
+// - A group moves, selects and deletes as one (Timeline `groups`); Alt on a member acts on that shot alone. Grouping and
+//   ungrouping act on the selection.
+// - Layout is plain panes in a grid, not a Workspace: v1 has one editing view and no pane the person would resize or fold yet.
+import { useQueryClient } from '@tanstack/react-query'
+import { useMemo, useRef, useState } from 'react'
+import {
+  Alert,
+  Button,
+  type Column,
+  DataTable,
+  DataView,
+  EditListPlayer,
+  type EditListState,
+  EmptyState,
+  format,
+  NativeSelect,
+  noGroupOverlap,
+  RowAction,
+  Skeleton,
+  Timeline,
+  type TimelineChange,
+  TimelineZoomControls,
+  ToggleGroup,
+  useAsyncAction,
+  useLoad,
+  useTimelineZoom,
+} from 'strata-react'
+import { api, keys, type ProjectDetail, type Scenes, type Step, type TimelineEdit, type TimelineState } from '../api'
+import { aspectNumber } from './ReelScreen'
+import { chapterName, frameRate } from './TapeScreen'
+import { type DocShot, editOfChange, groupStart, groupsOf, itemsOf, readDoc, seconds, text } from './timelineDoc'
+
+const LANES = [{ id: 'video', label: 'Video' }]
+
+export function TimelinePanel({ project }: { project: ProjectDetail }) {
+  const load = useLoad({
+    queryKey: keys.timeline(project.id),
+    queryFn: () => api.get('/api/projects/{project_id}/timeline', { path: { project_id: project.id } }),
+  })
+  return (
+    <DataView
+      state={load}
+      isEmpty={() => false}
+      skeleton={<Skeleton className="h-64 w-full" />}
+      empty={<EmptyState title="No timeline">The project has no timeline.</EmptyState>}
+    >
+      {tl => <Editor project={project} tl={tl} />}
+    </DataView>
+  )
+}
+
+function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) {
+  const queryClient = useQueryClient()
+  const doc = useMemo(() => readDoc(tl.doc), [tl.doc])
+  const nameOf = useMemo(() => {
+    const names = new Map(project.members.map(m => [m.id, m.name]))
+    return (id: number) => names.get(id) ?? `Tape ${id}`
+  }, [project.members])
+  const items = useMemo(() => itemsOf(doc, nameOf), [doc, nameOf])
+  const groups = useMemo(() => groupsOf(doc), [doc])
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [position, setPosition] = useState(0)
+  const zoom = useTimelineZoom({ initial: 1, min: 0.02, max: 120 })
+  const player = useRef<EditListState | null>(null)
+
+  // A save's answer is the new timeline; read it in, and read the history again. A refused save (another window saved first,
+  // 409) reads the timeline again, so the next edit names the revision that is there.
+  // The revision the next edit names: the newest one saved here, which several edits in a row (deleting a group, then a shot)
+  // need before the screen has drawn again.
+  const revision = useRef(tl.revision)
+  revision.current = tl.revision
+  const saved = async (next: TimelineState) => {
+    revision.current = next.revision
+    queryClient.setQueryData(keys.timeline(project.id), next)
+    await queryClient.invalidateQueries({ queryKey: keys.timelineSteps(project.id) })
+  }
+  const send = useAsyncAction(
+    async (edit: TimelineEdit) => {
+      await saved(
+        await api.post('/api/projects/{project_id}/timeline/edit', {
+          path: { project_id: project.id },
+          json: { name: 'Group', shots: [], ...edit, base: revision.current },
+        }),
+      )
+    },
+    { onError: () => void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) }) },
+  )
+  const add = useAsyncAction(
+    async (source_id: number, kind: 'chapter' | 'scene' | 'shot', index: number) => {
+      await saved(
+        await api.post('/api/projects/{project_id}/timeline/add', {
+          path: { project_id: project.id },
+          json: { base: revision.current, source_id, kind, index },
+        }),
+      )
+    },
+    { onError: () => void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) }) },
+  )
+  const error = send.error ?? add.error
+
+  const byId = useMemo(() => new Map(doc.shots.map(s => [s.id, s])), [doc.shots])
+  const onItemChange = (id: string, next: TimelineChange) => {
+    // Every item the Timeline reports is one of `doc.shots`, so the shot is there.
+    void send.run(editOfChange(byId.get(id) as DocShot, next))
+  }
+  const onGroupMove = (groupId: string, by: number) => {
+    void send.run({ op: 'move', group: groupId, at: text(groupStart(doc, groupId) + by) })
+  }
+  const onDelete = (ids: string[]) => {
+    const whole = doc.groups.filter(g => g.members.every(m => ids.includes(m))).map(g => g.id)
+    const inGroups = new Set(doc.groups.filter(g => whole.includes(g.id)).flatMap(g => g.members))
+    const single = ids.filter(i => !inGroups.has(i))
+    // The server's delete takes shots and at most one group per edit: a group goes with its own edit, the rest with another.
+    void (async () => {
+      for (const g of whole) await send.run({ op: 'delete', group: g })
+      if (single.length) await send.run({ op: 'delete', shots: single })
+      setSelected(new Set())
+    })()
+  }
+  const chosen = [...selected]
+  const chosenGroups = doc.groups.filter(g => g.members.some(m => selected.has(m)))
+  const clips = useMemo(
+    () =>
+      doc.shots.map(s => ({
+        id: s.id,
+        src: api.url(`/api/sources/${s.source_id}/proxy`),
+        start: seconds(s.start),
+        end: seconds(s.end),
+        label: nameOf(s.source_id),
+      })),
+    [doc.shots, nameOf],
+  )
+  const first = project.members.find(m => m.id === doc.shots[0]?.source_id) ?? project.members[0]
+  // Room past the last shot, or nothing could be moved later: the axis is always a little longer than the edit.
+  const end = Math.max(tl.duration_seconds + 30, 60)
+
+  return (
+    <div className="grid gap-6">
+      {error && (
+        <Alert tone="warning" title="That edit was not saved">
+          {error}
+        </Alert>
+      )}
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] xl:items-start">
+        <Browser project={project} onAdd={(s, k, i) => void add.run(s, k, i)} />
+        <section aria-label="Preview" className="grid min-w-0 gap-3">
+          <EditListPlayer
+            label="Preview of the timeline"
+            clips={clips}
+            aspect={aspectNumber(first)}
+            fps={first ? frameRate(first) : undefined}
+            playerRef={player}
+            empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape on the left.</EmptyState>}
+            className="w-full max-w-2xl"
+          />
+        </section>
+      </div>
+      <section aria-label="Timeline" className="grid min-w-0 gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="type-heading mr-auto">Timeline</h2>
+          <Button
+            variant="outline"
+            disabled={chosen.length < 2}
+            onPress={() => void send.run({ op: 'group', shots: chosen, name: 'Group' })}
+          >
+            Group selection
+          </Button>
+          <Button
+            variant="outline"
+            disabled={chosenGroups.length !== 1}
+            onPress={() => void send.run({ op: 'ungroup', group: chosenGroups[0]?.id })}
+          >
+            Ungroup
+          </Button>
+          <Button variant="outline" disabled={chosen.length === 0} onPress={() => onDelete(chosen)}>
+            Delete selection
+          </Button>
+          <TimelineZoomControls zoom={{ zoomIn: zoom.zoomIn, zoomOut: zoom.zoomOut, fit: () => zoom.fit(900, end) }} />
+        </div>
+        <Timeline
+          label="Project timeline"
+          lanes={LANES}
+          items={items}
+          groups={groups}
+          to={end}
+          zoom={zoom.zoom}
+          onZoomChange={zoom.setZoom}
+          position={position}
+          onPositionChange={setPosition}
+          selectedIds={selected}
+          onSelect={ids => setSelected(new Set(ids))}
+          onItemChange={onItemChange}
+          onGroupMove={onGroupMove}
+          validateGroupMove={noGroupOverlap(items)}
+          onDelete={onDelete}
+          minLength={0.1}
+          step={0.5}
+          formatTime={format.runningTime}
+          empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape.</EmptyState>}
+        />
+      </section>
+      <History project={project} tl={tl} onRestore={r => void send.run({ op: 'restore', revision: r })} />
+    </div>
+  )
+}
+
+type Kind = 'chapter' | 'scene' | 'shot'
+
+/** What to add from: one of the project's tapes, and whether to list its chapters, scenes or shots. */
+function Browser({ project, onAdd }: { project: ProjectDetail; onAdd: (source: number, kind: Kind, index: number) => void }) {
+  const [tape, setTape] = useState(String(project.members[0]?.id ?? ''))
+  const [kind, setKind] = useState<Kind>('scene')
+  const id = Number(tape)
+  return (
+    <section aria-label="Add from a tape" className="grid min-w-0 content-start gap-3">
+      <h2 className="type-heading">Add from a tape</h2>
+      {project.members.length === 0 ? (
+        <EmptyState title="No tapes yet">Add footage on the Sources tab first.</EmptyState>
+      ) : (
+        <>
+          <NativeSelect aria-label="Tape" value={tape} onChange={e => setTape(e.target.value)}>
+            {project.members.map(m => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </NativeSelect>
+          <ToggleGroup
+            label="What to add"
+            value={kind}
+            onChange={v => setKind(v as Kind)}
+            options={[
+              { value: 'chapter', label: 'Chapters' },
+              { value: 'scene', label: 'Scenes' },
+              { value: 'shot', label: 'Shots' },
+            ]}
+          />
+          <Pieces id={id} kind={kind} onAdd={onAdd} />
+        </>
+      )}
+    </section>
+  )
+}
+
+const CAPTION: Record<Kind, string> = { chapter: 'Chapters of the tape', scene: 'Scenes of the tape', shot: 'Shots of the tape' }
+
+type Piece = { index: number; name: string; start: number; end: number }
+
+/** The tape's chapters, scenes or shots as a list to add from. */
+function Pieces({ id, kind, onAdd }: { id: number; kind: Kind; onAdd: (source: number, kind: Kind, index: number) => void }) {
+  const load = useLoad({
+    queryKey: keys.scenes(id),
+    queryFn: () => api.get('/api/sources/{source_id}/scenes', { path: { source_id: id } }),
+  })
+  const columns = useMemo<Column<Piece>[]>(
+    () => [
+      { key: 'name', header: 'Name', value: p => p.index, cell: p => p.name },
+      { key: 'start', header: 'At', numeric: true, value: p => p.start, cell: p => format.runningTime(p.start) },
+      { key: 'length', header: 'Length', numeric: true, value: p => p.end - p.start, cell: p => format.runningTime(p.end - p.start) },
+      {
+        key: 'add',
+        header: 'Add',
+        hideHeader: true,
+        cell: p => <RowAction label="Add" subject={`${kind} ${p.name}`} onClick={() => onAdd(id, kind, p.index)} />,
+      },
+    ],
+    [id, kind, onAdd],
+  )
+  return (
+    <DataView
+      state={load}
+      isEmpty={d => piecesOf(d, kind).length === 0}
+      skeleton={<Skeleton className="h-40 w-full" />}
+      empty={<EmptyState title={`No ${kind}s yet`}>This tape has none: its analysis has not got that far.</EmptyState>}
+    >
+      {d => <DataTable caption={CAPTION[kind]} columns={columns} rows={piecesOf(d, kind)} rowKey={p => String(p.index)} />}
+    </DataView>
+  )
+}
+
+/** The tape's chapters, scenes or shots as rows: a chapter is named by its title or name, the others by their number. */
+export function piecesOf(d: Scenes, kind: Kind): Piece[] {
+  if (kind === 'chapter') return (d.chapters ?? []).map(c => ({ index: c.index, name: chapterName(c), start: c.start, end: c.end }))
+  if (kind === 'scene') return d.scenes.map(s => ({ index: s.index, name: `Scene ${s.index + 1}`, start: s.start, end: s.end }))
+  return d.scenes.flatMap(s => s.cuts.map(c => ({ index: c.shot, name: `Shot ${c.shot + 1}`, start: c.start, end: c.end })))
+}
+
+/** The saved states, newest first; going back saves one again as the newest, so the history only grows. */
+function History({ project, tl, onRestore }: { project: ProjectDetail; tl: TimelineState; onRestore: (revision: number) => void }) {
+  const load = useLoad({
+    queryKey: keys.timelineSteps(project.id),
+    queryFn: () => api.get('/api/projects/{project_id}/timeline/revisions', { path: { project_id: project.id } }),
+  })
+  const columns = useMemo<Column<Step>[]>(
+    () => [
+      { key: 'label', header: 'What happened', value: s => s.label },
+      { key: 'length', header: 'Length', numeric: true, value: s => s.duration_seconds, cell: s => format.runningTime(s.duration_seconds) },
+      {
+        key: 'made',
+        header: 'Saved',
+        value: s => new Date(s.created),
+        cell: s => format.dateTime(s.created),
+        className: 'whitespace-nowrap',
+      },
+      {
+        key: 'restore',
+        header: 'Go back',
+        hideHeader: true,
+        cell: s =>
+          s.id === tl.revision ? 'Now' : <RowAction label="Go back" subject={`to: ${s.label}`} onClick={() => onRestore(s.id)} />,
+      },
+    ],
+    [tl.revision, onRestore],
+  )
+  return (
+    <section aria-labelledby="history" className="grid gap-3">
+      <h2 id="history" className="type-heading">
+        History
+      </h2>
+      <DataView
+        state={load}
+        isEmpty={d => d.length === 0}
+        skeleton={<Skeleton className="h-24 w-full" />}
+        empty={<EmptyState title="Nothing saved yet">Every edit is saved as it is made, and listed here.</EmptyState>}
+      >
+        {steps => (
+          <DataTable caption="The timeline's saved states, newest first" columns={columns} rows={steps} rowKey={s => String(s.id)} />
+        )}
+      </DataView>
+    </section>
+  )
+}

@@ -3306,7 +3306,9 @@ export interface components {
              * Op
              * @enum {string}
              */
-            op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio";
+            op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio" | "restore";
+            /** Revision */
+            revision?: number | null;
             /**
              * Shots
              * @default []

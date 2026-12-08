@@ -4808,10 +4808,22 @@
        "move",
        "trim",
        "delete",
-       "audio"
+       "audio",
+       "restore"
       ],
       "title": "Op",
       "type": "string"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
      },
      "shots": {
       "default": [],
