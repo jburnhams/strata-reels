@@ -389,3 +389,22 @@ def test_the_project_people_route_reads_its_members_and_refuses_a_missing_projec
     got = client.get(f"/api/projects/{pid}/people").json()
     assert ([p["name"] for p in got["people"]], got["waiting"]) == (["Ann"], [])
     assert client.get("/api/projects/999/people").status_code == 404
+
+
+def test_a_cold_project_read_scans_the_apps_pictures_once_however_many_tapes(engine, tmp_path, tape_faces, monkeypatch):
+    one = added(engine, tmp_path, "one.mkv", "ab")
+    two = added(engine, tmp_path, "two.mkv", "cd")
+    scans: list[int] = []
+    real = fs.images
+    monkeypatch.setattr(fs, "images", lambda *a, **k: (scans.append(1), real(*a, **k))[1])
+    with Session(engine) as s:
+        tracked(s, one)
+        tracked(s, two)
+        people.answer(s, one, ["1", "2"], "name", author="person", name="Ann")
+        people.answer(s, two, ["1"], "name", author="person", name="Bea")
+        people._forget_old()  # pyright: ignore[reportPrivateUsage]
+        people.forget()
+        scans.clear()
+        got = people.project_people(s, [one, two])
+        assert sorted(p.name or "" for p in got.people) == ["Ann", "Bea"]
+        assert len(scans) == 1

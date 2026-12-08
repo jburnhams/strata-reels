@@ -332,14 +332,16 @@ def said_key(db: Session, source: Source) -> list[int]:
     return [o.id for o in overrides.active(db, "tape", source.id) if o.kind in (SKIP, SAID)]
 
 
-def decisions(faces: Mapping[str, Sequence[int]], tag: str) -> dict[int, tuple[int | None, str | None]]:
+def decisions(
+    faces: Mapping[str, Sequence[int]], tag: str, images: Iterable[fs.IndexedImage] | None = None
+) -> dict[int, tuple[int | None, str | None]]:
     """face id -> (person, status) for the tape's stills, read from the face store. Asked by the app's own tag, not the
     tape's (`tag`, kept for the callers): the app tag is opt-in, and the face store leaves an opt-in tag's pictures out of
     every list that does not name it, so a read by the tape's tag answered nothing and every answer the person gave
     looked unanswered after a reload (2026-11-28). The app's pictures of every tape, kept to this tape's faces."""
     want = {f for ids in faces.values() for f in ids}
     out: dict[int, tuple[int | None, str | None]] = {}
-    for img in fs.images(APP, tag=TAG):
+    for img in fs.images(APP, tag=TAG) if images is None else images:  # `images`: one scan shared by several tapes
         if tag not in img.tags:
             continue
         for f in img.faces:
@@ -642,6 +644,16 @@ def project_people(db: Session, tapes: Sequence[Source]) -> ProjectPeople:
     grouping of the open tracks: that is the tape's own tab, and the slow part of it)."""
     per: dict[int, list[tuple[Source, list[str], float, Member | None]]] = defaultdict(list)
     waiting: list[str] = []
+    scan: list[fs.IndexedImage] | None = (
+        None  # the app's whole picture list, read once however many tapes miss the cache
+    )
+
+    def decided(faces: dict[str, list[int]], tag: str) -> dict[int, tuple[int | None, str | None]]:
+        nonlocal scan
+        if scan is None:
+            scan = list(fs.images(APP, tag=TAG))
+        return decisions(faces, tag, scan)
+
     for source in tapes:
         kept = current_store(db, source)
         tracked = current_tracks(db, source)
@@ -651,7 +663,7 @@ def project_people(db: Session, tapes: Sequence[Source]) -> ProjectPeople:
         _forget_old()
         faces: dict[str, list[int]] = kept.payload["faces"]
         said: dict[int, tuple[int | None, str | None]] = _reuse(
-            db, "said", kept.id, lambda f=faces, k=kept: decisions(f, k.payload["tag"])
+            db, "said", kept.id, lambda f=faces, k=kept: decided(f, k.payload["tag"])
         )
         state = decide(faces, said, skipped(db, source, kept))
         by_id = {str(t.id): t for t in tracks_of(tracked).tracks}

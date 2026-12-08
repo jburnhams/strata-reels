@@ -7,8 +7,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **Projects: people across tapes (step 3 of 4; branch `claude/project-thread-omq9mc`).** Names already carry across tapes, because the face store keeps one identity per person and suggests it from every confirmed face; what a project lacked was a place that adds them up. It is read from each tape's own answers, so no table and no migration.
 - `src/app/people.py`: `project_people` and its models (`ProjectPeople`, `ProjectPerson`, `PersonOnTape`): per member tape the named people's tracks and seconds (no grouping of open tracks), merged by identity, tapes whose faces are not stored listed as waiting.
 - `src/app/server/app.py`: `GET /api/projects/{id}/people`. `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `web/src/api.ts`: the `ProjectPeople` type and the `projectPeople` query key. `web/src/screens/TapePeople.tsx`: an answer invalidates the projects' people reads.
 - `web/src/screens/ProjectPeople.tsx` (new), `ProjectScreen.tsx`: a People tab (`?tab=people`) with each person's tapes linked to that tape's People tab. `web/src/mocks/handlers.ts`, `web/stories/project.stories.tsx`, `web/strata-visual.config.ts`: the mock, a story and a route state.
-- `tests/unit/test_people.py`, `web/tests/`: merge, waiting tapes, the route, the tab and its words.
+- `tests/unit/test_people.py`, `web/tests/integration/ProjectsScreen.test.tsx`, `web/tests/unit/logic.test.ts`: merge, waiting tapes, the route, the tab and its words.
+- `web/tests/visual/baselines/`: **new** `project-people--default--*` and `screens-project--people--*`; the project, project-reels and their stories' baselines changed because the tab bar gains People.
+- Review fixes: the tapes of a cold read share one scan of the app's pictures (`decisions(images=)`); a naming answer refreshes the project's People tab.
 - `docs/overview.md` §6a, `docs/implementation-plan.md`: step 3 marked built.
 
 ## 2026-12-07
