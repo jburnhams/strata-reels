@@ -154,7 +154,24 @@ def _as_grade(g: dict[str, Any]) -> colour.Grade:
 
 
 def current(db: Session, source: Source) -> Result | None:
-    return next((r for r in results.current(db, source, "colour") if r.span_start is None), None)
+    """The tape's grades, if they were made from the keyframes of the shots as they are now. A re-cut (new shots) or a
+    re-run keyframes step leaves the old grades on the wrong boundaries, so they count as none until the colour step has run
+    again (the render then uses no fix, and says so in its key)."""
+    found = shots.current(db, source)
+    if found is None:
+        return None
+    try:
+        keys = shots.keyframes_of(db, source, found)
+    except KeyError:
+        return None
+    return next(
+        (
+            r
+            for r in results.current(db, source, "colour")
+            if r.span_start is None and r.parameters.get("keyframes") == keys.cache_key
+        ),
+        None,
+    )
 
 
 def _left(db: Session, source: Source) -> set[int]:

@@ -361,8 +361,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     ) -> FileResponse:
         look = look or None  # the page sends no look as an empty value
         project = projects.get(s, project_id)
-        frame = looks.sample_path(s, project, n)
-        grade = looks.sample_fix(s, project, n) if fix else None  # the shot's colour fix, as the render would lay it
+        frame, grade = looks.pick(s, project, n, fix=fix)  # the shot's colour fix, as the render would lay it
         results.release(s)
         return FileResponse(
             looks.preview(frame, look, strength, grade), media_type="image/jpeg", headers={"Cache-Control": REVALIDATE}

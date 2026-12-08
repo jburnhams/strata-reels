@@ -103,6 +103,20 @@ def test_a_tape_with_no_grades_yet_is_rendered_as_it_is(engine, tmp_path, tape_m
         ]
 
 
+def test_grades_made_from_other_keyframes_than_the_shots_now_have_count_as_none(engine, tmp_path, tape_models):
+    sid = analysed(engine, tmp_path)
+    with Session(engine) as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        r = colour.current(s, src)
+        assert r is not None
+        r.parameters = {**r.parameters, "keyframes": "of-a-cut-since-moved"}  # the shots were re-cut after the grades
+        s.commit()
+        assert colour.current(s, src) is None
+        assert colour.shots_of(s, src) == []
+        assert [p.grade for p in colour.spans(s, src, Fraction(1), Fraction(3), fix=True)] == [None]
+
+
 def test_the_render_cuts_at_the_shots_with_each_grade_and_the_fix_is_in_the_key(engine, tmp_path, tape_models, made):
     sid = analysed(engine, tmp_path)
     q = jobs.queue(engine)
@@ -161,6 +175,24 @@ def test_a_sample_picture_is_shown_with_its_own_shots_fix(engine, tmp_path, tape
         assert looks.sample_fix(s, library, first[0].n) is None  # a shot the person left has none
         with pytest.raises(KeyError, match="no sample"):
             looks.sample_fix(s, library, 99)
+
+
+def test_a_sample_a_little_after_a_frame_takes_the_next_frames_shot(engine, tmp_path, tape_models, monkeypatch):
+    from app import looks
+
+    sid = analysed(engine, tmp_path)
+    with Session(engine, expire_on_commit=False) as s:
+        library = projects.library(s)
+        # shot two starts at frame 100 (4 s at 25 fps); a picture at 3.95 is frame 99's, one at 3.999 is the first frame at or after it: 100's
+        sample = lambda t: [(looks.SampleOut(n=0, source_id=sid, source_name="t", time=t), "x.jpg")]  # noqa: E731
+        monkeypatch.setattr(looks, "_pool", lambda db, project: sample(3.95))
+        before = looks.pick(s, library, 0, fix=True)[1]
+        monkeypatch.setattr(looks, "_pool", lambda db, project: sample(3.999))
+        after = looks.pick(s, library, 0, fix=True)[1]
+        assert before is not None
+        assert after is not None
+        assert before.gain != after.gain
+        assert looks.pick(s, library, 0, fix=False) == ("x.jpg", None)
 
 
 def test_the_routes_list_a_tapes_shots_and_leave_one(client: TestClient, engine, tmp_path, tape_models):
