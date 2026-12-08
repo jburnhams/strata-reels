@@ -80,7 +80,15 @@ export const mock = {
   stemsExtracting: new Set<number>(),
 }
 
-type MockProject = { id: number; name: string; created: string; sourceIds: number[]; look?: string | null; lookStrength?: number }
+type MockProject = {
+  id: number
+  name: string
+  created: string
+  sourceIds: number[]
+  look?: string | null
+  lookStrength?: number
+  neutralise?: boolean
+}
 function initialProjects(): MockProject[] {
   return [{ id: 1, name: 'Library', created: '2026-11-23T09:00:00Z', sourceIds: initialSources.map(s => s.id) }]
 }
@@ -276,6 +284,7 @@ const projectOut = (p: MockProject) => ({
   reels: mock.reels.filter(r => r.project_id === p.id).length,
   look: p.look ?? null,
   look_strength: p.lookStrength ?? 1,
+  neutralise: p.neutralise ?? true,
   members: p.sourceIds.flatMap(id => sourceOf(id) ?? []),
 })
 const reelOf = (id: unknown) => mock.reels.find(r => r.id === Number(id))
@@ -338,8 +347,8 @@ export const mockLooks = [
 ]
 const lookTint = (id: unknown) => mockLooks.find(l => l.id === id)?.tint ?? '#7a7a7a'
 /** A sample picture: the footage drawn flat, and the look as a wash over it. */
-const sampleSvg = (look: unknown, strength: number) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360"><rect width="480" height="360" fill="#9aa59a"/><rect y="220" width="480" height="140" fill="#6f7a5e"/><circle cx="330" cy="110" r="44" fill="#e8dcb4"/>${look ? `<rect width="480" height="360" fill="${lookTint(look)}" opacity="${(0.45 * strength).toFixed(2)}"/>` : ''}</svg>`
+const sampleSvg = (look: unknown, strength: number, fix: boolean) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360"><rect width="480" height="360" fill="${fix ? '#a3a9a0' : '#9aa59a'}"/><rect y="220" width="480" height="140" fill="#6f7a5e"/><circle cx="330" cy="110" r="44" fill="#e8dcb4"/>${look ? `<rect width="480" height="360" fill="${lookTint(look)}" opacity="${(0.45 * strength).toFixed(2)}"/>` : ''}</svg>`
 
 export const handlers = [
   http.get(at(paths.health), () => HttpResponse.json({ ok: true, version: systemStatus.version, commit: systemStatus.commit })),
@@ -350,7 +359,7 @@ export const handlers = [
   http.put(at(paths.projectLook), async ({ params, request }) => {
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)
-    const body = (await request.json()) as { look?: string | null; strength?: number }
+    const body = (await request.json()) as { look?: string | null; strength?: number; neutralise?: boolean | null }
     if (body.look && !mockLooks.some(l => l.id === body.look))
       return new HttpResponse(JSON.stringify({ detail: `there is no look ${body.look}` }), {
         status: 400,
@@ -358,6 +367,7 @@ export const handlers = [
       })
     p.look = body.look ?? null
     p.lookStrength = body.strength ?? 1
+    if (body.neutralise != null) p.neutralise = body.neutralise
     return HttpResponse.json(projectOut(p))
   }),
   http.get(at(paths.lookSamples), ({ params }) =>
@@ -374,7 +384,9 @@ export const handlers = [
   ),
   http.get(at(paths.lookSample), ({ request }) => {
     const q = new URL(request.url).searchParams
-    return new HttpResponse(sampleSvg(q.get('look'), Number(q.get('strength') ?? 1)), { headers: { 'Content-Type': 'image/svg+xml' } })
+    return new HttpResponse(sampleSvg(q.get('look'), Number(q.get('strength') ?? 1), q.get('fix') === 'true'), {
+      headers: { 'Content-Type': 'image/svg+xml' },
+    })
   }),
   http.get(at(paths.projects), () => HttpResponse.json(mock.projects.map(p => ({ ...projectOut(p), members: undefined })))),
   http.post(at(paths.projects), async ({ request }) => {

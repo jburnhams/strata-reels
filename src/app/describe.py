@@ -47,12 +47,7 @@ def scene_frames(shots_payload: dict[str, Any], scene: dict[str, Any], kept: set
 
 
 def _keyframes(db: Session, source: Source, found: Result) -> Result:
-    keys = next(
-        (r for r in results.current(db, source, "keyframes") if r.parameters.get("shots") == found.cache_key), None
-    )
-    if keys is None:
-        raise KeyError(f"{source.name} has no keyframes yet")
-    return keys
+    return shots.keyframes_of(db, source, found)
 
 
 def _inputs(db: Session, source: Source) -> tuple[Result, Result, Result]:

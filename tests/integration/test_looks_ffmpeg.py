@@ -60,3 +60,18 @@ def test_a_preview_applies_the_look_through_the_renders_graph(tmp_path):
     assert looks.preview(frame, "builtin:warm-slide", 1.0) != grey
     with pytest.raises(KeyError, match="no look"):
         looks.preview(frame, "builtin:nope", 1.0)
+
+
+def test_a_preview_with_a_colour_fix_lays_it_before_the_look(tmp_path):
+    from strata_python import grade
+
+    frame = str(tmp_path / "thumb.jpg")
+    _ffmpeg("-f", "lavfi", "-i", "color=c=0x806040:size=640x480", "-frames:v", "1", "-pix_fmt", "yuvj420p", frame)
+    plain = _uv(looks.preview(frame, None, 1.0))
+    cooler = grade.Grade(gain=(0.85, 1.0, 1.15))  # less red, more blue: the warm cast of this colour pulled back
+    fixed = looks.preview(frame, None, 1.0, cooler)
+    f = _uv(fixed)
+    assert f[0] > plain[0] + 3  # more blue (U)
+    assert f[1] < plain[1] - 3  # less red (V)
+    assert looks.preview(frame, None, 1.0, cooler) == fixed  # found, not made again
+    assert looks.preview(frame, None, 1.0, grade.Grade()) == looks.preview(frame, None, 1.0)  # the identity is no fix

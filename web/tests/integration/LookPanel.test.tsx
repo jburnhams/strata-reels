@@ -8,11 +8,12 @@ describe('Look tab', () => {
     const { user, router } = openApp('/projects/1?tab=look')
     const none = await screen.findByRole('radio', { name: /No look/ })
     expect(none).toBeChecked()
-    expect((await screen.findAllByRole('img', { name: /as shot/ })).length).toBe(3)
+    expect((await screen.findAllByRole('img', { name: /colour fixed/ })).length).toBe(3)
     expect(screen.getByRole('button', { name: 'Apply look' })).toBeDisabled()
 
     await user.click(await screen.findByRole('radio', { name: /Warm slide/ }))
     const pictures = await screen.findAllByRole('img', { name: /with the look/ })
+    expect(pictures[0]?.getAttribute('src')).toContain('fix=true')
     expect(pictures[0]?.getAttribute('src')).toContain('look=builtin%3Awarm-slide')
     expect(mock.projects[0]?.look ?? null).toBeNull()
     expect(router.state.location.search).toBe('?tab=look')
@@ -33,7 +34,7 @@ describe('Look tab', () => {
 
   it('asks the server for the footage as shot when no look is chosen', async () => {
     openApp('/projects/1?tab=look')
-    const pictures = await screen.findAllByRole('img', { name: /as shot/ })
+    const pictures = await screen.findAllByRole('img', { name: /colour fixed/ })
     expect(pictures[0]?.getAttribute('src')).not.toContain('look=')
   })
 
@@ -52,5 +53,16 @@ describe('Look tab', () => {
     await user.click(screen.getByRole('button', { name: 'Apply look' }))
     expect(await screen.findByText(/there is no look/)).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /Warm slide/ })).toBeChecked()
+  })
+
+  it('fixes each shot by default, shows the footage as shot with the switch off, and keeps the choice when applied', async () => {
+    const { user } = openApp('/projects/1?tab=look')
+    const fix = await screen.findByRole('switch', { name: /Fix each shot/ })
+    expect(fix).toBeChecked()
+    await user.click(fix)
+    const shot = await screen.findAllByRole('img', { name: /as shot/ })
+    expect(shot[0]?.getAttribute('src')).toContain('fix=false')
+    await user.click(screen.getByRole('button', { name: 'Apply look' }))
+    await waitFor(() => expect(mock.projects[0]?.neutralise).toBe(false))
   })
 })

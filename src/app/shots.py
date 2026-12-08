@@ -137,6 +137,16 @@ def detect(db: Session, source: Source, *, job_id: int | None = None) -> tuple[R
     )
 
 
+def keyframes_of(db: Session, source: Source, found: Result) -> Result:
+    """The keyframes made from the shots result `found`. KeyError before they are made."""
+    keys = next(
+        (r for r in results.current(db, source, "keyframes") if r.parameters.get("shots") == found.cache_key), None
+    )
+    if keys is None:
+        raise KeyError(f"{source.name} has no keyframes yet")
+    return keys
+
+
 def current(db: Session, source: Source) -> Result | None:
     """The source's shots result now (the whole-source one), or None before the shots step has run."""
     return next((r for r in results.current(db, source, "shots") if r.span_start is None), None)

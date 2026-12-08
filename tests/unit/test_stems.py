@@ -227,7 +227,7 @@ def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, m
         r_stale = Render(reel_id=reel.id, revision_id=rev_mix1.id, key=k_mix1)
         s.add(r_stale)
         s.commit()
-        with pytest.raises(ValueError, match="audio stems or look changed"):
+        with pytest.raises(ValueError, match="audio stems, look or colour fix changed"):
             renders.make(s, r_stale)
 
         # renders.make() raises cleanly if strata-python lacks AudioStem
@@ -251,6 +251,7 @@ def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, m
             span: Any
             gain_db: float = 0.0
             audio_stems: tuple[FakeAudioStem, ...] = ()
+            grade: Any = None
 
         captured: list[Any] = []
 

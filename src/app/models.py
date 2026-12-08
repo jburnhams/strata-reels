@@ -14,7 +14,20 @@ the local SQLite fallback and on the shared Postgres; see strata-python's README
 import datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, DateTime, Float, ForeignKey, Index, Integer, MetaData, String, Text
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Text,
+    true,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, MappedAsDataclass, mapped_column
 from strata_python.db import NAMING_CONVENTION
 from strata_python.tasks.queue import jobs_table
@@ -67,6 +80,8 @@ class Project(Base):
     # of it. A setting of the output, so changing it touches no result of any tape.
     look: Mapped[str | None] = mapped_column(String(100), default=None)
     look_strength: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")
+    # whether renders get each shot's colour fix (`colour.py`); on by default (Jonathan, 2026-12-08), off to see the footage as shot
+    neutralise: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
 class ProjectSource(Base):

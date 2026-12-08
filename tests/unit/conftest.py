@@ -7,6 +7,7 @@ from fractions import Fraction
 import pytest
 from hypothesis import HealthCheck, settings
 from probes import (
+    COLOUR,
     FACES,
     NO_TRACKS,
     SHOTS,
@@ -78,7 +79,7 @@ def made(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
         calls.append(("+".join(os.path.basename(c.path) for c in cuts), "render"))
         if progress is not None:
             progress(1.0)
-        body = repr([(c.path, str(c.span.start), str(c.span.end), c.gain_db) for c in cuts]).encode()
+        body = repr([(c.path, str(c.span.start), str(c.span.end), c.gain_db, c.grade) for c in cuts]).encode()
         with open(out, "wb") as f:
             f.write(body)
         frames = sum(len(c.span.frames(mediatime.Rate.parse(25))) for c in cuts)
@@ -130,6 +131,7 @@ def tape_models(fake_models, tmp_path_factory):
             "image-embed": embeddings,
             "transcribe": SPEECH,
             "faces": FACES,
+            "colour-estimate": COLOUR,
             "face-tracks": NO_TRACKS,  # nobody to name: the people gate lets the tape through (`tape_faces` has some)
             "scene-describe": describe_scene,
             "chapter-name": name_chapter,

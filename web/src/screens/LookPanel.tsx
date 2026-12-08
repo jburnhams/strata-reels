@@ -3,7 +3,9 @@
 // changing it never re-runs a tape. The page shows the project's own footage as it is and as it would look, so the
 // choice is made on the faces and rooms it will be used on rather than on a swatch.
 //
-// - the pictures and the strength are a draft: they ask the server for a preview with `?look=&strength=`, and nothing
+// - the fix (src/app/colour.py: levels, white balance and saturation for each shot, from strata-models) is on by default and
+//   comes before the look, as in the render; the switch shows it on the pictures before it is kept;
+// - the pictures, the strength and the switch are a draft: they ask the server for a preview with `?look=&strength=`, and nothing
 //   is kept until "Apply look" (useAsyncAction -> AsyncButton), so a person can try every look without changing a render;
 // - the looks are a ChoiceGroup (one answer, each with its sentence), "No look" first; a look's licence is said where
 //   it needs saying (built-in looks are made by the app and say nothing);
@@ -11,7 +13,7 @@
 //   render in progress: the next render uses it.
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { AsyncButton, ChoiceGroup, DataView, EmptyState, Field, Slider, useAsyncAction, useLoad } from 'strata-react'
+import { AsyncButton, ChoiceGroup, DataView, EmptyState, Field, Slider, Switch, useAsyncAction, useLoad } from 'strata-react'
 import { api, keys, type ProjectDetail } from '../api'
 
 const NONE = ''
@@ -25,12 +27,13 @@ export function LookPanel({ project }: { project: ProjectDetail }) {
   })
   const [chosen, setChosen] = useState<string>(project.look ?? NONE)
   const [strength, setStrength] = useState(project.look_strength)
-  const changed = chosen !== (project.look ?? NONE) || (chosen !== NONE && strength !== project.look_strength)
+  const [fix, setFix] = useState(project.neutralise)
+  const changed = chosen !== (project.look ?? NONE) || (chosen !== NONE && strength !== project.look_strength) || fix !== project.neutralise
 
   const apply = useAsyncAction(async () => {
     await api.put('/api/projects/{project_id}/look', {
       path: { project_id: project.id },
-      json: { look: chosen === NONE ? null : chosen, strength },
+      json: { look: chosen === NONE ? null : chosen, strength, neutralise: fix },
     })
     await queryClient.invalidateQueries({ queryKey: keys.project(project.id) })
     await queryClient.invalidateQueries({ queryKey: keys.projects })
@@ -58,6 +61,12 @@ export function LookPanel({ project }: { project: ProjectDetail }) {
             />
           )}
         </DataView>
+        <Switch
+          label="Fix each shot's colour first"
+          detail="Brings back faded blacks and whites, a colour cast and lost colour, a little for each shot. Turn it off to see the footage as shot."
+          on={fix}
+          onChange={setFix}
+        />
         <Field label="Strength">
           <Slider value={strength} onChange={setStrength} min={0} max={1} step={0.05} places={2} disabled={chosen === NONE} />
         </Field>
@@ -84,9 +93,9 @@ export function LookPanel({ project }: { project: ProjectDetail }) {
               <li key={s.n} className="grid gap-2">
                 <img
                   src={api.url(
-                    `/api/projects/${project.id}/look/samples/${s.n}?${new URLSearchParams(chosen === NONE ? { strength: String(strength) } : { look: chosen, strength: String(strength) })}`,
+                    `/api/projects/${project.id}/look/samples/${s.n}?${new URLSearchParams({ ...(chosen === NONE ? {} : { look: chosen }), strength: String(strength), fix: String(fix) })}`,
                   )}
-                  alt={chosen === NONE ? `${s.source_name}, as shot` : `${s.source_name}, with the look`}
+                  alt={`${s.source_name}, ${fix ? 'colour fixed' : 'as shot'}${chosen === NONE ? '' : ', with the look'}`}
                   className="w-full rounded-surface bg-muted"
                 />
                 <span className="type-caption text-muted-foreground">{s.source_name}</span>

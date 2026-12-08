@@ -66,7 +66,7 @@ from strata_python.tasks.queue import Handler, Job, Queue, Worker
 from strata_python.workflow import Context, Pipeline, gate, request_key, step
 from strata_python.workflow.store import DbStore, enqueue
 
-from app import chapters, db, derived, describe, people, scenes, shots, songs, speakers, speech, stems
+from app import chapters, colour, db, derived, describe, people, scenes, shots, songs, speakers, speech, stems
 from app.models import JOBS, STAGES, Result, Source
 
 log = logging.getLogger(__name__)
@@ -196,6 +196,12 @@ def _faces(ctx: Context) -> dict[str, Any]:
         return _found(ctx, r, new, faces=sum(len(f["faces"]) for f in r.payload["frames"]))
 
 
+def _colour(ctx: Context) -> dict[str, Any]:
+    with Session(_records(), expire_on_commit=False) as s:
+        r, new = colour.find_grades(s, _source(s, ctx), job_id=ctx.app.job_id)
+        return _found(ctx, r, new, shots=len(r.payload["shots"]))
+
+
 def _face_tracks(ctx: Context) -> dict[str, Any]:
     with Session(_records(), expire_on_commit=False) as s:
         source = _source(s, ctx)
@@ -286,6 +292,7 @@ TAPE = Pipeline(
         step("shots", _shots, needs=("hash",), version=_version(shots.ASK, str(shots.BLACK_SHARE)), label="Find the shots"),
         step("keyframes", _keyframes, needs=("shots",), version=_version(shots.KEYFRAMES), resources=("disk",), label="Take pictures of each shot"),
         step("scenes", _scenes, needs=("shots", "keyframes"), keys=("scene_marks",), version=scenes.VERSION, label="Group the shots into scenes"),
+        step("colour", _colour, needs=("keyframes",), version=colour.VERSION, label="Work out each shot's colour fix"),
         step("faces", _faces, needs=("keyframes",), version=_version(describe.FACE_FIELDS), label="Find the faces"),
         step("face_tracks", _face_tracks, needs=("shots",), version=_version(people.ASK), resources=("disk",), label="Follow the faces"),
         step("store_faces", _store_faces, needs=("face_tracks",), version=_version(people.TAG), label="Keep the faces"),

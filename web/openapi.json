@@ -1340,6 +1340,38 @@
     "title": "GeneratePackIn",
     "type": "object"
    },
+   "GradeOut": {
+    "properties": {
+     "black": {
+      "title": "Black",
+      "type": "number"
+     },
+     "gain": {
+      "description": "red, green and blue multipliers (white balance)",
+      "items": {
+       "type": "number"
+      },
+      "title": "Gain",
+      "type": "array"
+     },
+     "saturation": {
+      "title": "Saturation",
+      "type": "number"
+     },
+     "white": {
+      "title": "White",
+      "type": "number"
+     }
+    },
+    "required": [
+     "black",
+     "white",
+     "gain",
+     "saturation"
+    ],
+    "title": "GradeOut",
+    "type": "object"
+   },
    "Group": {
     "description": "Tracks that look like one person, nobody's yet: name it, say it is not faces, or skip it; or any of its\ntracks, when it is more than one person.",
     "properties": {
@@ -1515,6 +1547,19 @@
     "title": "Known",
     "type": "object"
    },
+   "LeaveIn": {
+    "properties": {
+     "leave": {
+      "title": "Leave",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "leave"
+    ],
+    "title": "LeaveIn",
+    "type": "object"
+   },
    "LookIn": {
     "additionalProperties": false,
     "properties": {
@@ -1528,6 +1573,17 @@
        }
       ],
       "title": "Look"
+     },
+     "neutralise": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Neutralise"
      },
      "strength": {
       "default": 1.0,
@@ -2361,6 +2417,11 @@
       "title": "Name",
       "type": "string"
      },
+     "neutralise": {
+      "description": "whether renders get each shot's colour fix (`colour`)",
+      "title": "Neutralise",
+      "type": "boolean"
+     },
      "reels": {
       "title": "Reels",
       "type": "integer"
@@ -2378,6 +2439,7 @@
      "reels",
      "look",
      "look_strength",
+     "neutralise",
      "members"
     ],
     "title": "ProjectDetail",
@@ -2429,6 +2491,11 @@
       "title": "Name",
       "type": "string"
      },
+     "neutralise": {
+      "description": "whether renders get each shot's colour fix (`colour`)",
+      "title": "Neutralise",
+      "type": "boolean"
+     },
      "reels": {
       "title": "Reels",
       "type": "integer"
@@ -2445,7 +2512,8 @@
      "sources",
      "reels",
      "look",
-     "look_strength"
+     "look_strength",
+     "neutralise"
     ],
     "title": "ProjectOut",
     "type": "object"
@@ -3640,6 +3708,52 @@
      "detail"
     ],
     "title": "ServiceStatus",
+    "type": "object"
+   },
+   "ShotColour": {
+    "description": "One shot's colour fix and whether the person has said to leave the shot as it was.",
+    "properties": {
+     "end": {
+      "title": "End",
+      "type": "number"
+     },
+     "end_frame": {
+      "title": "End Frame",
+      "type": "integer"
+     },
+     "frames": {
+      "description": "how many keyframes the estimate was made from",
+      "title": "Frames",
+      "type": "integer"
+     },
+     "grade": {
+      "$ref": "#/components/schemas/GradeOut"
+     },
+     "left": {
+      "description": "the person left this shot as it was: the render applies no fix to it",
+      "title": "Left",
+      "type": "boolean"
+     },
+     "start": {
+      "description": "seconds on the tape",
+      "title": "Start",
+      "type": "number"
+     },
+     "start_frame": {
+      "title": "Start Frame",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "start_frame",
+     "end_frame",
+     "start",
+     "end",
+     "grade",
+     "frames",
+     "left"
+    ],
+    "title": "ShotColour",
     "type": "object"
    },
    "SongOut": {
@@ -5702,6 +5816,16 @@
        "title": "Strength",
        "type": "number"
       }
+     },
+     {
+      "in": "query",
+      "name": "fix",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Fix",
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -6997,6 +7121,111 @@
      }
     },
     "summary": "Get Chapter Clip"
+   }
+  },
+  "/api/sources/{source_id}/colour": {
+   "get": {
+    "operationId": "get_colour_api_sources__source_id__colour_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ShotColour"
+         },
+         "title": "Response Get Colour Api Sources  Source Id  Colour Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Colour"
+   }
+  },
+  "/api/sources/{source_id}/colour/{start_frame}": {
+   "put": {
+    "operationId": "put_colour_api_sources__source_id__colour__start_frame__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "start_frame",
+      "required": true,
+      "schema": {
+       "title": "Start Frame",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LeaveIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ShotColour"
+         },
+         "title": "Response Put Colour Api Sources  Source Id  Colour  Start Frame  Put",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Colour"
    }
   },
   "/api/sources/{source_id}/keyframes/{name}": {
