@@ -332,14 +332,16 @@ def said_key(db: Session, source: Source) -> list[int]:
     return [o.id for o in overrides.active(db, "tape", source.id) if o.kind in (SKIP, SAID)]
 
 
-def decisions(faces: Mapping[str, Sequence[int]], tag: str) -> dict[int, tuple[int | None, str | None]]:
+def decisions(
+    faces: Mapping[str, Sequence[int]], tag: str, images: Iterable[fs.IndexedImage] | None = None
+) -> dict[int, tuple[int | None, str | None]]:
     """face id -> (person, status) for the tape's stills, read from the face store. Asked by the app's own tag, not the
     tape's (`tag`, kept for the callers): the app tag is opt-in, and the face store leaves an opt-in tag's pictures out of
     every list that does not name it, so a read by the tape's tag answered nothing and every answer the person gave
     looked unanswered after a reload (2026-11-28). The app's pictures of every tape, kept to this tape's faces."""
     want = {f for ids in faces.values() for f in ids}
     out: dict[int, tuple[int | None, str | None]] = {}
-    for img in fs.images(APP, tag=TAG):
+    for img in fs.images(APP, tag=TAG) if images is None else images:  # `images`: one scan shared by several tapes
         if tag not in img.tags:
             continue
         for f in img.faces:
@@ -605,6 +607,93 @@ def members(
         )
         for k in order
     ]
+
+
+class PersonOnTape(ApiModel):
+    """How much of one person a tape of the project holds."""
+
+    source_id: int
+    source_name: str
+    tracks: int
+    seconds: float
+
+
+class ProjectPerson(ApiModel):
+    """Someone named on at least one tape of a project: the same face-store identity everywhere, so the tapes add up."""
+
+    id: int
+    name: str | None
+    tracks: int
+    seconds: float
+    face: int | None = Field(description="one of their stills, from the tape that shows them longest")
+    crop: str | None = Field(description="that still's crop, as `Member.crop`")
+    tapes: list[PersonOnTape] = Field(description="where they are, the longest first")
+
+
+class ProjectPeople(ApiModel):
+    """A project's People tab, put together when read from each tape's own answers (no table of its own: a tape's
+    names stay its own, and the face store already knows one person across tapes). `waiting` names the tapes whose faces
+    are not stored yet, so they are not counted."""
+
+    people: list[ProjectPerson]
+    waiting: list[str]
+
+
+def project_people(db: Session, tapes: Sequence[Source]) -> ProjectPeople:
+    """Who is named across `tapes`, merged by the face store's identity. Reads only what each tape has decided (no
+    grouping of the open tracks: that is the tape's own tab, and the slow part of it)."""
+    per: dict[int, list[tuple[Source, list[str], float, Member | None]]] = defaultdict(list)
+    waiting: list[str] = []
+    scan: list[fs.IndexedImage] | None = (
+        None  # the app's whole picture list, read once however many tapes miss the cache
+    )
+
+    def decided(faces: dict[str, list[int]], tag: str) -> dict[int, tuple[int | None, str | None]]:
+        nonlocal scan
+        if scan is None:
+            scan = list(fs.images(APP, tag=TAG))
+        return decisions(faces, tag, scan)
+
+    for source in tapes:
+        kept = current_store(db, source)
+        tracked = current_tracks(db, source)
+        if kept is None or tracked is None:
+            waiting.append(source.name)
+            continue
+        _forget_old()
+        faces: dict[str, list[int]] = kept.payload["faces"]
+        said: dict[int, tuple[int | None, str | None]] = _reuse(
+            db, "said", kept.id, lambda f=faces, k=kept: decided(f, k.payload["tag"])
+        )
+        state = decide(faces, said, skipped(db, source, kept))
+        by_id = {str(t.id): t for t in tracks_of(tracked).tracks}
+        mine: dict[int, list[str]] = defaultdict(list)
+        for k, who in state.person.items():
+            if k in by_id:
+                mine[who].append(k)
+        for who, ks in mine.items():
+            shown = members(source, ks, faces, by_id)[0]
+            per[who].append((source, ks, round(sum(by_id[k].end - by_id[k].start for k in ks), 1), shown))
+    out: list[ProjectPerson] = []
+    for who, seen in per.items():
+        seen.sort(key=lambda t: (-t[2], t[0].id))
+        top = seen[0][3]
+        out.append(
+            ProjectPerson(
+                id=who,
+                name=name_of(db, who),
+                tracks=sum(len(ks) for _, ks, _, _ in seen),
+                seconds=round(sum(sec for _, _, sec, _ in seen), 1),
+                face=top.face if top else None,
+                crop=top.crop if top else None,
+                tapes=[
+                    PersonOnTape(source_id=t.id, source_name=t.name, tracks=len(ks), seconds=sec)
+                    for t, ks, sec, _ in seen
+                ],
+            )
+        )
+    out.sort(key=lambda p: (-p.seconds, p.id))
+    return ProjectPeople(people=out, waiting=waiting)
 
 
 Answer = Literal["name", "not-faces", "skip"]

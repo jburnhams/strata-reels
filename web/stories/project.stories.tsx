@@ -15,6 +15,8 @@ type Story = StoryObj<typeof meta>
 export const Ready: Story = {}
 /** Sorted longest first, from the URL (?sort=length.desc). */
 export const SortedByLength: Story = { render: () => <AppAt route="/projects/1?sort=length.desc" /> }
+/** The People tab: who is named across the project's tapes (here only the tape that is all named). */
+export const People: Story = { render: () => <AppAt route="/projects/1?tab=people" /> }
 export const Loading: Story = { beforeEach: ({ msw }) => msw.use(projectLoading) }
 export const Empty: Story = { beforeEach: ({ msw }) => msw.use(projectEmpty) }
 export const ServerError: Story = { beforeEach: ({ msw }) => msw.use(projectError) }

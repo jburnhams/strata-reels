@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { colorSchemeScript, format } from 'strata-react'
 import { describe, expect, it } from 'vitest'
-import type { Revision } from '../../src/api'
+import { isProjectPeople, keys, type Revision } from '../../src/api'
 import { initialSources, systemModelsDown, systemNearlyFull, systemStatus } from '../../src/mocks/fixtures'
 import { clipsOf, renderOf, sideAReel, tapeReel } from '../../src/mocks/reels'
 import { speakersWaiting, tapeSpeakersDraft, tapeSpeakersMarked } from '../../src/mocks/speakers'
@@ -22,6 +22,7 @@ import {
   waitingScenes,
 } from '../../src/mocks/tape'
 import { describeJob, describeMore, describeQueue, isBusy } from '../../src/screens/JobsScreen'
+import { describeProjectPeople, seen } from '../../src/screens/ProjectPeople'
 import {
   aspectNumber,
   describeReel,
@@ -455,5 +456,28 @@ describe('tapeChoice', () => {
     expect(tapeChoice('all', [])).toBe('')
     expect(tapeChoice('', [{ id: 1 }, { id: 2 }])).toBe('1')
     expect(tapeChoice('2', [{ id: 1 }, { id: 2 }])).toBe('2')
+  })
+})
+
+describe('describeProjectPeople', () => {
+  it('counts the people and names the tapes not yet counted', () => {
+    expect(describeProjectPeople({ people: [], waiting: [] })).toBe('Nobody is named yet.')
+    const who = { id: 1, name: 'Ann', tracks: 3, seconds: 9, face: null, crop: null, tapes: [] }
+    expect(describeProjectPeople({ people: [who], waiting: ['a.mkv', 'b.mkv'] }).replaceAll('\u00a0', ' ')).toBe(
+      '1 person named; 2 tapes not counted yet (a.mkv, b.mkv).',
+    )
+    expect([seen(1), seen(4)]).toEqual(['once', '4 times'])
+  })
+})
+
+describe('isProjectPeople', () => {
+  it('matches only the People read of a project', () => {
+    expect(isProjectPeople(keys.projectPeople(3))).toBe(true)
+    expect([keys.project(3), keys.people(3), keys.projects, ['projects', 3, 'look']].map(k => isProjectPeople(k))).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ])
   })
 })

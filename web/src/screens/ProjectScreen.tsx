@@ -1,12 +1,13 @@
 // The one question: "What is in this project, and what has been made from it?" A project (src/app/projects.py) holds
 // sources in the order it plays them, and the reels cut from them. The finding is the sources' (how many, how long in
 // all, which need the person); the tabs are the sources (adding footage here puts it in this project) and the reels.
-// The tab is in the URL (?tab=reels), so a project's reels can be linked and reloaded. The Look tab sets the colour treatment every render of the project gets. People and songs
-// across the project's tapes will be tabs of their own.
+// The tab is in the URL (?tab=reels), so a project's reels can be linked and reloaded. People (who is named across the
+// tapes) is a tab of its own, and the Look tab sets the colour treatment every render of the project gets; songs will be one.
 import { useParams } from 'react-router'
 import { DataView, EmptyState, PageHeader, Tabs, TextLink, useLoad } from 'strata-react'
 import { api, keys } from '../api'
 import { LookPanel } from './LookPanel'
+import { ProjectPeople } from './ProjectPeople'
 import { ReelsPanel } from './ReelsScreen'
 import { describeSources, SourcesPanel, useRuns } from './SourcesScreen'
 
@@ -34,9 +35,10 @@ export function ProjectScreen() {
         {project => (
           <Tabs
             param="tab"
-            label="Sources, reels or look"
+            label="Sources, people, reels or look"
             items={[
               { value: 'sources', label: 'Sources' },
+              { value: 'people', label: 'People' },
               { value: 'reels', label: 'Reels' },
               { value: 'look', label: 'Look' },
             ]}
@@ -44,6 +46,8 @@ export function ProjectScreen() {
             {tab =>
               tab === 'reels' ? (
                 <ReelsPanel project={project} />
+              ) : tab === 'people' ? (
+                <ProjectPeople project={project} />
               ) : tab === 'look' ? (
                 <LookPanel project={project} />
               ) : (

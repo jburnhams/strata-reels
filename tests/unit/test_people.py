@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from strata_python.clients import faces as fs
 from strata_python.clients import models as sm
 
-from app import describe, jobs, overrides, people, scenes, settings, shots, sources, speech
+from app import describe, jobs, overrides, people, projects, scenes, settings, shots, sources, speech
 from app.models import Source
 
 
@@ -22,12 +22,12 @@ def engine(db_env: str) -> Engine:
     return jobs._records()  # pyright: ignore[reportPrivateUsage]
 
 
-def added(engine: Engine, tmp_path) -> Source:
-    f = tmp_path / "tape.mkv"
-    f.write_bytes(b"tape" * 500)
+def added(engine: Engine, tmp_path, name: str = "tape.mkv", sha: str = "ab") -> Source:
+    f = tmp_path / name
+    f.write_bytes(b"tape" * 500 + name.encode())
     with Session(engine, expire_on_commit=False) as s:
         source, _ = sources.add(s, str(f), probe=answer(TAPE))
-        source.sha256 = "ab" * 32
+        source.sha256 = sha * 32
         s.commit()
     return source
 
@@ -351,3 +351,60 @@ def test_no_stage_holds_a_database_connection_while_strata_models_works(engine, 
     jobs.work(q)
     assert {"shot-boundaries", "image-embed", "faces", "face-tracks", "transcribe"} <= set(held)
     assert held == dict.fromkeys(held, 0)
+
+
+def test_a_project_adds_a_person_up_across_its_tapes_and_lists_the_tapes_not_ready(engine, tmp_path, tape_faces):
+    one = added(engine, tmp_path, "one.mkv", "ab")
+    two = added(engine, tmp_path, "two.mkv", "cd")
+    bare = added(engine, tmp_path, "bare.mkv", "ef")
+    ann = fs.create_identity(name="Ann", app="strata-reels")
+    with Session(engine) as s:
+        tracked(s, one)
+        tracked(s, two)
+        people.answer(s, one, ["1", "2"], "name", author="person", person=ann.id)
+        people.answer(s, two, ["1"], "name", author="person", person=ann.id)
+        got = people.project_people(s, [one, bare, two])
+        assert got.waiting == ["bare.mkv"]
+        (who,) = got.people
+        assert (who.id, who.name, who.tracks) == (ann.id, "Ann", 3)
+        assert [(t.source_name, t.tracks) for t in who.tapes] == [("one.mkv", 2), ("two.mkv", 1)]
+        assert who.seconds == round(sum(t.seconds for t in who.tapes), 1)
+        assert (who.crop or "").startswith("/api/files/")
+        assert people.project_people(s, []) == people.ProjectPeople(people=[], waiting=[])
+
+
+def test_the_project_people_route_reads_its_members_and_refuses_a_missing_project(
+    engine, tmp_path, tape_faces, client: TestClient
+):
+    one = added(engine, tmp_path, "one.mkv", "ab")
+    with Session(engine) as s:
+        tracked(s, one)
+        project = projects.create(s, "Both")
+        src = s.get(Source, one.id)
+        assert src is not None
+        projects.add_source(s, project, src)
+        s.commit()
+        pid = project.id
+        people.answer(s, src, ["1", "2"], "name", author="person", name="Ann")
+    got = client.get(f"/api/projects/{pid}/people").json()
+    assert ([p["name"] for p in got["people"]], got["waiting"]) == (["Ann"], [])
+    assert client.get("/api/projects/999/people").status_code == 404
+
+
+def test_a_cold_project_read_scans_the_apps_pictures_once_however_many_tapes(engine, tmp_path, tape_faces, monkeypatch):
+    one = added(engine, tmp_path, "one.mkv", "ab")
+    two = added(engine, tmp_path, "two.mkv", "cd")
+    scans: list[int] = []
+    real = fs.images
+    monkeypatch.setattr(fs, "images", lambda *a, **k: (scans.append(1), real(*a, **k))[1])
+    with Session(engine) as s:
+        tracked(s, one)
+        tracked(s, two)
+        people.answer(s, one, ["1", "2"], "name", author="person", name="Ann")
+        people.answer(s, two, ["1"], "name", author="person", name="Bea")
+        people._forget_old()  # pyright: ignore[reportPrivateUsage]
+        people.forget()
+        scans.clear()
+        got = people.project_people(s, [one, two])
+        assert sorted(p.name or "" for p in got.people) == ["Ann", "Bea"]
+        assert len(scans) == 1

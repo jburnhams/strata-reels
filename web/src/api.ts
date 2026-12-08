@@ -62,6 +62,8 @@ export type ProjectDetail = Schema<'ProjectDetail'>
 
 /** A reel in the list, and one with its versions (src/app/reels.py). */
 export type Reel = Schema<'ReelOut'>
+/** Who is named across a project's tapes, merged by the face store's identity (src/app/people.py). */
+export type ProjectPeople = Schema<'ProjectPeople'>
 export type ReelDetail = Schema<'ReelDetail'>
 /** One version of a reel: its clips, and whether it is a proposal, the current one, past or rejected. */
 export type Revision = Schema<'RevisionOut'>
@@ -75,12 +77,16 @@ export type ReferencePackSlot = Schema<'ReferencePackSlot'>
 
 export const api = createTypedApi<paths>()
 
+/** Whether a query key is a project's People tab (`keys.projectPeople`), for the writes that change who is named. */
+export const isProjectPeople = (key: readonly unknown[]): boolean => key[0] === 'projects' && key[2] === 'people'
+
 /** The query keys the screens share, so a write can invalidate every read it changes. */
 export const keys = {
   system: ['system'],
   sources: ['sources'],
   projects: ['projects'],
   project: (id: number) => ['projects', id] as const,
+  projectPeople: (id: number) => ['projects', id, 'people'] as const,
   scenes: (id: number) => ['sources', id, 'scenes'] as const,
   transcript: (id: number) => ['sources', id, 'transcript'] as const,
   peaks: (id: number) => ['sources', id, 'peaks'] as const,

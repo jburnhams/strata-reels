@@ -260,6 +260,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project People */
+        get: operations["get_project_people_api_projects__project_id__people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/sources": {
         parameters: {
             query?: never;
@@ -2086,6 +2103,20 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /**
+         * PersonOnTape
+         * @description How much of one person a tape of the project holds.
+         */
+        PersonOnTape: {
+            /** Seconds */
+            seconds: number;
+            /** Source Id */
+            source_id: number;
+            /** Source Name */
+            source_name: string;
+            /** Tracks */
+            tracks: number;
+        };
         /** Picture */
         Picture: {
             /** Problems */
@@ -2204,6 +2235,47 @@ export interface components {
             reels: number;
             /** Sources */
             sources: number;
+        };
+        /**
+         * ProjectPeople
+         * @description A project's People tab, put together when read from each tape's own answers (no table of its own: a tape's
+         *     names stay its own, and the face store already knows one person across tapes). `waiting` names the tapes whose faces
+         *     are not stored yet, so they are not counted.
+         */
+        ProjectPeople: {
+            /** People */
+            people: components["schemas"]["ProjectPerson"][];
+            /** Waiting */
+            waiting: string[];
+        };
+        /**
+         * ProjectPerson
+         * @description Someone named on at least one tape of a project: the same face-store identity everywhere, so the tapes add up.
+         */
+        ProjectPerson: {
+            /**
+             * Crop
+             * @description that still's crop, as `Member.crop`
+             */
+            crop: string | null;
+            /**
+             * Face
+             * @description one of their stills, from the tape that shows them longest
+             */
+            face: number | null;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string | null;
+            /** Seconds */
+            seconds: number;
+            /**
+             * Tapes
+             * @description where they are, the longest first
+             */
+            tapes: components["schemas"]["PersonOnTape"][];
+            /** Tracks */
+            tracks: number;
         };
         /** ProjectSourceIn */
         ProjectSourceIn: {
@@ -3546,6 +3618,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_people_api_projects__project_id__people_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPeople"];
+                };
             };
             /** @description Validation Error */
             422: {

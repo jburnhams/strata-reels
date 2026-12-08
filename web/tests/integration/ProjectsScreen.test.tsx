@@ -1,6 +1,7 @@
 import { HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { projectsEmpty, projectsError } from '../../src/mocks/handlers'
+import { tapePeople } from '../../src/mocks/tape'
 import { openApp, screen, waitFor, within } from '../utils/render'
 import { mock, server } from '../utils/server'
 
@@ -21,6 +22,27 @@ describe('Projects', () => {
     await user.click(screen.getByRole('tab', { name: 'Reels' }))
     expect(router.state.location.search).toBe('?tab=reels')
     expect(await screen.findByRole('grid', { name: /Reels/ })).toBeInTheDocument()
+  })
+
+  it('adds up who is named across the tapes, and says which tapes are not counted', async () => {
+    mock.people[4] = {
+      ...structuredClone(tapePeople),
+      people: [...structuredClone(tapePeople.people.slice(0, 1)), { id: 9, name: null, tracks: 1, seconds: 4, face: null, crop: null }],
+    } // Tom is on a second tape, and someone with no picture
+    const { user } = openApp('/projects/1?tab=people')
+    const list = await screen.findByRole('list', { name: 'People in this project' })
+    expect(await screen.findByText(/^4\speople named; 3\stapes not counted yet/)).toBeInTheDocument()
+    const tapes = within(list).getByRole('list', { name: 'Tapes with Tom' })
+    expect(within(tapes).getAllByRole('link')).toHaveLength(2)
+    expect(within(list).getByText(/seen 76 times/)).toBeInTheDocument()
+    await user.click(within(tapes).getAllByRole('link')[0] as HTMLElement)
+    expect(await screen.findByRole('tab', { name: 'People', selected: true })).toBeInTheDocument()
+  })
+
+  it('teaches where names come from when nobody is named', async () => {
+    mock.projects[0]?.sourceIds.splice(0, mock.projects[0].sourceIds.length, 1)
+    openApp('/projects/1?tab=people')
+    expect(await screen.findByText('Nobody is named yet', { selector: 'h2, h3, p' })).toBeInTheDocument()
   })
 
   it('makes a project and opens it empty', async () => {

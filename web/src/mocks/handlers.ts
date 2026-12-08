@@ -7,7 +7,20 @@
 // state: `server.use(projectError)` in a test, `msw.use(projectError)` in a story's beforeEach,
 // `states: { error: [projectError] }` in the visual config.
 import { delay, HttpResponse, http } from 'msw'
-import type { Chapter, People, ReelDetail, Render, Revision, Scenes, Songs, Source, Speakers, Stems, WorkflowRun } from '../api'
+import type {
+  Chapter,
+  People,
+  ProjectPeople,
+  ReelDetail,
+  Render,
+  Revision,
+  Scenes,
+  Songs,
+  Source,
+  Speakers,
+  Stems,
+  WorkflowRun,
+} from '../api'
 import { initialSources, systemModelsDown as modelsDown, systemNearlyFull as nearlyFull, readSource, systemStatus } from './fixtures'
 import { clipsOf, initialReels, initialRenders, listed, renderOf, revisionOf } from './reels'
 import { shown, speakersWaiting, tapeSpeakersDraft, tapeSpeakersMarked, tapeSpeakersOne } from './speakers'
@@ -184,6 +197,7 @@ export const paths = {
   projects: '/api/projects',
   project: '/api/projects/:id',
   projectSources: '/api/projects/:id/sources',
+  projectPeople: '/api/projects/:id/people',
   looks: '/api/looks',
   projectLook: '/api/projects/:id/look',
   lookSamples: '/api/projects/:id/look/samples',
@@ -373,6 +387,32 @@ export const handlers = [
   http.get(at(paths.project), ({ params }) => {
     const p = projectOf(params.id)
     return p ? HttpResponse.json(projectOut(p)) : noProject(params.id)
+  }),
+  // src/app/people.py project_people: each member tape's named people, added up by identity; a tape whose faces are not
+  // stored yet (its people say they are waiting) is listed, not counted.
+  http.get(at(paths.projectPeople), ({ params }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const found = new Map<number, ProjectPeople['people'][number]>()
+    const waiting: string[] = []
+    for (const id of p.sourceIds) {
+      const tape = sourceOf(id)
+      const here = peopleOf(id)
+      if (!tape || here.waiting !== null) {
+        if (tape) waiting.push(tape.name)
+        continue
+      }
+      for (const who of here.people) {
+        const now = found.get(who.id) ?? { id: who.id, name: who.name, tracks: 0, seconds: 0, face: who.face, crop: who.crop, tapes: [] }
+        now.tracks += who.tracks
+        now.seconds = Math.round((now.seconds + who.seconds) * 10) / 10
+        now.tapes.push({ source_id: id, source_name: tape.name, tracks: who.tracks, seconds: who.seconds })
+        now.tapes.sort((a, b) => b.seconds - a.seconds)
+        found.set(who.id, now)
+      }
+    }
+    const people = [...found.values()].sort((a, b) => b.seconds - a.seconds || a.id - b.id)
+    return HttpResponse.json({ people, waiting } satisfies ProjectPeople)
   }),
   http.post(at(paths.projectSources), async ({ params, request }) => {
     const p = projectOf(params.id)
