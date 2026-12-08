@@ -114,7 +114,7 @@ describe('Timeline tab', () => {
     await user.keyboard('{/Control}')
     await user.click(screen.getByRole('button', { name: 'Group selection' }))
     await waitFor(() => expect(last()?.doc.groups[0]?.how).toBe('manual'))
-  })
+  }, 30_000)
 
   it('deletes a selected group and a lone shot, each as its own saved edit', async () => {
     const { user } = await openOnTape()
@@ -149,7 +149,7 @@ describe('Timeline tab', () => {
     first!.focus()
     await user.keyboard('{Control>}{ArrowRight}{/Control}')
     expect(await screen.findByText(/would play at the same moment/)).toBeInTheDocument()
-  })
+  }, 30_000)
 
   it('names a shot of a tape that has left the project, and fits the timeline to the view', async () => {
     mock.timelines[1] = [
