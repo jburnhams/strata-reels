@@ -16,18 +16,24 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useMemo, useRef, useState } from 'react'
 import {
   Alert,
+  AsyncButton,
   Button,
+  Checkbox,
   type Column,
   DataTable,
   DataView,
   EditListPlayer,
   type EditListState,
   EmptyState,
+  Field,
   format,
   NativeSelect,
   noGroupOverlap,
+  type Phase,
   RowAction,
   Skeleton,
+  Slider,
+  Switch,
   Timeline,
   type TimelineChange,
   TimelineZoomControls,
@@ -39,9 +45,20 @@ import {
 import { api, keys, type ProjectDetail, type Scenes, type Step, type TimelineEdit, type TimelineState } from '../api'
 import { aspectNumber } from './ReelScreen'
 import { chapterName, frameRate } from './TapeScreen'
-import { type DocShot, editOfChange, groupStart, groupsOf, itemsOf, readDoc, seconds, text } from './timelineDoc'
-
-const LANES = [{ id: 'video', label: 'Video' }]
+import {
+  type DocShot,
+  type DocStem,
+  editOfChange,
+  groupStart,
+  groupsOf,
+  itemsOf,
+  lanesOf,
+  readDoc,
+  seconds,
+  shotOfItem,
+  stemLabel,
+  text,
+} from './timelineDoc'
 
 export function TimelinePanel({ project }: { project: ProjectDetail }) {
   const load = useLoad({
@@ -69,6 +86,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   }, [project.members])
   const items = useMemo(() => itemsOf(doc, nameOf), [doc, nameOf])
   const groups = useMemo(() => groupsOf(doc), [doc])
+  const lanes = useMemo(() => lanesOf(doc), [doc])
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [position, setPosition] = useState(0)
   const zoom = useTimelineZoom({ initial: 1, min: 0.02, max: 120 })
@@ -129,6 +147,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     })()
   }
   const chosen = [...selected]
+  const one = chosen.length === 1 ? byId.get(chosen[0] as string) : undefined
   const chosenGroups = doc.groups.filter(g => g.members.some(m => selected.has(m)))
   const clips = useMemo(
     () =>
@@ -190,7 +209,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         </div>
         <Timeline
           label="Project timeline"
-          lanes={LANES}
+          lanes={lanes}
           items={items}
           groups={groups}
           to={end}
@@ -199,7 +218,9 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           position={position}
           onPositionChange={setPosition}
           selectedIds={selected}
-          onSelect={ids => setSelected(new Set(ids))}
+          // A press on a stem's bar chooses its shot: the sound is edited with the shot, below.
+          onSelect={ids => setSelected(new Set(ids.map(shotOfItem)))}
+          validate={id => (id.includes(':') ? 'Move the shot, not its sound.' : null)}
           onItemChange={onItemChange}
           onGroupMove={onGroupMove}
           validateGroupMove={noGroupOverlap(items)}
@@ -210,12 +231,103 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape.</EmptyState>}
         />
       </section>
+      {one && (
+        <Sound
+          key={`${one.id}@${String(tl.revision)}`}
+          shot={one}
+          phase={send.phase}
+          error={send.error}
+          onApply={(gain_db, stems) => void send.run({ op: 'audio', shots: [one.id], gain_db, stems })}
+        />
+      )}
       <History project={project} tl={tl} onRestore={r => void send.run({ op: 'restore', revision: r })} />
     </div>
   )
 }
 
 type Kind = 'chapter' | 'scene' | 'shot'
+
+/** The sound of the one chosen shot: its own mix, or instead the stems the tape was split into, each with a level and a mute. */
+function Sound({
+  shot,
+  phase,
+  error,
+  onApply,
+}: {
+  shot: DocShot
+  phase: Phase
+  error: string | undefined
+  onApply: (gain: number, stems: DocStem[]) => void
+}) {
+  const load = useLoad({
+    queryKey: keys.stems(shot.source_id),
+    queryFn: () => api.get('/api/sources/{source_id}/stems', { path: { source_id: shot.source_id } }),
+  })
+  const [gain, setGain] = useState(shot.gain_db)
+  const [chosen, setChosen] = useState<Record<string, DocStem>>(Object.fromEntries(shot.stems.map(t => [t.stem, t])))
+  const change = (stem: string, to: Partial<DocStem> | null) =>
+    setChosen(c => {
+      const { [stem]: had, ...rest } = c
+      const base: DocStem = had ?? { stem, gain_db: 0, mute: false }
+      return to === null ? rest : { ...rest, [stem]: { ...base, ...to } }
+    })
+  return (
+    <section aria-label="Sound of the chosen shot" className="grid max-w-2xl gap-3">
+      <h2 className="type-heading">Sound</h2>
+      <Field label="Level of the shot">
+        <Slider value={gain} onChange={setGain} min={-24} max={12} step={1} unit="decibel" aria-label="Level of the shot" />
+      </Field>
+      <DataView
+        state={load}
+        isEmpty={d => d.stems.length + d.speaker_tracks.length === 0}
+        skeleton={<Skeleton className="h-24 w-full" />}
+        empty={
+          <EmptyState title="No stems yet">
+            This shot plays the tape's own sound. Split it into speech, music and effects on the tape's Tracks tab to play those instead.
+          </EmptyState>
+        }
+      >
+        {d => (
+          <fieldset className="grid gap-2">
+            <legend className="type-label">Play these instead of the mix</legend>
+            {[...d.stems, ...d.speaker_tracks].map(st => {
+              const picked = chosen[st.name]
+              return (
+                <div key={st.name} className="flex flex-wrap items-center gap-3">
+                  <Checkbox label={st.label} checked={picked !== undefined} onCheckedChange={on => change(st.name, on ? {} : null)} />
+                  {picked && (
+                    <>
+                      <Slider
+                        value={picked.gain_db}
+                        onChange={v => change(st.name, { gain_db: v })}
+                        min={-24}
+                        max={12}
+                        step={1}
+                        unit="decibel"
+                        aria-label={`Level of ${stemLabel(st.name)}`}
+                        className="w-56"
+                      />
+                      <Switch label={`Mute ${stemLabel(st.name)}`} on={picked.mute} onChange={m => change(st.name, { mute: m })} />
+                    </>
+                  )}
+                </div>
+              )
+            })}
+          </fieldset>
+        )}
+      </DataView>
+      <div>
+        <AsyncButton
+          variant="outline"
+          phase={phase}
+          error={error}
+          labels={{ idle: 'Apply sound', pending: 'Applying…', done: 'Applied' }}
+          onPress={() => onApply(gain, Object.values(chosen))}
+        />
+      </div>
+    </section>
+  )
+}
 
 /** What to add from: one of the project's tapes, and whether to list its chapters, scenes or shots. */
 function Browser({ project, onAdd }: { project: ProjectDetail; onAdd: (source: number, kind: Kind, index: number) => void }) {

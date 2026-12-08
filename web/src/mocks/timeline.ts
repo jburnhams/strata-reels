@@ -4,7 +4,8 @@
 import type { Step, TimelineState } from '../api'
 import { tapeScenes } from './tape'
 
-type Shot = { id: string; source_id: number; start: string; end: string; at: string; gain_db: number; stems: never[] }
+type Stem = { stem: string; gain_db: number; mute: boolean }
+type Shot = { id: string; source_id: number; start: string; end: string; at: string; gain_db: number; stems: Stem[] }
 type Group = { id: string; name: string; how: string; members: string[] }
 type Doc = { version: 1; seq: number; shots: Shot[]; groups: Group[] }
 type State = { id: number; label: string; created: string; doc: Doc }
@@ -88,6 +89,8 @@ type EditBody = {
   start?: string | null
   end?: string | null
   revision?: number | null
+  gain_db?: number | null
+  stems?: Stem[] | null
 }
 
 function overlaps(d: Doc): boolean {
@@ -134,6 +137,12 @@ export function editTo(steps: TimelineSteps | undefined, b: EditBody): TimelineS
     doc.groups = doc.groups.map(g => ({ ...g, members: g.members.filter(m => !members.includes(m)) })).filter(g => g.members.length)
     doc.groups.push({ id: `g${doc.seq}`, name: b.name ?? 'Group', how: 'manual', members })
     label = `Grouped ${members.length} shots as ${b.name ?? 'Group'}`
+  } else if (b.op === 'audio') {
+    const s = shot(b.shots?.[0])
+    if (!s) return { detail: 'there is no such shot on the timeline', status: 404 }
+    if (b.gain_db != null) s.gain_db = b.gain_db
+    if (b.stems != null) s.stems = b.stems
+    label = "Changed a shot's sound"
   } else if (b.op === 'ungroup') {
     doc.groups = doc.groups.filter(g => g.id !== b.group)
     label = 'Ungrouped'
@@ -143,17 +152,28 @@ export function editTo(steps: TimelineSteps | undefined, b: EditBody): TimelineS
   return save(steps, doc, label)
 }
 
-/** A timeline with something on it, for stories: scene 2 as a group, then a lone shot, then scene 4 after a gap. */
+/** A timeline with something on it, for stories: a lone shot, then scene 2 as a group, then scene 4. */
 export function exampleTimeline(source: number): TimelineSteps {
   let steps: TimelineSteps | undefined
   for (const [kind, index] of [
-    ['scene', 1],
     ['shot', 40],
+    ['scene', 1],
     ['scene', 3],
   ] as const) {
     const made = addTo(steps, { base: head(steps)?.id ?? null, source_id: source, kind, index })
     if ('detail' in made) throw new Error(made.detail)
     steps = made
   }
-  return steps ?? []
+  // The lone shot plays its speech and music instead of its mix, the music a little low.
+  const made = editTo(steps, {
+    base: head(steps)?.id ?? null,
+    op: 'audio',
+    shots: ['s1'],
+    stems: [
+      { stem: 'speech', gain_db: 0, mute: false },
+      { stem: 'music', gain_db: -6, mute: false },
+    ],
+  })
+  if ('detail' in made) throw new Error(made.detail)
+  return made
 }

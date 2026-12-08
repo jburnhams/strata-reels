@@ -31,7 +31,7 @@ export const Phone: Story = { tags: ['visual-phone'] }
 export const LookTab: Story = { render: () => <AppAt route="/projects/1?tab=look" /> }
 /** The Timeline tab with nothing on it yet: the tapes to add from, an empty preview and timeline, no history. */
 export const TimelineTab: Story = { render: () => <AppAt route="/projects/1?tab=timeline" /> }
-/** The Timeline tab with a scene (a group), a lone shot and another scene on it, and the history of adding them. */
+/** The Timeline tab with a lone shot with its speech and music as sub-lanes, a scene (a group) and another scene on it, and the history of adding them. */
 export const TimelineEdited: Story = {
   render: () => <AppAt route="/projects/1?tab=timeline" />,
   beforeEach: () => {

@@ -2,9 +2,11 @@
 // exact `mediatime` text ("12", "1001/30"), so these helpers read it into the shapes the screen uses and turn a drag on the
 // Timeline into the edit the server takes. Times are rounded to the millisecond going out: a drag is not frame-exact, and
 // the server keeps whatever it is given exactly.
-import { format, type TimelineChange, type TimelineGroup, type TimelineItem } from 'strata-react'
+import { format, type TimelineChange, type TimelineGroup, type TimelineItem, type TimelineLane } from 'strata-react'
 
-export type DocShot = { id: string; source_id: number; start: string; end: string; at: string; gain_db: number }
+/** One stem a shot plays in place of its mix. */
+export type DocStem = { stem: string; gain_db: number; mute: boolean }
+export type DocShot = { id: string; source_id: number; start: string; end: string; at: string; gain_db: number; stems: DocStem[] }
 export type DocGroup = { id: string; name: string; how: string; members: string[] }
 export type Doc = { shots: DocShot[]; groups: DocGroup[] }
 
@@ -25,19 +27,43 @@ export function readDoc(doc: Record<string, unknown>): Doc {
 
 export const lengthOf = (s: DocShot): number => seconds(s.end) - seconds(s.start)
 
-/** The shots as the Timeline's items (one video lane), each named by its tape and where on it. */
+/** A stem's name in words ("speech" is Speech, "speaker:S1" is Voice S1). */
+export const stemLabel = (stem: string): string =>
+  stem.startsWith('speaker:') ? `Voice ${stem.slice(8)}` : stem.charAt(0).toUpperCase() + stem.slice(1)
+
+/** An item of a stem's sub-lane is named `<shot>:<stem>`; this is the shot it belongs to (a shot's own id has no colon). */
+export const shotOfItem = (id: string): string => (id.includes(':') ? id.slice(0, id.indexOf(':')) : id)
+
+/** The lanes: the video lane, then one sub-lane for each stem any shot plays instead of its mix, in order of first use. */
+export function lanesOf(doc: Doc): TimelineLane[] {
+  const stems = [...new Set(doc.shots.flatMap(s => s.stems.map(t => t.stem)))]
+  return [{ id: 'video', label: 'Video' }, ...stems.map(t => ({ id: `stem:${t}`, label: stemLabel(t) }))]
+}
+
+/** The shots as the Timeline's items: each on the video lane named by its tape and where on it, then under it the stems it
+ *  plays (same time and length, a muted one says so). */
 export function itemsOf(doc: Doc, nameOf: (sourceId: number) => string): TimelineItem[] {
   const groupOf = new Map<string, string>()
   for (const g of doc.groups) for (const m of g.members) groupOf.set(m, g.id)
-  return doc.shots.map(s => ({
-    id: s.id,
-    lane: 'video',
-    start: seconds(s.at),
-    length: lengthOf(s),
-    label: `${nameOf(s.source_id)} from ${format.runningTime(seconds(s.start))}`,
-    kind: 'video',
-    group: groupOf.get(s.id),
-  }))
+  return doc.shots.flatMap(s => [
+    {
+      id: s.id,
+      lane: 'video',
+      start: seconds(s.at),
+      length: lengthOf(s),
+      label: `${nameOf(s.source_id)} from ${format.runningTime(seconds(s.start))}`,
+      kind: 'video',
+      group: groupOf.get(s.id),
+    },
+    ...s.stems.map(t => ({
+      id: `${s.id}:${t.stem}`,
+      lane: `stem:${t.stem}`,
+      start: seconds(s.at),
+      length: lengthOf(s),
+      label: `${stemLabel(t.stem)}${t.mute ? ' (muted)' : `, ${t.gain_db} dB`}`,
+      kind: 'audio',
+    })),
+  ])
 }
 
 export const groupsOf = (doc: Doc): TimelineGroup[] => doc.groups.map(g => ({ id: g.id, label: g.name }))

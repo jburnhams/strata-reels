@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-08, evening
 
+**Timeline: stem sub-lanes and the Sound panel (stage 3; same branch and PR as the editor screen).** Jonathan said to continue with the next stage on the same PR. The document and the `audio` edit already held per-shot stems; this is their screen.
+- `web/src/screens/TimelinePanel.tsx` (`Sound`), `web/src/screens/timelineDoc.ts` (`lanesOf`, `stemLabel`, `shotOfItem`, stem items in `itemsOf`): a chosen shot's level and the tape's stems to play instead of its mix (level, mute each), applied as one `audio` edit; stems appear as sub-lanes, refused when dragged, and pressing one chooses its shot.
+- `web/src/mocks/timeline.ts`: the mock answers `audio`; `exampleTimeline` has a shot with speech and music. Tests in `TimelinePanel.test.tsx`, `timelineDoc.test.ts`. Baselines changed: the two timeline stories and the `project-timeline` route only.
+- Not done: previewing stems (the preview plays the mix), stems in a render (there is no timeline render yet), waveforms on the bars, a folding track header (strata-react#493).
+
+
 **Timeline: the editor screen (stage 2; branch `claude/timeline-editor-screen`).** Jonathan said yes to the editor screen: browse a project's tapes' chapters, scenes and shots, add them to the timeline, move, trim, group, delete, preview, and go back. strata-react 2.3.9 (the first with `Timeline` groups) is the new minimum.
 - `web/src/screens/TimelinePanel.tsx`, `web/src/screens/timelineDoc.ts` (new): the Timeline tab (browser, preview, timeline, history) and the reading of the document and of a drag as an edit.
 - `web/src/screens/ProjectScreen.tsx`: the Timeline tab; `web/src/screens/TapeScreen.tsx`: `chapterName` is exported; `web/src/api.ts`: types and query keys.

@@ -197,4 +197,65 @@ describe('Timeline tab', () => {
     openApp('/projects/1?tab=timeline')
     expect(await screen.findByText('No tapes yet')).toBeInTheDocument()
   })
+
+  it('plays the stems a shot is given in sub-lanes, muted when asked, and edits them with the shot', async () => {
+    mock.stems[5] = {
+      has_audio: true,
+      ready: true,
+      model: 'bandit-v2-multi',
+      duration: 100,
+      sample_rate: 48000,
+      stems: [
+        { name: 'speech', label: 'Speech', url: '/s', level_db: -14 },
+        { name: 'music', label: 'Music', url: '/m', level_db: -20 },
+      ],
+      speakers_ready: false,
+      speaker_stems_key: null,
+      speakers_degraded: false,
+      speaker_tracks: [],
+      identities: [],
+      turns: [],
+      turns_stale: false,
+      has_turns: false,
+      separating: false,
+      extracting_speakers: false,
+    }
+    const { user } = await openOnTape()
+    await user.click(await screen.findByRole('radio', { name: 'Shots' }))
+    const list = await screen.findByRole('grid', { name: 'Shots of the tape' })
+    await user.click(within(list).getByRole('button', { name: 'Add shot Shot 1' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
+    await user.click(await screen.findByRole('button', { name: /christmas-1996\.mkv from/ }))
+    await user.click(await screen.findByRole('checkbox', { name: 'Speech' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Music' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Music' }))
+    screen.getByRole('slider', { name: 'Level of Speech' }).focus()
+    await user.keyboard('{ArrowRight}{ArrowLeft}')
+    await user.click(screen.getByRole('switch', { name: 'Mute Speech' }))
+    await user.click(screen.getByRole('button', { name: 'Apply sound' }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toEqual([{ stem: 'speech', gain_db: 0, mute: true }]))
+    // The stem has its own lane under the shot, and its bar names it muted; pressing it chooses the shot again.
+    const bar = await screen.findByRole('button', { name: /Speech \(muted\)/ })
+    await user.click(bar)
+    expect(screen.getByRole('region', { name: 'Sound of the chosen shot' })).toBeInTheDocument()
+    // A stem is not moved on its own.
+    const before = mock.timelines[1]?.length
+    bar.focus()
+    await user.keyboard('{Control>}{ArrowRight}{/Control}')
+    expect(mock.timelines[1]?.length).toBe(before)
+    // Back to the mix.
+    await user.click(screen.getByRole('checkbox', { name: 'Speech' }))
+    await user.click(await screen.findByRole('button', { name: 'Apply sound' }, { timeout: 4000 }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toEqual([]))
+  }, 30_000)
+
+  it('says there are no stems yet for a tape that has not been split', async () => {
+    const { user } = await openOnTape()
+    await user.click(await screen.findByRole('radio', { name: 'Shots' }))
+    const list = await screen.findByRole('grid', { name: 'Shots of the tape' })
+    await user.click(within(list).getByRole('button', { name: 'Add shot Shot 1' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
+    await user.click(await screen.findByRole('button', { name: /christmas-1996\.mkv from/ }))
+    expect(await screen.findByText('No stems yet')).toBeInTheDocument()
+  })
 })
