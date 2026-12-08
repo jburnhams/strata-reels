@@ -288,7 +288,8 @@ export function chapterContents(chapters: Chapter[] | null): MediaContentsItem[]
 const FOLLOW = 5000
 
 export function TapeScreen() {
-  const id = Number(useParams().id)
+  const { id: idParam, projectId } = useParams()
+  const id = Number(idParam)
   const run = useWorkflowRun({
     queryKey: keys.run(id),
     queryFn: () => api.get('/api/workflows/tape/subjects/{subject}', { path: { subject: subjectOf(id) } }),
@@ -304,6 +305,11 @@ export function TapeScreen() {
   const failed = run.status === 'ready' ? describeFailed(run.data) : null
   return (
     <>
+      {projectId ? (
+        <p>
+          <TextLink to={`/projects/${projectId}`}>Back to the project</TextLink>
+        </p>
+      ) : null}
       <PageHeader
         title={load.status === 'ready' ? load.data.source.name : 'Tape'}
         scope="The tape's chapters and scenes, with what each shows and says"

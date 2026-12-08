@@ -141,6 +141,11 @@ def identify(
     answer, served = sm.run_with_provenance(
         ROLE, {"path": music, "music": music, **PARAMETERS}, APP, priority="low", model=model
     )
+    # The session was released for the minutes the service took: if the soundtrack was split again meanwhile, these
+    # songs are about the old music and must not replace what is current for the new stem.
+    again = stems.current(db, source)
+    if again is None or again.cache_key != audio.cache_key:
+        raise ValueError(f"{source.name}: the soundtrack was split again while songs were being looked for; ask again")
     hits = cast("list[Mapping[str, Any]]", answer.get("hits") or [])
     songs = merge(hits)
     log.info("%s: %d songs from %s queries", source.name, len(songs), answer.get("queried"))

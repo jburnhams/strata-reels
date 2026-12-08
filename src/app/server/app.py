@@ -6,9 +6,15 @@ From strata-python: GET /api/health, GET and PUT /api/settings, GET /api/system,
 error answers ({detail, payload}) and the web app's pages. This app's own routes:
 
     GET /api/sources                  every source, oldest first
-    POST /api/sources {path}          add footage: 201 when new, 200 when it is already a source, 400 when it cannot be one;
+    POST /api/reels {project_id, source_id?, target_seconds, name?}   a reel of a source in the project (400 when it is
+                                      not), or without source_id across every tape of the project with its scenes grouped
+    POST /api/sources {path, project_id?}  add footage (to the Library without a project): 201 when new, 200 when it is already a source, 400 when it cannot be one;
                                       its tape's analysis is queued (`jobs.TAPE`, one job
                                       that runs every stage not yet done)
+    GET /api/projects                 every project; POST {name} makes one; GET /api/projects/{id} has its sources in play
+                                      order; PUT {name} renames; POST /api/projects/{id}/sources {source_id} adds a source
+                                      (201, or 200 when it was there) and DELETE /api/projects/{id}/sources/{source_id}
+                                      takes it out (400 while a reel of the project is cut from it)
     GET /api/sources/{id}             one source (404 when there is none)
     GET /api/sources/{id}/scenes      its scenes with their pictures, speech, descriptions and faces, as far as the
                                       jobs have got (`browse.Scenes`; `waiting` says what for while there are none)
@@ -48,7 +54,8 @@ and accepted by the person; pins, bans and locks are overrides on the reel that 
     POST /api/reels/{reel}/plan {seed?, target_seconds?}   a new proposal on the current revision
     POST /api/reels/{reel}/revisions/{rev}/accept   make it current: 409 when the reel moved on since it was made
     POST /api/reels/{reel}/revisions/{rev}/reject
-    POST /api/reels/{reel}/constraints {kind: pin|ban, scene} or {kind: lock, clip}
+    POST /api/reels/{reel}/constraints {kind: pin|ban, scene, source_id?} or {kind: lock, clip}   (source_id names the
+                                      tape of the scene; a reel across several tapes needs it)
     DELETE /api/reels/{reel}/constraints/{id}
 
 Renders (`renders`, spec S8): a revision rendered from the tape by ffmpeg on the job queue, frame exact, with a manifest:
@@ -109,6 +116,7 @@ from app import (
     jobs,
     people,
     planner,
+    projects,
     reels,
     renders,
     results,
@@ -134,7 +142,18 @@ COMMIT = web.source_commit(__file__)  # None when installed from a wheel
 
 
 class SourceIn(BaseModel):
+    """Footage to add, to a project (the Library when none is named)."""
+
     path: str
+    project_id: int | None = None
+
+
+class ProjectIn(BaseModel):
+    name: str
+
+
+class ProjectSourceIn(BaseModel):
+    source_id: int
 
 
 class MarkIn(BaseModel):
@@ -192,7 +211,8 @@ class RegenerateSlotIn(BaseModel):
 class ReelIn(BaseModel):
     """A new reel of a tape: its length in seconds, and a name (else the tape's and the length)."""
 
-    source_id: int
+    project_id: int
+    source_id: int | None = None  # None: across every tape of the project that has its scenes
     target_seconds: float
     name: str | None = None
 
@@ -209,6 +229,7 @@ class ConstraintIn(BaseModel):
 
     kind: planner.Kind
     scene: int | None = None
+    source_id: int | None = None  # the tape of the scene: needed by a reel across several tapes
     clip: str | None = None
 
 
@@ -271,9 +292,50 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     def get_sources(s: DbSession) -> list[sources.Described]:
         return [sources.Described.of(x) for x in sources.all_sources(s)]
 
+    # Projects (`projects`): collections of sources; the per-source pipeline below does not know them.
+    @app.get("/api/projects")
+    def get_projects(s: DbSession) -> list[projects.ProjectOut]:
+        return [projects.out(s, p) for p in projects.all_projects(s)]
+
+    @app.post("/api/projects", status_code=201)
+    def post_project(b: ProjectIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.create(s, b.name)
+        s.commit()
+        return projects.detail(s, project)
+
+    @app.get("/api/projects/{project_id}")
+    def get_project(project_id: int, s: DbSession) -> projects.ProjectDetail:
+        return projects.detail(s, projects.get(s, project_id))
+
+    @app.put("/api/projects/{project_id}")
+    def put_project(project_id: int, b: ProjectIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.rename(s, projects.get(s, project_id), b.name)
+        s.commit()
+        return projects.detail(s, project)
+
+    @app.post("/api/projects/{project_id}/sources", status_code=201)
+    def post_project_source(
+        project_id: int, b: ProjectSourceIn, s: DbSession, response: Response
+    ) -> projects.ProjectDetail:
+        project = projects.get(s, project_id)
+        if not projects.add_source(s, project, one(s, b.source_id)):
+            response.status_code = 200
+        s.commit()
+        return projects.detail(s, project)
+
+    @app.delete("/api/projects/{project_id}/sources/{source_id}")
+    def delete_project_source(project_id: int, source_id: int, s: DbSession) -> projects.ProjectDetail:
+        project = projects.get(s, project_id)
+        projects.remove_source(s, project, one(s, source_id))
+        s.commit()
+        return projects.detail(s, project)
+
     @app.post("/api/sources", status_code=201)
     def post_source(b: SourceIn, s: DbSession, response: Response) -> sources.Described:
+        project = projects.get(s, b.project_id) if b.project_id is not None else projects.library(s)
         source, new = sources.add(s, b.path)  # a SourceError is a ValueError: 400 with its sentence
+        projects.add_source(s, project, source)
+        s.commit()
         jobs.ingest_later(jobs.queue(records.engine()), source, again=not new, by="person")
         if not new:
             response.status_code = 200
@@ -592,12 +654,22 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
 
     # Reels (plan step 5, `reels`): planning is a pure function of stored results, quick enough to answer in the request.
     @app.get("/api/reels")
-    def get_reels(s: DbSession, source: int | None = None) -> list[reels.ReelOut]:
-        return [reels.reel_out(s, r) for r in reels.all_reels(s, None if source is None else one(s, source))]
+    def get_reels(s: DbSession, source: int | None = None, project: int | None = None) -> list[reels.ReelOut]:
+        found = reels.all_reels(
+            s, None if source is None else one(s, source), None if project is None else projects.get(s, project)
+        )
+        return [reels.reel_out(s, r) for r in found]
 
     @app.post("/api/reels", status_code=201)
     def post_reel(b: ReelIn, s: DbSession) -> reels.ReelDetail:
-        reel, _ = reels.create(s, one(s, b.source_id), reels.length(b.target_seconds), name=b.name, author=WHO)
+        reel, _ = reels.create(
+            s,
+            projects.get(s, b.project_id),
+            None if b.source_id is None else one(s, b.source_id),
+            reels.length(b.target_seconds),
+            name=b.name,
+            author=WHO,
+        )
         return reels.detail(s, reel)
 
     @app.get("/api/reels/{reel_id}")
@@ -626,7 +698,15 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.post("/api/reels/{reel_id}/constraints", status_code=201)
     def post_constraint(reel_id: int, b: ConstraintIn, s: DbSession) -> reels.ReelDetail:
         reel = reels.get(s, reel_id)
-        reels.constrain(s, reel, b.kind, scene=b.scene, clip=b.clip, author=WHO)
+        reels.constrain(
+            s,
+            reel,
+            b.kind,
+            scene=b.scene,
+            clip=b.clip,
+            source=None if b.source_id is None else one(s, b.source_id),
+            author=WHO,
+        )
         return reels.detail(s, reel)
 
     @app.delete("/api/reels/{reel_id}/constraints/{override_id}")

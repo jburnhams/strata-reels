@@ -52,6 +52,31 @@ class Source(Base):
     sha256: Mapped[str | None] = mapped_column(String(64), default=None, index=True)
 
 
+class Project(Base):
+    """A collection of sources worked on together (overview §6a): the several tapes of one family archive, the race's
+    files. It owns nothing the per-source pipeline made: results and overrides stay on their sources, so a tape in two
+    projects is analysed once. It owns the reels made from its sources and, from the next steps, the people and songs
+    seen across them."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str] = mapped_column(String(200), unique=True)
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
+
+
+class ProjectSource(Base):
+    """A source's place in a project (a join table, so one source can belong to several). `position` is the order the
+    project plays its sources in (a reel across tapes follows it, then tape time); it is 1, 2, ... in the order added."""
+
+    __tablename__ = "project_sources"
+
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id"), primary_key=True, index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    added: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
+
+
 # The job queue's table (strata_python.tasks.queue): part of these models, so the app's migrations create it, and in the
 # app's own schema on the shared Postgres. Analysis and hashing run as its jobs (`jobs`).
 JOBS = jobs_table(Base.metadata)
@@ -137,8 +162,10 @@ class Reel(Base):
     __tablename__ = "reels"
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
-    # The tape it is cut from. R1 cuts one tape; each clip names its own source, so a reel of several can follow.
-    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id"))
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)  # the project it belongs to
+    # The one tape it is cut from, or None for a reel across every tape of its project that has its scenes (each clip
+    # names its own source either way).
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id"))
     name: Mapped[str] = mapped_column(String(200))
     target: Mapped[str] = mapped_column(String(40))  # the length last asked for, exact seconds (mediatime.text)
     created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)

@@ -26,6 +26,7 @@ from app import (
     describe,
     jobs,
     planner,
+    projects,
     reels,
     renders,
     scenes,
@@ -54,18 +55,55 @@ def create_app() -> "FastAPI":
 def cmd_add(args: argparse.Namespace) -> int:
     with db.opened() as engine, Session(engine) as s:
         q = jobs.queue(engine)
+        try:
+            project = projects.get(s, args.project) if args.project is not None else projects.library(s)
+        except KeyError as e:
+            print(f"  {e.args[0]} (./app projects lists them)", file=sys.stderr)
+            return 1
         for path in args.paths:
             try:
                 source, new = sources.add(s, path)
             except sources.SourceError as e:
                 print(f"  refused: {e}", file=sys.stderr)
                 return 1
+            projects.add_source(s, project, source)
+            s.commit()
             jobs.ingest_later(q, source, again=not new, by="cli")
             print(
                 json.dumps(sources.as_json(source))
                 if args.json
                 else f"  {'added' if new else 'known'} #{source.id} {source.name}"
             )
+    return 0
+
+
+def cmd_projects(args: argparse.Namespace) -> int:
+    """With a name, make that project (and with `--add`, put those sources in it); without, list the projects."""
+    with db.session() as s:
+        try:
+            if args.name:
+                project = projects.create(s, args.name)
+                wanted: list[int] = args.add or []
+                for source_id in wanted:
+                    found = s.get(sources.Source, source_id)
+                    if found is None:
+                        raise KeyError(f"there is no source {source_id}")
+                    projects.add_source(s, project, found)
+                s.commit()
+                print(f"  made #{project.id} {project.name}")
+                return 0
+        except (KeyError, ValueError) as e:
+            s.rollback()
+            print(f"  {e.args[0] if isinstance(e, KeyError) else e}", file=sys.stderr)
+            return 1
+        items = [projects.out(s, p) for p in projects.all_projects(s)]
+    if args.json:
+        print(json.dumps([i.model_dump(mode="json") for i in items], indent=1))
+        return 0
+    if not items:
+        print("  (no projects yet: ./app add puts footage in the Library, ./app projects NAME makes one)")
+    for i in items:
+        print(f"  #{i.id:<4} {i.name:40} {i.sources:4} sources  {i.reels:3} reels")
     return 0
 
 
@@ -168,7 +206,11 @@ def cmd_songs(args: argparse.Namespace) -> int:
             # Posts clips of the tape's music to the recognition service (AudD bills each; Shazam is rate limited).
             # Only on request, never from the pipeline.
             print("  asking the recognition service about the music stem (this can take minutes)...", file=sys.stderr)
-            songs.identify(s, source)
+            try:
+                songs.identify(s, source)
+            except ValueError as e:  # no content hash or no stems yet, or the soundtrack was split again meanwhile
+                print(f"  {e}", file=sys.stderr)
+                return 1
         out = songs.status(s, source)
     if args.json:
         print(out.model_dump_json(indent=1))
@@ -220,20 +262,32 @@ def cmd_fit_chapters(args: argparse.Namespace) -> int:
 
 
 def cmd_reel(args: argparse.Namespace) -> int:
-    """A proposal for the tape's latest reel (a new reel with `--new` or when it has none), accepted with `--accept`."""
+    """A proposal for the tape's latest reel (a new reel with `--new` or when it has none), accepted with `--accept`.
+    Without a source, a reel across every tape of the project given with `--project`."""
     with db.session() as s:
-        source = s.get(sources.Source, args.source)
-        if source is None:
+        source = None if args.source is None else s.get(sources.Source, args.source)
+        if args.source is not None and source is None:
             print(f"  there is no source {args.source} (./app sources lists them)", file=sys.stderr)
+            return 1
+        if source is None and args.project is None:
+            print("  name a source, or --project for a reel across the whole project", file=sys.stderr)
             return 1
         try:
             target = None if args.target is None else reels.length(args.target)
-            known = reels.all_reels(s, source)
+            chosen = None if args.project is None else projects.get(s, args.project)
+            where = [chosen] if chosen is not None else projects.projects_of(s, source) if source is not None else []
+            if len(where) != 1:
+                name = "the source" if source is None else source.name
+                raise ValueError(
+                    f"{name} is in {len(where)} projects: choose one with --project (./app projects lists them)"
+                )
+            # the reels of this source, or the project's own reels across its tapes
+            known = [r for r in reels.all_reels(s, source, where[0]) if (r.source_id is None) == (source is None)]
             if known and not args.new:
                 reel = known[-1]
                 rev = reels.propose(s, reel, seed=args.seed, target=target, author="cli")
             else:
-                reel, rev = reels.create(s, source, target or reels.length(120), name=args.name, author="cli")
+                reel, rev = reels.create(s, where[0], source, target or reels.length(120), name=args.name, author="cli")
                 if args.seed:
                     rev = reels.propose(s, reel, seed=args.seed, author="cli")
             if args.accept:
@@ -341,8 +395,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     shared.add_doctor(sub, "app", __version__, ("fastapi", "uvicorn", "pydantic", "sqlalchemy", "strata_python"))
     ad = sub.add_parser("add", help="add footage as sources (a file is read, never changed)")
     ad.add_argument("paths", nargs="+")
+    ad.add_argument("--project", type=int, help="the project's number (default the Library)")
     ad.add_argument("--json", action="store_true")
     ad.set_defaults(fn=cmd_add)
+    pr = sub.add_parser("projects", help="list the projects, or make one: projects NAME [--add SOURCE ...]")
+    pr.add_argument("name", nargs="?")
+    pr.add_argument("--add", type=int, nargs="+", help="sources to put in the new project")
+    pr.add_argument("--json", action="store_true")
+    pr.set_defaults(fn=cmd_projects)
     so = sub.add_parser("sources", help="list the sources")
     so.add_argument("--json", action="store_true")
     so.set_defaults(fn=cmd_sources)
@@ -372,9 +432,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     fi.add_argument("--json", action="store_true")
     fi.set_defaults(fn=cmd_fit_chapters)
     re_ = sub.add_parser("reel", help="plan a highlight reel of a source to a length (a proposal; --accept takes it)")
-    re_.add_argument("source", type=int)
+    re_.add_argument("source", type=int, nargs="?", help="the source (without one: --project, across all its tapes)")
     re_.add_argument("--target", help="its length: seconds, m:ss or h:mm:ss (default the reel's, or 2:00)")
     re_.add_argument("--seed", type=int, default=0, help="another number for another version")
+    re_.add_argument("--project", type=int, help="the project's number (needed when the source is in several)")
     re_.add_argument("--name")
     re_.add_argument("--new", action="store_true", help="a new reel, not another plan of the latest one")
     re_.add_argument("--accept", action="store_true", help="make the proposal the reel's current revision")

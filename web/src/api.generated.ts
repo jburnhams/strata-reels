@@ -156,6 +156,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Projects */
+        get: operations["get_projects_api_projects_get"];
+        put?: never;
+        /** Post Project */
+        post: operations["post_project_api_projects_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project */
+        get: operations["get_project_api_projects__project_id__get"];
+        /** Put Project */
+        put: operations["put_project_api_projects__project_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Project Source */
+        post: operations["post_project_source_api_projects__project_id__sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Project Source */
+        delete: operations["delete_project_source_api_projects__project_id__sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reels": {
         parameters: {
             query?: never;
@@ -1474,6 +1544,8 @@ export interface components {
             kind: "pin" | "ban" | "lock";
             /** Scene */
             scene?: number | null;
+            /** Source Id */
+            source_id?: number | null;
         };
         /**
          * ConstraintOut
@@ -1972,6 +2044,56 @@ export interface components {
             /** Total */
             total: number | null;
         };
+        /**
+         * ProjectDetail
+         * @description A project with its sources, in the order it plays them.
+         */
+        ProjectDetail: {
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Id */
+            id: number;
+            /** Members */
+            members: components["schemas"]["Described"][];
+            /** Name */
+            name: string;
+            /** Reels */
+            reels: number;
+            /** Sources */
+            sources: number;
+        };
+        /** ProjectIn */
+        ProjectIn: {
+            /** Name */
+            name: string;
+        };
+        /**
+         * ProjectOut
+         * @description A project in the list.
+         */
+        ProjectOut: {
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Reels */
+            reels: number;
+            /** Sources */
+            sources: number;
+        };
+        /** ProjectSourceIn */
+        ProjectSourceIn: {
+            /** Source Id */
+            source_id: number;
+        };
         /** ReelDetail */
         ReelDetail: {
             /** Clips */
@@ -1997,13 +2119,18 @@ export interface components {
              * @description proposals not accepted or rejected, newest first (stale ones too)
              */
             open: components["schemas"]["RevisionOut"][];
+            /** Project Id */
+            project_id: number;
             /**
              * Proposals
              * @description proposals that can still be accepted
              */
             proposals: number;
-            /** Source Id */
-            source_id: number;
+            /**
+             * Source Id
+             * @description the one tape it is cut from; None for a reel across the whole project
+             */
+            source_id: number | null;
             /** Source Name */
             source_name: string;
             /** Target Seconds */
@@ -2016,8 +2143,10 @@ export interface components {
         ReelIn: {
             /** Name */
             name?: string | null;
+            /** Project Id */
+            project_id: number;
             /** Source Id */
-            source_id: number;
+            source_id?: number | null;
             /** Target Seconds */
             target_seconds: number;
         };
@@ -2041,13 +2170,18 @@ export interface components {
             id: number;
             /** Name */
             name: string;
+            /** Project Id */
+            project_id: number;
             /**
              * Proposals
              * @description proposals that can still be accepted
              */
             proposals: number;
-            /** Source Id */
-            source_id: number;
+            /**
+             * Source Id
+             * @description the one tape it is cut from; None for a reel across the whole project
+             */
+            source_id: number | null;
             /** Source Name */
             source_name: string;
             /** Target Seconds */
@@ -2374,10 +2508,15 @@ export interface components {
             /** Songs */
             songs: components["schemas"]["SongOut"][];
         };
-        /** SourceIn */
+        /**
+         * SourceIn
+         * @description Footage to add, to a project (the Library when none is named).
+         */
         SourceIn: {
             /** Path */
             path: string;
+            /** Project Id */
+            project_id?: number | null;
         };
         /**
          * SpeakerIdentityOut
@@ -2405,11 +2544,15 @@ export interface components {
         /**
          * SpeakerTurnOut
          * @description One turn of the turns the current speaker stems were built from (marks when saved, else the diarization
-         *     answer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut.
+         *     answer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut. `level` is the turn's
+         *     loudest sample as a share (0 to 1) of its voice's loudest sample over the whole tape; None when the voice's file
+         *     could not be measured. The Tracks tab leaves out quiet turns (breath, room noise) by this, not by a fixed level.
          */
         SpeakerTurnOut: {
             /** End */
             end: number;
+            /** Level */
+            level: number | null;
             /** Speaker */
             speaker: string;
             /** Start */
@@ -3047,10 +3190,197 @@ export interface operations {
             };
         };
     };
+    get_projects_api_projects_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectOut"][];
+                };
+            };
+        };
+    };
+    post_project_api_projects_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_api_projects__project_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_project_api_projects__project_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_project_source_api_projects__project_id__sources_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectSourceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_project_source_api_projects__project_id__sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_reels_api_reels_get: {
         parameters: {
             query?: {
                 source?: number | null;
+                project?: number | null;
             };
             header?: never;
             path?: never;

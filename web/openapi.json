@@ -904,6 +904,17 @@
        }
       ],
       "title": "Scene"
+     },
+     "source_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Id"
      }
     },
     "required": [
@@ -2183,6 +2194,110 @@
     "title": "Progress",
     "type": "object"
    },
+   "ProjectDetail": {
+    "description": "A project with its sources, in the order it plays them.",
+    "properties": {
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "members": {
+      "items": {
+       "$ref": "#/components/schemas/Described"
+      },
+      "title": "Members",
+      "type": "array"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "reels": {
+      "title": "Reels",
+      "type": "integer"
+     },
+     "sources": {
+      "title": "Sources",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "created",
+     "sources",
+     "reels",
+     "members"
+    ],
+    "title": "ProjectDetail",
+    "type": "object"
+   },
+   "ProjectIn": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "ProjectIn",
+    "type": "object"
+   },
+   "ProjectOut": {
+    "description": "A project in the list.",
+    "properties": {
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "reels": {
+      "title": "Reels",
+      "type": "integer"
+     },
+     "sources": {
+      "title": "Sources",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "created",
+     "sources",
+     "reels"
+    ],
+    "title": "ProjectOut",
+    "type": "object"
+   },
+   "ProjectSourceIn": {
+    "properties": {
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "source_id"
+    ],
+    "title": "ProjectSourceIn",
+    "type": "object"
+   },
    "ReelDetail": {
     "properties": {
      "clips": {
@@ -2256,14 +2371,26 @@
       "title": "Open",
       "type": "array"
      },
+     "project_id": {
+      "title": "Project Id",
+      "type": "integer"
+     },
      "proposals": {
       "description": "proposals that can still be accepted",
       "title": "Proposals",
       "type": "integer"
      },
      "source_id": {
-      "title": "Source Id",
-      "type": "integer"
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the one tape it is cut from; None for a reel across the whole project",
+      "title": "Source Id"
      },
      "source_name": {
       "title": "Source Name",
@@ -2276,6 +2403,7 @@
     },
     "required": [
      "id",
+     "project_id",
      "source_id",
      "source_name",
      "name",
@@ -2306,9 +2434,20 @@
       ],
       "title": "Name"
      },
-     "source_id": {
-      "title": "Source Id",
+     "project_id": {
+      "title": "Project Id",
       "type": "integer"
+     },
+     "source_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Id"
      },
      "target_seconds": {
       "title": "Target Seconds",
@@ -2316,7 +2455,7 @@
      }
     },
     "required": [
-     "source_id",
+     "project_id",
      "target_seconds"
     ],
     "title": "ReelIn",
@@ -2371,14 +2510,26 @@
       "title": "Name",
       "type": "string"
      },
+     "project_id": {
+      "title": "Project Id",
+      "type": "integer"
+     },
      "proposals": {
       "description": "proposals that can still be accepted",
       "title": "Proposals",
       "type": "integer"
      },
      "source_id": {
-      "title": "Source Id",
-      "type": "integer"
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the one tape it is cut from; None for a reel across the whole project",
+      "title": "Source Id"
      },
      "source_name": {
       "title": "Source Name",
@@ -2391,6 +2542,7 @@
     },
     "required": [
      "id",
+     "project_id",
      "source_id",
      "source_name",
      "name",
@@ -3259,10 +3411,22 @@
     "type": "object"
    },
    "SourceIn": {
+    "description": "Footage to add, to a project (the Library when none is named).",
     "properties": {
      "path": {
       "title": "Path",
       "type": "string"
+     },
+     "project_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Project Id"
      }
     },
     "required": [
@@ -3315,11 +3479,22 @@
     "type": "object"
    },
    "SpeakerTurnOut": {
-    "description": "One turn of the turns the current speaker stems were built from (marks when saved, else the diarization\nanswer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut.",
+    "description": "One turn of the turns the current speaker stems were built from (marks when saved, else the diarization\nanswer): the Tracks tab uses them to show which voices speak inside a chapter, scene or cut. `level` is the turn's\nloudest sample as a share (0 to 1) of its voice's loudest sample over the whole tape; None when the voice's file\ncould not be measured. The Tracks tab leaves out quiet turns (breath, room noise) by this, not by a fixed level.",
     "properties": {
      "end": {
       "title": "End",
       "type": "number"
+     },
+     "level": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Level"
      },
      "speaker": {
       "title": "Speaker",
@@ -3333,7 +3508,8 @@
     "required": [
      "start",
      "end",
-     "speaker"
+     "speaker",
+     "level"
     ],
     "title": "SpeakerTurnOut",
     "type": "object"
@@ -4850,6 +5026,247 @@
     "summary": "Post Regenerate Pack Slot"
    }
   },
+  "/api/projects": {
+   "get": {
+    "operationId": "get_projects_api_projects_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ProjectOut"
+         },
+         "title": "Response Get Projects Api Projects Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Projects"
+   },
+   "post": {
+    "operationId": "post_project_api_projects_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProjectIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Project"
+   }
+  },
+  "/api/projects/{project_id}": {
+   "get": {
+    "operationId": "get_project_api_projects__project_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Project"
+   },
+   "put": {
+    "operationId": "put_project_api_projects__project_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProjectIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Project"
+   }
+  },
+  "/api/projects/{project_id}/sources": {
+   "post": {
+    "operationId": "post_project_source_api_projects__project_id__sources_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProjectSourceIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Project Source"
+   }
+  },
+  "/api/projects/{project_id}/sources/{source_id}": {
+   "delete": {
+    "operationId": "delete_project_source_api_projects__project_id__sources__source_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Project Source"
+   }
+  },
   "/api/reels": {
    "get": {
     "operationId": "get_reels_api_reels_get",
@@ -4868,6 +5285,22 @@
         }
        ],
        "title": "Source"
+      }
+     },
+     {
+      "in": "query",
+      "name": "project",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Project"
       }
      }
     ],

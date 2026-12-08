@@ -4,8 +4,8 @@
 // fetch, query and DataView code runs in all three and nothing is a module mock.
 //
 // The named handlers below each replace one route to put a test, story or screenshot into another
-// state: `server.use(sourcesError)` in a test, `msw.use(sourcesError)` in a story's beforeEach,
-// `states: { error: [sourcesError] }` in the visual config.
+// state: `server.use(projectError)` in a test, `msw.use(projectError)` in a story's beforeEach,
+// `states: { error: [projectError] }` in the visual config.
 import { delay, HttpResponse, http } from 'msw'
 import type { Chapter, People, ReelDetail, Render, Revision, Scenes, Songs, Source, Speakers, Stems, WorkflowRun } from '../api'
 import { initialSources, systemModelsDown as modelsDown, systemNearlyFull as nearlyFull, readSource, systemStatus } from './fixtures'
@@ -40,6 +40,8 @@ import {
 /** What the mock server holds. Writes change it, so a test can add a source and see it listed. */
 export const mock = {
   sources: [...initialSources] as Source[],
+  /** The projects, each with the ids of its sources in order; the Library holds what the fixtures hold. */
+  projects: initialProjects(),
   jobs: structuredClone(jobsPage.items),
   /** Each tape's run, where a test has put one; otherwise the tape (5) is done and the others wait for their scenes. */
   runs: {} as Record<number, WorkflowRun>,
@@ -64,6 +66,11 @@ export const mock = {
   stemsExtracting: new Set<number>(),
 }
 
+type MockProject = { id: number; name: string; created: string; sourceIds: number[] }
+function initialProjects(): MockProject[] {
+  return [{ id: 1, name: 'Library', created: '2026-11-23T09:00:00Z', sourceIds: initialSources.map(s => s.id) }]
+}
+
 /** Puts the tape where its people wait to be named: three groups to answer, the describe step waiting for them. */
 export function startNaming() {
   mock.people[tapeId] = structuredClone(tapePeopleNaming)
@@ -73,6 +80,7 @@ export function startNaming() {
 /** Back to the healthy state: call between tests and stories. */
 export function resetMock() {
   mock.sources = [...initialSources]
+  mock.projects = initialProjects()
   mock.jobs = structuredClone(jobsPage.items)
   mock.runs = {}
   mock.marks = {}
@@ -173,6 +181,10 @@ export const paths = {
   health: '/api/health',
   system: '/api/system',
   sources: '/api/sources',
+  projects: '/api/projects',
+  project: '/api/projects/:id',
+  projectSources: '/api/projects/:id/sources',
+  projectSource: '/api/projects/:id/sources/:source',
   source: '/api/sources/:id',
   scenes: '/api/sources/:id/scenes',
   transcript: '/api/sources/:id/transcript',
@@ -233,6 +245,17 @@ const notFound = (detail: string) => HttpResponse.json({ detail }, { status: 404
 const sourceOf = (id: unknown) => mock.sources.find(s => s.id === Number(id))
 const down = () => new HttpResponse(null, { status: 503, statusText: 'Service Unavailable' })
 /** A subject's source id, as `jobs.source_id_of` reads it (`source:5`, escaped or not). */
+const projectOf = (id: unknown) => mock.projects.find(p => p.id === Number(id))
+const noProject = (id: unknown) => notFound(`there is no project ${String(id)}`)
+/** A project as `projects.detail` answers it: its sources in order, and the counts. */
+const projectOut = (p: MockProject) => ({
+  id: p.id,
+  name: p.name,
+  created: p.created,
+  sources: p.sourceIds.length,
+  reels: mock.reels.filter(r => r.project_id === p.id).length,
+  members: p.sourceIds.flatMap(id => sourceOf(id) ?? []),
+})
 const reelOf = (id: unknown) => mock.reels.find(r => r.id === Number(id))
 const noReel = (id: unknown) => notFound(`there is no reel ${String(id)}`)
 /** A version among the reel's current and open ones. */
@@ -257,7 +280,7 @@ const noSongs = (id: number): Songs => ({
 const stemTurns = (id: number) =>
   speakersOf(id)
     .marks.filter(t => t.speaker !== '?')
-    .map(t => ({ start: t.start, end: t.end, speaker: t.speaker }))
+    .map(t => ({ start: t.start, end: t.end, speaker: t.speaker, level: 1 }))
 const revealed = (request: Request) => new URL(request.url).searchParams.get('reveal') === 'true'
 const subjectId = (subject: unknown) => Number(/^source:(\d+)$/.exec(decodeURIComponent(String(subject)))?.[1] ?? Number.NaN)
 
@@ -265,15 +288,53 @@ export const handlers = [
   http.get(at(paths.health), () => HttpResponse.json({ ok: true, version: systemStatus.version, commit: systemStatus.commit })),
   http.get(at(paths.system), () => HttpResponse.json({ ...systemStatus, sources: mock.sources.length })),
   http.get(at(paths.sources), () => HttpResponse.json(mock.sources)),
+  // src/app/projects.py as the routes answer them; the list leaves out each project's sources.
+  http.get(at(paths.projects), () => HttpResponse.json(mock.projects.map(p => ({ ...projectOut(p), members: undefined })))),
+  http.post(at(paths.projects), async ({ request }) => {
+    const { name } = (await request.json()) as { name: string }
+    const named = name.split(/\s+/).filter(Boolean).join(' ')
+    if (!named || named.length > 200) return refused("a project's name is 1 to 200 characters")
+    if (mock.projects.some(p => p.name === named)) return refused(`there is already a project called ${named}`)
+    const made = { id: Math.max(0, ...mock.projects.map(p => p.id)) + 1, name: named, created: '2026-12-07T09:00:00Z', sourceIds: [] }
+    mock.projects = [...mock.projects, made]
+    return HttpResponse.json(projectOut(made), { status: 201 })
+  }),
+  http.get(at(paths.project), ({ params }) => {
+    const p = projectOf(params.id)
+    return p ? HttpResponse.json(projectOut(p)) : noProject(params.id)
+  }),
+  http.post(at(paths.projectSources), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const { source_id } = (await request.json()) as { source_id: number }
+    if (!sourceOf(source_id)) return notFound(`there is no source ${source_id}`)
+    const added = !p.sourceIds.includes(source_id)
+    if (added) p.sourceIds.push(source_id)
+    return HttpResponse.json(projectOut(p), { status: added ? 201 : 200 })
+  }),
+  http.delete(at(paths.projectSource), ({ params }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const id = Number(params.source)
+    if (!p.sourceIds.includes(id)) return notFound(`${sourceOf(id)?.name ?? id} is not in the project ${p.name}`)
+    p.sourceIds = p.sourceIds.filter(x => x !== id)
+    return HttpResponse.json(projectOut(p))
+  }),
   // As sources.add does: a path under /missing/ is a file that is not there; a path already held is
   // the same record again with 200; anything else is read and kept with 201.
   http.post(at(paths.sources), async ({ request }) => {
-    const { path } = (await request.json()) as { path: string }
+    const { path, project_id } = (await request.json()) as { path: string; project_id?: number | null }
+    const project = projectOf(project_id ?? 1)
+    if (!project) return noProject(project_id)
     if (path.startsWith('/missing/')) return refused(`there is no file ${path}`)
     const known = mock.sources.find(s => s.path === path)
-    if (known) return HttpResponse.json(known)
+    if (known) {
+      if (!project.sourceIds.includes(known.id)) project.sourceIds.push(known.id)
+      return HttpResponse.json(known)
+    }
     const entry = readSource(Math.max(0, ...mock.sources.map(s => s.id)) + 1, path)
     mock.sources = [entry, ...mock.sources]
+    project.sourceIds.push(entry.id)
     return HttpResponse.json(entry, { status: 201 })
   }),
   http.get(at(paths.source), ({ params }) => {
@@ -719,20 +780,38 @@ export const handlers = [
     return HttpResponse.json(fresh(mock.runs[id]))
   }),
   // src/app/reels.py and renders.py as the routes answer them. Only the tape (5) has grouped scenes to cut from.
-  http.get(at(paths.reels), () => HttpResponse.json(mock.reels.map(listed))),
+  http.get(at(paths.reels), ({ request }) => {
+    const project = new URL(request.url).searchParams.get('project')
+    return HttpResponse.json(mock.reels.filter(r => project === null || r.project_id === Number(project)).map(listed))
+  }),
   http.post(at(paths.reels), async ({ request }) => {
-    const { source_id, target_seconds, name } = (await request.json()) as { source_id: number; target_seconds: number; name?: string }
-    const source = sourceOf(source_id)
-    if (!source) return notFound(`there is no source ${source_id}`)
-    if (source.id !== 5) return notFound(`${source.name} has no scenes yet: a reel is cut from them`)
+    const { project_id, source_id, target_seconds, name } = (await request.json()) as {
+      project_id: number
+      source_id: number | null
+      target_seconds: number
+      name?: string
+    }
+    const project = projectOf(project_id)
+    if (!project) return noProject(project_id)
+    // null = the whole project: only the tapes with scenes count (here, tape 5)
+    const source = source_id === null ? undefined : sourceOf(source_id)
+    if (source_id !== null) {
+      if (!source) return notFound(`there is no source ${source_id}`)
+      if (!project.sourceIds.includes(source.id)) return refused(`${source.name} is not in the project ${project.name}`)
+      if (source.id !== 5) return notFound(`${source.name} has no scenes yet: a reel is cut from them`)
+    } else if (!project.sourceIds.includes(5)) {
+      return notFound(`no tape in ${project.name} has scenes yet: a reel is cut from them`)
+    }
+    const label = source?.name ?? 'Whole project'
     if (!(target_seconds > 0)) return refused(`a reel's length is above 0 seconds, not ${target_seconds}`)
     const id = Math.max(0, ...mock.reels.map(r => r.id)) + 1
     const rev = revisionOf(nextRevision(), id, 'proposal', clipsOf(Math.max(1, Math.round(target_seconds / 10)), 40, 600, 10))
     const reel = recount({
       id,
-      name: name ?? `${source.name}, ${Math.floor(target_seconds / 60)}:${String(target_seconds % 60).padStart(2, '0')}`,
-      source_id: source.id,
-      source_name: source.name,
+      project_id,
+      name: name ?? `${label}, ${Math.floor(target_seconds / 60)}:${String(target_seconds % 60).padStart(2, '0')}`,
+      source_id: source?.id ?? null,
+      source_name: label,
       target_seconds,
       created: '2026-11-27T09:00:00Z',
       current_id: null,
@@ -821,9 +900,15 @@ export function speakersMarked() {
   mock.speakers[tapeId] = structuredClone(tapeSpeakersMarked)
 }
 
-export const sourcesLoading = http.get(at(paths.sources), () => delay('infinite'))
-export const sourcesEmpty = http.get(at(paths.sources), () => HttpResponse.json([]))
-export const sourcesError = http.get(at(paths.sources), down)
+export const projectsLoading = http.get(at(paths.projects), () => delay('infinite'))
+export const projectLoading = http.get(at(paths.project), () => delay('infinite'))
+/** The project with no sources in it. */
+export const projectEmpty = http.get(at(paths.project), ({ params }) =>
+  HttpResponse.json({ ...projectOut(projectOf(params.id) ?? mock.projects[0]), sources: 0, members: [] }),
+)
+export const projectsEmpty = http.get(at(paths.projects), () => HttpResponse.json([]))
+export const projectError = http.get(at(paths.project), down)
+export const projectsError = http.get(at(paths.projects), down)
 export const addFails = http.post(at(paths.sources), down)
 
 export const systemLoading = http.get(at(paths.system), () => delay('infinite'))

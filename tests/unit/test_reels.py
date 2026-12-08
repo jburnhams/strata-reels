@@ -12,7 +12,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 from strata_python.tasks import Conflict
 
-from app import chapters, cli, describe, jobs, overrides, reels, scenes, shots, sources, speech
+from app import chapters, cli, describe, jobs, overrides, projects, reels, scenes, shots, sources, speech
 from app.models import Source
 
 
@@ -26,6 +26,7 @@ def analysed(engine: Engine, tmp_path, *, name: str = "tape.mkv", chaptered: boo
     f.write_bytes(name.encode() * 500)
     with Session(engine, expire_on_commit=False) as s:
         source, _ = sources.add(s, str(f), probe=answer(TAPE))
+        projects.add_source(s, projects.library(s), source)
         source.sha256 = (name.encode().hex() * 64)[:64]
         s.commit()
         shots.detect(s, source)
@@ -43,7 +44,7 @@ def test_a_new_reel_is_a_proposal_cut_from_the_tapes_scenes_and_names_what_it_re
     with Session(engine) as s:
         src = s.get(Source, sid)
         assert src is not None
-        reel, rev = reels.create(s, src, Fraction(12))
+        reel, rev = reels.create(s, projects.library(s), src, Fraction(12))
         assert (reel.name, reel.target) == ("tape.mkv, 0:12", "12")
         assert (rev.base_id, rev.author, rev.accepted) == (None, "planner", None)
         assert rev.planner == {"name": "baseline", "version": 1, "seed": 0, "parameters": reels.planner.PARAMETERS}
@@ -69,11 +70,12 @@ def test_before_its_scenes_a_tape_has_no_reel_and_lengths_are_read_as_people_wri
     f.write_bytes(b"bare" * 500)
     with Session(engine) as s:
         bare, _ = sources.add(s, str(f), probe=answer(TAPE))
+        projects.add_source(s, projects.library(s), bare)
         with pytest.raises(KeyError, match="no scenes yet"):
-            reels.create(s, bare, Fraction(60))
+            reels.create(s, projects.library(s), bare, Fraction(60))
         assert reels.all_reels(s) == []
         with pytest.raises(ValueError, match="above 0"):
-            reels.create(s, bare, Fraction(0))
+            reels.create(s, projects.library(s), bare, Fraction(0))
         with pytest.raises(KeyError, match="no reel 9"):
             reels.get(s, 9)
     assert [reels.length(x) for x in (90, "90", "1:30", "1:02:03", 2.5)] == [90, 90, 90, 3723, Fraction(5, 2)]
@@ -87,7 +89,7 @@ def test_accepting_is_compare_and_swap_on_the_current_revision(engine, tmp_path,
     with Session(engine) as s:
         src = s.get(Source, sid)
         assert src is not None
-        reel, first = reels.create(s, src, Fraction(8))
+        reel, first = reels.create(s, projects.library(s), src, Fraction(8))
         other = reels.propose(s, reel, seed=7)  # another version on the same (no) base
         assert reels.accept(s, reel.id, first.id, author="ada").accepted_by == "ada"
         assert reels.current(s, reel) == first
@@ -118,7 +120,7 @@ def test_accept_and_reject_read_the_proposal_again_under_the_lock(engine, tmp_pa
     with Session(engine) as one, Session(engine) as two:
         src = one.get(Source, sid)
         assert src is not None
-        reel, rev = reels.create(one, src, Fraction(8))
+        reel, rev = reels.create(one, projects.library(one), src, Fraction(8))
         assert rev.rejected is None  # loaded in this session before the other rejects it
         reels.reject(two, reels.get(two, reel.id), rev.id)
         with pytest.raises(ValueError, match="was rejected"):
@@ -135,7 +137,7 @@ def test_pins_bans_and_locks_hold_through_every_plan(engine, tmp_path, tape_mode
     with Session(engine) as s:
         src = s.get(Source, sid)
         assert src is not None
-        reel, first = reels.create(s, src, Fraction(8))
+        reel, first = reels.create(s, projects.library(s), src, Fraction(8))
         assert [c["scene"] for c in first.clips] == ["0"]
         ban = reels.constrain(s, reel, "ban", scene=0, author="ada")
         assert (ban.mode, ban.value) == ("forbid", {"source": sid, "start": "0", "end": "10"})
@@ -178,7 +180,7 @@ def test_pins_bans_and_locks_hold_through_every_plan(engine, tmp_path, tape_mode
 
 def test_the_reel_routes_plan_accept_and_constrain(client: TestClient, engine, tmp_path, tape_models):
     sid = analysed(engine, tmp_path)
-    made = client.post("/api/reels", json={"source_id": sid, "target_seconds": 8})
+    made = client.post("/api/reels", json={"project_id": 1, "source_id": sid, "target_seconds": 8})
     assert made.status_code == 201
     reel = made.json()
     assert (reel["current"], reel["proposals"], reel["clips"]) == (None, 1, None)
@@ -206,7 +208,7 @@ def test_the_reel_routes_plan_accept_and_constrain(client: TestClient, engine, t
     assert client.delete(f"/api/reels/{rid}/constraints/{ban['id']}").json()["constraints"] == []
     assert client.post(f"/api/reels/{rid}/constraints", json={"kind": "lock"}).status_code == 400
     assert client.post(f"/api/reels/{rid}/constraints", json={"kind": "star"}).status_code == 422
-    assert client.post("/api/reels", json={"source_id": sid, "target_seconds": 0}).status_code == 400
+    assert client.post("/api/reels", json={"project_id": 1, "source_id": sid, "target_seconds": 0}).status_code == 400
     assert client.get("/api/reels/9").json()["detail"] == "there is no reel 9"
     assert client.get(f"/api/reels/{rid}/revisions/99").status_code == 404
 
@@ -235,3 +237,129 @@ def test_the_reel_command_plans_accepts_and_lists(engine, tmp_path, tape_models,
     assert "there is no source 99" in capsys.readouterr().err
     assert cli.main(["reel", str(sid), "--target", "soon"]) == 1
     assert "not a number" in capsys.readouterr().err
+
+
+def two_tapes(engine, tmp_path) -> tuple[int, int, int]:
+    """Two analysed tapes, added in order to a new project: their ids and the project's."""
+    a = analysed(engine, tmp_path, name="a.mkv")
+    b = analysed(engine, tmp_path, name="b.mkv")
+    with Session(engine) as s:
+        project = projects.create(s, "Both")
+        for sid in (a, b):
+            src = s.get(Source, sid)
+            assert src is not None
+            projects.add_source(s, project, src)
+        s.commit()
+        return a, b, project.id
+
+
+def test_a_reel_across_a_project_cuts_every_tape_in_the_projects_order(engine, tmp_path, tape_models):
+    a, b, pid = two_tapes(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        reel, rev = reels.create(s, project, None, Fraction(30))
+        assert (reel.source_id, reel.name) == (None, "Both, 0:30")
+        sources_used = [c["source_id"] for c in rev.clips]
+        assert set(sources_used) == {a, b}
+        assert sources_used == sorted(sources_used, key=[a, b].index)  # the project's order, then time
+        assert set(rev.inputs["results"]["sources"]) == {str(a), str(b)}
+        shown = reels.reel_out(s, reel)
+        assert (shown.source_id, shown.source_name) == (None, "Whole project")
+        assert reels.detail(s, reel).open[0].rate == "25"
+        again = reels.propose(s, reel)
+        assert again.id == rev.id  # the same plan on the same base is the stored one
+        assert reels.all_reels(s, None, project) == [reel]
+
+
+def test_a_project_reel_leaves_out_a_tape_without_scenes_but_a_tape_reel_refuses_it(engine, tmp_path, tape_models):
+    a, _, pid = two_tapes(engine, tmp_path)
+    f = tmp_path / "bare.mkv"
+    f.write_bytes(b"bare" * 500)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        bare, _ = sources.add(s, str(f), probe=answer(TAPE))
+        projects.add_source(s, project, bare)
+        _reel, rev = reels.create(s, project, None, Fraction(30))
+        assert {c["source_id"] for c in rev.clips} == {a, a + 1}  # not the bare tape
+        with pytest.raises(KeyError, match="no scenes yet"):
+            reels.create(s, project, bare, Fraction(30))
+        empty = projects.create(s, "Empty")
+        projects.add_source(s, empty, bare)
+        with pytest.raises(KeyError, match="none of the project's tapes"):
+            reels.create(s, empty, None, Fraction(30))
+
+
+def test_pins_on_a_project_reel_name_the_tape_and_bans_reach_only_that_tape(engine, tmp_path, tape_models):
+    a, b, pid = two_tapes(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        reel, _ = reels.create(s, project, None, Fraction(8))
+        with pytest.raises(ValueError, match="needs the tape"):
+            reels.constrain(s, reel, "pin", scene=0, author="ada")
+        stranger = s.get(Source, b)
+        assert stranger is not None
+        ban = reels.constrain(s, reel, "ban", scene=0, source=stranger, author="ada")
+        assert ban.value["source"] == b
+        assert reels.constrain(s, reel, "ban", scene=0, source=stranger, author="ada").id == ban.id  # same again
+        again = reels.propose(s, reel, seed=1)
+        assert all(not (c["source_id"] == b and c["scene"] == "0") for c in again.clips)
+        assert any(c["source_id"] == a for c in again.clips)
+        away = Source(fingerprint="x", path="/x", name="x.mkv", size=1, duration=1.0, probe={})
+        s.add(away)
+        s.flush()
+        with pytest.raises(ValueError, match=r"not cut from x\.mkv"):
+            reels.constrain(s, reel, "pin", scene=0, source=away, author="ada")
+
+
+def test_a_one_tape_reel_pins_without_naming_the_tape(engine, tmp_path, tape_models):
+    sid = analysed(engine, tmp_path)
+    with Session(engine) as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        reel, _ = reels.create(s, projects.library(s), src, Fraction(8))
+        pin = reels.constrain(s, reel, "pin", scene=1, author="ada")
+        assert pin.value["source"] == sid
+
+
+def test_the_routes_and_the_cli_make_a_reel_across_the_project(
+    client: TestClient, engine, tmp_path, tape_models, capsys
+):
+    a, b, pid = two_tapes(engine, tmp_path)
+    made = client.post("/api/reels", json={"project_id": pid, "target_seconds": 20})
+    assert made.status_code == 201
+    body = made.json()
+    assert (body["source_id"], body["source_name"]) == (None, "Whole project")
+    rid = body["id"]
+    assert {c["source_id"] for c in body["open"][0]["clips"]} == {a, b}
+    pinned = client.post(f"/api/reels/{rid}/constraints", json={"kind": "pin", "scene": 1, "source_id": b})
+    assert pinned.status_code == 201
+    assert client.post(f"/api/reels/{rid}/constraints", json={"kind": "pin", "scene": 1}).status_code == 400
+    listed = client.get("/api/reels", params={"project": pid}).json()
+    assert [r["id"] for r in listed] == [rid]
+    assert cli.main(["reel"]) == 1  # no source and no project
+    assert "name a source" in capsys.readouterr().err
+    assert (
+        cli.main(["reel", "--project", str(pid), "--target", "0:20", "--seed", "2"]) == 0
+    )  # another plan of that reel
+    assert cli.main(["reel", "--project", str(pid), "--target", "0:20", "--new", "--accept"]) == 0
+    assert len(client.get("/api/reels", params={"project": pid}).json()) == 2
+
+
+def test_the_last_tape_cannot_leave_a_project_with_a_reel_across_it_and_a_changed_order_is_replanned(
+    engine, tmp_path, tape_models
+):
+    a, b, pid = two_tapes(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        reel, first = reels.create(s, project, None, Fraction(30))
+        src_a, src_b = s.get(Source, a), s.get(Source, b)
+        assert src_a is not None
+        assert src_b is not None
+        projects.remove_source(s, project, src_a)  # one tape is left: the reel still reads
+        assert reels.reel_out(s, reel).source_name == "Whole project"
+        with pytest.raises(ValueError, match="reel across all its sources"):
+            projects.remove_source(s, project, src_b)
+        projects.add_source(s, project, src_a)  # back, now after b: the old proposal's order is not reused
+        again = reels.propose(s, reel, seed=0)
+        assert again.id != first.id
+        assert next(c["source_id"] for c in again.clips) == b

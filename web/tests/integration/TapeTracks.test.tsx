@@ -29,14 +29,22 @@ const stems = {
   identities: [],
   // S1 speaks in scene 1, S2 much later, so choosing a level can hide a voice.
   turns: [
-    { start: 10, end: 30, speaker: 'S1' },
-    { start: 6000, end: 6020, speaker: 'S2' },
+    { start: 10, end: 30, speaker: 'S1', level: 1 },
+    { start: 6000, end: 6020, speaker: 'S2', level: 1 },
   ],
   turns_stale: false,
   has_turns: true,
   separating: false,
   extracting_speakers: false,
 }
+
+// The stems' peaks at a steady loud level, so every turn is loud (a quiet turn is dropped from the links; see loudTurns).
+const loudPeaks = () =>
+  server.use(
+    http.get('*/api/sources/:id/stems/peaks/*', () =>
+      HttpResponse.json({ seconds: 10_812.4, min: Array(2000).fill(-0.8), max: Array(2000).fill(0.8) }),
+    ),
+  )
 
 describe('audio tracks for a part of the tape', () => {
   it('plays every stem for the whole video and assigns a voice to a person across the tape', async () => {
@@ -69,22 +77,27 @@ describe('audio tracks for a part of the tape', () => {
     openApp('/sources/5?view=tracks')
 
     // The waveform is the server's peaks of the voice's stem; its spans are the turns of that voice.
-    expect(await screen.findByRole('slider', { name: 'Sound of S1 over the tape' })).toBeInTheDocument()
-    const spans = within(screen.getAllByRole('list', { name: 'Spans' })[0]).getAllByRole('listitem')
-    expect(spans.length).toBeGreaterThan(0)
-    expect(spans[0]).toHaveTextContent('Speaks at')
+    expect(await screen.findByRole('slider', { name: 'Sound of S1 over the tape' }, { timeout: 8000 })).toBeInTheDocument()
+    // The turns are spans once the voice's peaks are read, and the spans' list is named on the waveform.
+    await waitFor(() => {
+      const spans = within(screen.getAllByRole('list', { name: 'Spans' })[0]).getAllByRole('listitem')
+      expect(spans.length).toBeGreaterThan(0)
+      expect(spans[0]).toHaveTextContent('Speaks at')
+    })
   })
 
   it("jumps a voice's own player to its turn, from its list, not the tape's", async () => {
     mock.stems[5] = structuredClone(stems)
+    loudPeaks()
     const { user } = openApp('/sources/5?view=tracks')
     const player = (await screen.findByRole('group', { name: 'Play S1 in whole video' }, { timeout: 8000 })).querySelector('audio')
     expect(player).not.toBeNull()
     // The turns are listed beneath the waveform, in a scrollable list of their own.
-    expect(screen.getByRole('list', { name: 'Where S1 speaks' })).toBeInTheDocument()
+    // The list is there once the voice's peaks are read: only the loud turns are listed.
+    expect(await screen.findByRole('list', { name: 'Where S1 speaks' })).toBeInTheDocument()
     // jsdom loads no media: report the file as ready, so a seek moves the element now rather than when it loads.
     Object.defineProperty(player, 'readyState', { value: 4 })
-    await user.click(screen.getByRole('button', { name: 'Speaks at 0:10 to 0:30' }))
+    await user.click(await screen.findByRole('button', { name: 'Speaks at 0:10 to 0:30' }))
     await waitFor(() => expect(player!.currentTime).toBe(10))
     // The voice's waveform seeks that player too: an arrow key moves its playhead 5 seconds on from the turn.
     screen.getByRole('slider', { name: 'Sound of S1 over the tape' }).focus()
@@ -93,20 +106,32 @@ describe('audio tracks for a part of the tape', () => {
   })
 
   it('jumps a voice out of the chosen part to a turn outside it, and plays the whole voice from there', async () => {
+    loudPeaks()
     mock.stems[5] = {
       ...structuredClone(stems),
-      turns: [...stems.turns, { start: 6000, end: 6020, speaker: 'S1' }, { start: 7000, end: 7020, speaker: 'S1' }],
+      turns: [...stems.turns, { start: 6000, end: 6020, speaker: 'S1', level: 1 }, { start: 7000, end: 7020, speaker: 'S1', level: 1 }],
     }
     const { user } = openApp('/sources/5?view=tracks')
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Part of the tape' }), 'scene:0')
     const player = (await screen.findByRole('group', { name: 'Play S1 in scene 1' })).querySelector('audio')
     Object.defineProperty(player, 'readyState', { value: 4 })
     // The turn is in the list, outside scene 1: the part's window would send the seek back to the scene's start.
-    await user.click(screen.getByRole('button', { name: /^Speaks at 1:40/ }))
+    await user.click(await screen.findByRole('button', { name: /^Speaks at 1:40/ }))
     await waitFor(() => expect(player!.currentTime).toBe(6000))
     // A second jump out of the part, once the window is gone, seeks too.
-    await user.click(screen.getByRole('button', { name: /^Speaks at 1:56/ }))
+    await user.click(await screen.findByRole('button', { name: /^Speaks at 1:56/ }))
     await waitFor(() => expect(player!.currentTime).toBe(7000))
+  })
+
+  it('draws each separated stem with its own waveform and the zoom controls', async () => {
+    mock.stems[5] = structuredClone(stems)
+    loudPeaks()
+    openApp('/sources/5?view=tracks')
+    expect(await screen.findByRole('slider', { name: 'Sound of Speech over the tape' }, { timeout: 8000 })).toBeInTheDocument()
+    // Every waveform has its zoom controls, the stems and the voices as well as the tape's own sound.
+    for (const name of ['Speech', 'Music', 'Sound effects', 'Residual', 'S1', 'S2']) {
+      expect(await screen.findByRole('button', { name: `Zoom in Sound of ${name} over the tape` })).toBeInTheDocument()
+    }
   })
 
   it('shows only the voices that speak in the chosen scene', async () => {
@@ -130,6 +155,45 @@ describe('audio tracks for a part of the tape', () => {
 
     await user.selectOptions(part, 'scene:2')
     expect(await screen.findByText('No speaker tracks in this part of the tape.')).toBeInTheDocument()
+  })
+
+  it("leaves out a turn that is quiet next to its voice's loudest moment", async () => {
+    // A turn at a tenth of the voice's loudest sound is breath or room noise: it is not a "Speaks at" to jump to.
+    mock.stems[5] = {
+      ...structuredClone(stems),
+      turns: [...stems.turns, { start: 6000, end: 6020, speaker: 'S1', level: 0.05 }],
+    }
+    const { user } = openApp('/sources/5?view=tracks')
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Part of the tape' }), 'video')
+    const s1 = await screen.findByRole('list', { name: 'Where S1 speaks' })
+    expect(within(s1).queryByRole('button', { name: /^Speaks at 1:40/ })).toBeNull()
+    expect(within(s1).getByRole('button', { name: /^Speaks at 0:10/ })).toBeInTheDocument()
+  })
+
+  it('draws a waveform for each separated stem, beside its player', async () => {
+    mock.stems[5] = structuredClone(stems)
+    const { user } = openApp('/sources/5?view=tracks')
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Part of the tape' }), 'video')
+    expect(await screen.findByRole('slider', { name: 'Sound of Speech over the tape' })).toBeInTheDocument()
+    expect(await screen.findByRole('slider', { name: 'Sound of Music over the tape' })).toBeInTheDocument()
+    // The stem's waveform seeks that stem's own player, not the tape's.
+    const player = (await screen.findByRole('group', { name: 'Play Speech in whole video' })).querySelector('audio')
+    Object.defineProperty(player, 'readyState', { value: 4 })
+    screen.getByRole('slider', { name: 'Sound of Speech over the tape' }).focus()
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(player!.currentTime).toBeGreaterThan(0))
+  })
+
+  it('lets a stem waveform jump out of the chosen part, as a voice does', async () => {
+    mock.stems[5] = structuredClone(stems)
+    const { user } = openApp('/sources/5?view=tracks')
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Part of the tape' }), 'scene:0')
+    const player = (await screen.findByRole('group', { name: 'Play Speech in scene 1' })).querySelector('audio')
+    Object.defineProperty(player, 'readyState', { value: 4 })
+    // The end of the stem is well after scene 1: the window is lifted and the seek lands there, not at the part's end.
+    screen.getByRole('slider', { name: 'Sound of Speech over the tape' }).focus()
+    await user.keyboard('{End}')
+    await waitFor(() => expect(player!.currentTime).toBeGreaterThan(30))
   })
 
   it('opens at a level named in the URL, and plays that part on the tape', async () => {

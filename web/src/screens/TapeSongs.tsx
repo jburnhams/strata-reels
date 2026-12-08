@@ -6,15 +6,18 @@ import { useQueryClient } from '@tanstack/react-query'
 import { AsyncButton, Button, DataView, format, Skeleton, TextLink, useAsyncAction, useLoad } from 'strata-react'
 import { api, keys, type Songs } from '../api'
 
-export function TapeSongs({ id, onSeek }: { id: number; onSeek: (t: number, play?: boolean) => void }) {
+export function TapeSongs({ id, version, onSeek }: { id: number; version: string; onSeek: (t: number, play?: boolean) => void }) {
   const queryClient = useQueryClient()
   const load = useLoad({
-    queryKey: keys.songs(id),
+    queryKey: keys.songs(id, version),
     queryFn: () => api.get('/api/sources/{source_id}/songs', { path: { source_id: id } }),
     refetchInterval: q => (q.state.data?.identifying ? 3000 : false),
   })
   const ask = useAsyncAction(async () => {
-    queryClient.setQueryData(keys.songs(id), await api.post('/api/sources/{source_id}/songs/identify', { path: { source_id: id } }))
+    queryClient.setQueryData(
+      keys.songs(id, version),
+      await api.post('/api/sources/{source_id}/songs/identify', { path: { source_id: id } }),
+    )
   })
   return (
     <section aria-labelledby="songs-heading" className="grid gap-3 border-t border-border pt-6">

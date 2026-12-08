@@ -6,7 +6,7 @@ import { mock, server } from '../utils/server'
 
 describe('Reels', () => {
   it('lists the reels and says which wait for the person', async () => {
-    openApp('/reels')
+    openApp('/projects/1?tab=reels')
     const table = await screen.findByRole('grid', { name: /Reels, newest first/ })
     expect(screen.getByText(/^2\sreels\. 2\sreels have versions for you to accept\.$/)).toBeInTheDocument()
     expect(within(table).getByRole('row', { name: /Wedding highlights/ })).toHaveTextContent('Not chosen')
@@ -14,7 +14,7 @@ describe('Reels', () => {
   })
 
   it('makes a reel of a tape and opens it on its first version', async () => {
-    const { user, router } = openApp('/reels')
+    const { user, router } = openApp('/projects/1?tab=reels')
     await screen.findByRole('grid', { name: /Reels/ })
     const form = screen.getByRole('form', { name: 'Make a reel' })
     await waitFor(() => expect(within(form).getByRole('combobox', { name: 'Tape' })).toHaveValue('5'))
@@ -22,14 +22,27 @@ describe('Reels', () => {
     await user.clear(length)
     await user.type(length, '1:30')
     await user.click(within(form).getByRole('button', { name: 'Make a reel' }))
-    await waitFor(() => expect(router.state.location.pathname).toBe('/reels/3'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects/1/reels/3'))
     expect(mock.reels.at(-1)?.target_seconds).toBe(90)
     expect(await screen.findByText(/No version is accepted yet\. 1\sproposal to accept or reject\./)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Accept this version' })).toBeInTheDocument()
   })
 
+  it('makes a reel across the whole project and says so in its header', async () => {
+    const { user, router } = openApp('/projects/1?tab=reels')
+    const form = await screen.findByRole('form', { name: 'Make a reel' })
+    await user.selectOptions(
+      within(form).getByRole('combobox', { name: 'Tape' }),
+      within(form).getByRole('option', { name: /^All \d+ sources$/ }),
+    )
+    await user.click(within(form).getByRole('button', { name: 'Make a reel' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects/1/reels/3'))
+    expect(mock.reels.at(-1)?.source_id).toBeNull()
+    expect(await screen.findByText('A highlight reel across the whole project')).toBeInTheDocument()
+  })
+
   it('refuses a length it cannot read, and says when a tape has no scenes to cut from', async () => {
-    const { user } = openApp('/reels')
+    const { user } = openApp('/projects/1?tab=reels')
     const form = await screen.findByRole('form', { name: 'Make a reel' })
     const length = within(form).getByRole('textbox', { name: 'Length' })
     await user.clear(length)
@@ -53,16 +66,16 @@ describe('Reels', () => {
     mock.reels[0].open = []
     mock.reels[0].proposals = 0
     mock.sources = []
-    const { user } = openApp('/reels')
+    const { user } = openApp('/projects/1?tab=reels')
     const table = await screen.findByRole('grid', { name: /Reels/ })
     expect(within(table).getByRole('row', { name: /christmas/ })).toHaveTextContent('None')
     await user.click(screen.getByRole('button', { name: 'Make a reel' }))
-    expect(await screen.findByText(/Add a tape on the Sources page first/)).toBeInTheDocument()
+    expect(await screen.findByText(/Add a tape on the Sources tab first/)).toBeInTheDocument()
   })
 
   it('says how to make the first reel', async () => {
     server.use(reelsEmpty)
-    openApp('/reels')
+    openApp('/projects/1?tab=reels')
     expect(await screen.findByText('No reels yet')).toBeInTheDocument()
   })
 })

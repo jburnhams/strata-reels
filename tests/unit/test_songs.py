@@ -214,3 +214,31 @@ def test_songs_command(capsys: pytest.CaptureFixture[str], db_env, tmp_path, mon
     assert "3 songs; 4 clips asked about" in out
     assert cli.main(["songs", str(sid), "--json"]) == 0
     assert '"title": "Carol"' in capsys.readouterr().out
+
+
+def test_a_split_during_the_ask_does_not_keep_songs_about_the_old_music(db_env, tmp_path, monkeypatch):
+    engine = jobs._records()  # pyright: ignore[reportPrivateUsage]
+    sid = _tape(engine, tmp_path)
+    _split(monkeypatch, tmp_path)
+    with Session(engine, expire_on_commit=False) as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        stems.decompose(s, src)
+
+        def split_meanwhile(*a: Any, **kw: Any):
+            _split(monkeypatch, tmp_path, "b")
+            stems.decompose(s, src, model="other")
+            return _hits(*a, **kw)
+
+        monkeypatch.setattr(sm, "run_with_provenance", split_meanwhile)
+        with pytest.raises(ValueError, match="split again"):
+            songs.identify(s, src)
+        assert songs.status(s, src).ready is False
+
+
+def test_songs_command_says_why_it_cannot_identify(capsys: pytest.CaptureFixture[str], db_env, tmp_path):
+    from app import cli
+
+    sid = _tape(jobs._records(), tmp_path)  # pyright: ignore[reportPrivateUsage]
+    assert cli.main(["songs", str(sid), "--identify"]) == 1
+    assert "separate audio" in capsys.readouterr().err

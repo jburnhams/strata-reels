@@ -78,6 +78,17 @@ export function describeRevision(r: Revision): string {
   return `Version ${r.id}: ${format.runningTime(r.duration_seconds)} in ${format.count(r.clips.length, 'clip')}, planned by ${r.planner.name} (seed ${r.planner.seed})${by}.`
 }
 
+/** What the reel is cut from, in the header: its one tape, or every tape of the project. */
+export function reelScope(reel: Pick<ReelDetail, 'source_id' | 'source_name'> | null): string {
+  if (!reel) return 'A highlight reel of a tape'
+  return reel.source_id === null ? 'A highlight reel across the whole project' : `A highlight reel of ${reel.source_name}`
+}
+
+/** The tape the preview plays from: the reel's own, or (a whole-project reel) the first clip's. */
+export function playerSource<S extends { id: number }>(tapes: S[], sourceId: number | null, clips: { source_id: number }[]): S | undefined {
+  return tapes.find(s => s.id === (sourceId ?? clips.map(c => c.source_id)[0]))
+}
+
 /** The page's finding: the current version and what waits for the person. */
 export function describeReel(reel: Pick<ReelDetail, 'current' | 'open' | 'proposals'>): string {
   const now = reel.current
@@ -109,13 +120,19 @@ const EVERY = 3000
 const going = (renders: readonly Render[] | undefined) => !!renders?.some(r => r.state === 'queued' || r.state === 'running')
 
 export function ReelScreen() {
-  const id = Number(useParams().id)
+  const { id: idParam, projectId } = useParams()
+  const id = Number(idParam)
   const load = useLoad({ queryKey: keys.reel(id), queryFn: () => api.get('/api/reels/{reel_id}', { path: { reel_id: id } }) })
   return (
     <>
+      {projectId ? (
+        <p>
+          <TextLink to={`/projects/${projectId}`}>Back to the project</TextLink>
+        </p>
+      ) : null}
       <PageHeader
         title={load.status === 'ready' ? load.data.name : 'Reel'}
-        scope={load.status === 'ready' ? `A highlight reel of ${load.data.source_name}` : 'A highlight reel of a tape'}
+        scope={reelScope(load.status === 'ready' ? load.data : null)}
         finding={load.status === 'ready' ? { text: describeReel(load.data) } : undefined}
       />
       <DataView
@@ -125,7 +142,11 @@ export function ReelScreen() {
         empty={
           <EmptyState title="No version to show">
             Every proposal was rejected. Plan another version with <code className="font-mono">./app reel {id}</code>, or make a new reel on
-            the <TextLink to="/reels">Reels page</TextLink>.
+            the{' '}
+            <TextLink to={load.status === 'ready' ? `/projects/${load.data.project_id}?tab=reels` : '/projects'}>
+              project’s Reels tab
+            </TextLink>
+            .
           </EmptyState>
         }
       >
@@ -152,7 +173,7 @@ function ReelBody({ reel }: { reel: ReelDetail }) {
   const [wanted, setWanted] = useSearchParam<string>('version', { default: '', replace: false })
   const shown = shownOf(reel, wanted) as Revision
   const sources = useLoad({ queryKey: keys.sources, queryFn: () => api.get('/api/sources') })
-  const source = sources.status === 'ready' ? sources.data.find(s => s.id === reel.source_id) : undefined
+  const source = sources.status === 'ready' ? playerSource(sources.data, reel.source_id, shown.clips) : undefined
   const player = useRef<EditListState | null>(null)
   const edit = useMemo(() => editOf(shown.clips), [shown.clips])
   const versions = useMemo(() => [...(reel.current ? [reel.current] : []), ...reel.open], [reel.current, reel.open])
