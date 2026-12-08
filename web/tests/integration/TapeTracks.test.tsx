@@ -325,4 +325,42 @@ describe('audio tracks for a part of the tape', () => {
       ),
     ).toBeInTheDocument()
   }, 15_000)
+
+  it('asks for the songs in the music on request and plays one on the tape', async () => {
+    mock.stems[5] = structuredClone(stems)
+    const { user } = openApp('/sources/5?view=tracks')
+
+    expect(await screen.findByRole('heading', { name: 'Songs in the music' })).toBeInTheDocument()
+    expect(await screen.findByText("Songs have not been looked for in this tape's music yet.")).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Find songs' }))
+
+    expect(await screen.findByText('Happy New Year')).toBeInTheDocument()
+    expect(screen.getByText('Carol of the Bells')).toBeInTheDocument()
+    expect(screen.getByText(/ABBA/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', 'https://example.com/song')
+    expect(screen.getByRole('button', { name: 'Look again' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Play Happy New Year on the tape' }))
+  })
+
+  it('says when no song was recognised and while the service is being asked', async () => {
+    mock.stems[5] = structuredClone(stems)
+    const none = {
+      has_music: true,
+      ready: true,
+      identifying: false,
+      model: 'shazamio',
+      queried: 3,
+      music_s: 10,
+      named_music_s: 0,
+      songs: [],
+    }
+    mock.songs[5] = none
+    const { unmount } = openApp('/sources/5?view=tracks')
+    expect(await screen.findByText('No songs were recognised in the music.')).toBeInTheDocument()
+    unmount()
+
+    mock.songs[5] = { ...none, ready: false, identifying: true, songs: [] }
+    openApp('/sources/5?view=tracks')
+    expect(await screen.findByRole('button', { name: 'Listening for songs…' })).toBeInTheDocument()
+  })
 })

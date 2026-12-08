@@ -228,3 +228,22 @@ def test_clip_downloads_stream_stream_copy_over_http(server: str, tmp_path):
         assert codecs == {"video": "h264", "audio": "aac"}
         dur = float(probed["format"]["duration"])
         assert dur >= 2.8  # shot 2 is 3s; chapter/scene are 5s
+
+
+def test_songs_routes_answer_over_http(server: str, cli: Cli, tmp_path):
+    import subprocess
+
+    assert call(server, "GET", "/api/sources/9/songs")[0] == 404
+    tape = tmp_path / "tape.mp4"
+    subprocess.run(
+        [
+            *("ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=1:s=64x48:r=25"),
+            *("-pix_fmt", "yuv420p", str(tape)),
+        ],
+        check=True,
+    )
+    cli("add", str(tape))
+    status, body = call(server, "GET", "/api/sources/1/songs")
+    assert (status, body["has_music"], body["ready"], body["songs"]) == (200, False, False, [])
+    status, body = call(server, "POST", "/api/sources/1/songs/identify")
+    assert (status, "separate audio" in body["detail"]) == (400, True)

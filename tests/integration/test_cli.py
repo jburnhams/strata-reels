@@ -261,3 +261,26 @@ def test_render_cuts_a_revision_from_the_raw_tape_frame_exact(cli: Cli, tmp_path
     assert numbers == [*range(13, 25), *range(75, 86), *range(5, 10)]
     assert shown["manifest"]["app"]["revision"] == 1
     assert str(tape) not in json.dumps(shown["manifest"])
+
+
+def test_songs_command_refuses_what_it_cannot_do_without_a_traceback(cli: Cli, tmp_path):
+    """`songs` over the real database: an unknown tape, a tape whose sound is not split yet (listing, then asking), as the
+    installed command answers them. The recognition service itself is strata-models' (not running here)."""
+    import subprocess
+
+    unknown = cli("songs", "9", check=False)
+    assert (unknown.code, "there is no source 9" in unknown.stderr) == (1, True)
+    tape = tmp_path / "tape.mp4"
+    subprocess.run(
+        [
+            *("ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=1:s=64x48:r=25"),
+            *("-pix_fmt", "yuv420p", str(tape)),
+        ],
+        check=True,
+    )
+    cli("add", str(tape))
+    listed = cli("songs", "1", check=False)
+    assert (listed.code, "no music stem yet" in listed.stdout) == (1, True)
+    asked = cli("songs", "1", "--identify", check=False)
+    assert (asked.code, "Traceback" in asked.stderr) == (1, False)
+    assert "content hash" in asked.stderr or "separate audio" in asked.stderr

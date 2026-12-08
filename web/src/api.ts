@@ -38,6 +38,8 @@ export type Speakers = Schema<'Speakers'>
 export type Answer = Schema<'AnswerOut'>
 export type Stems = Schema<'StemsOut'>
 export type StemFile = Schema<'StemFileOut'>
+/** The songs recognised in a tape's music stem (src/app/songs.py). */
+export type Songs = Schema<'SongsOut'>
 export type SpeakerIdentity = Schema<'SpeakerIdentityOut'>
 export type VoiceSuggestion = Schema<'VoiceSuggestionOut'>
 export type IdentifyResult = Schema<'IdentifyOut'>
@@ -86,6 +88,8 @@ export const keys = {
   castReferencePacks: (id: number) => ['sources', id, 'cast-reference-packs'] as const,
   speakers: (id: number) => ['sources', id, 'speakers'] as const,
   stems: (id: number) => ['sources', id, 'stems'] as const,
+  // The version is the stems' URLs (they carry the stems' key): a new split reads the songs again, not the old ones.
+  songs: (id: number, version: string) => ['sources', id, 'songs', version] as const,
   // The version is the speaker stems' key: a rebuild under the same label reads its peaks again, not the old ones.
   stemPeaks: (id: number, stem: string, version: string | null) => ['sources', id, 'stems', 'peaks', stem, version] as const,
   known: ['people'],

@@ -4,6 +4,17 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Songs in a tape's music stem: `music-recognise` wired in, shown on the Tracks tab (branch `claude/project-thread-qths6l`)**
+Jonathan asked for reels to identify the songs that play in a tape's music stem, using the recognition role strata-models gained in #260 (AudD and ShazamIO; on the digitised tape ShazamIO named a song from the music stem at about 20:20 that AudD missed). Reels keeps no recognition logic; it asks the role and stores what it names.
+- `src/app/songs.py` (**new**): `identify` asks `music-recognise` about the tape's current music stem (`max_queries` 30), merges hits of one song that touch into one stretch (`merge`) and records a `songs` result keyed on the tape's hash and the stem's cache key, so a new split of the soundtrack makes the songs stale; `status` and `SongsOut`/`SongOut` for the API.
+- `src/app/jobs.py`: the `songs` job (`identify_songs_later`, `identifying_songs`). It is **not** a pipeline stage: recognition sends clips of the music to an outside service and AudD bills each query, so only a person starts it.
+- `src/app/server/app.py`: `GET /api/sources/{id}/songs`, `POST /api/sources/{id}/songs/identify` (202; 400 until the soundtrack is split).
+- `src/app/cli.py`: `./app songs <id> [--identify] [--json]`.
+- `web/openapi.json`, `web/src/api.generated.ts`: regenerated.
+- `web/src/screens/TapeSongs.tsx` (**new**), `TapeTracks.tsx`, `api.ts`, `mocks/handlers.ts`: a "Songs in the music" section on the Tracks tab: a Find songs button that says the clips leave this machine, then each song with artist, time span, a link and Play on the tape.
+- `tests/unit/test_songs.py` (**new**), `web/tests/integration/TapeTracks.test.tsx`: merge, caching and staleness, job, routes, command; the section's three states.
+- Not done: the scene descriptions (strata-models' `scene-describe` preset) do not yet read the songs, and no eval of AudD against ShazamIO has been run (the models role's default is provisional).
+
 **Projects: a reel across several sources (step 2 of 4; branch `claude/project-thread-omq9mc`).** Jonathan said to continue after step 1 merged (#57). A reel can now be cut from every tape of a project at once; one-tape reels work as before.
 - `src/app/planner.py`: `Scene` gains `source`, `order`, `rate` and `chapter`; `Constraint` and `Clip` gain `source`; clips sort by the project's tape order, then time; the jitter changes only for tapes after the first, so one-tape plans are unchanged.
 - `src/app/reels.py`: `Reel.source_id` may be null (the whole project); `project_material`, `tapes_of`; `create` takes an optional source; pins, bans and locks name their tape.
