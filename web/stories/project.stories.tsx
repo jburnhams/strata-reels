@@ -17,6 +17,8 @@ export const Ready: Story = {}
 export const SortedByLength: Story = { render: () => <AppAt route="/projects/1?sort=length.desc" /> }
 /** The People tab: who is named across the project's tapes (here only the tape that is all named). */
 export const People: Story = { render: () => <AppAt route="/projects/1?tab=people" /> }
+/** The Songs tab with nothing asked yet: every tape is named as having no music split out. */
+export const Songs: Story = { render: () => <AppAt route="/projects/1?tab=songs" /> }
 export const Loading: Story = { beforeEach: ({ msw }) => msw.use(projectLoading) }
 export const Empty: Story = { beforeEach: ({ msw }) => msw.use(projectEmpty) }
 export const ServerError: Story = { beforeEach: ({ msw }) => msw.use(projectError) }

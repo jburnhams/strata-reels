@@ -2234,6 +2234,35 @@
     "title": "Planned",
     "type": "object"
    },
+   "PlayOut": {
+    "description": "One stretch of a song on one tape, in seconds into that tape.",
+    "properties": {
+     "end": {
+      "title": "End",
+      "type": "number"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     },
+     "source_name": {
+      "title": "Source Name",
+      "type": "string"
+     },
+     "start": {
+      "title": "Start",
+      "type": "number"
+     }
+    },
+    "required": [
+     "source_id",
+     "source_name",
+     "start",
+     "end"
+    ],
+    "title": "PlayOut",
+    "type": "object"
+   },
    "Progress": {
     "description": "How far a task has got. `total` None means not known yet; `text` is the line a person reads (\"Page 3 of 40\").",
     "properties": {
@@ -2515,6 +2544,87 @@
      "tapes"
     ],
     "title": "ProjectPerson",
+    "type": "object"
+   },
+   "ProjectSongOut": {
+    "description": "A song as the project's Songs tab shows it: every tape and stretch where it plays.",
+    "properties": {
+     "artist": {
+      "title": "Artist",
+      "type": "string"
+     },
+     "plays": {
+      "description": "where it plays: the project's tape order, then time",
+      "items": {
+       "$ref": "#/components/schemas/PlayOut"
+      },
+      "title": "Plays",
+      "type": "array"
+     },
+     "seconds": {
+      "description": "how long it plays in all, across the tapes",
+      "title": "Seconds",
+      "type": "number"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     }
+    },
+    "required": [
+     "title",
+     "artist",
+     "url",
+     "seconds",
+     "plays"
+    ],
+    "title": "ProjectSongOut",
+    "type": "object"
+   },
+   "ProjectSongsOut": {
+    "description": "The songs recognised on a project's tapes, merged by title and artist. Recognition stays a request per tape\n(clips leave this machine and AudD bills each query), so a tape never asked is named here, not asked for.",
+    "properties": {
+     "no_music": {
+      "description": "tapes whose soundtrack is not split yet, so there is no music to ask about",
+      "items": {
+       "type": "string"
+      },
+      "title": "No Music",
+      "type": "array"
+     },
+     "not_asked": {
+      "description": "tapes whose current music stem has no recognition result: never asked, or split again since",
+      "items": {
+       "type": "string"
+      },
+      "title": "Not Asked",
+      "type": "array"
+     },
+     "songs": {
+      "items": {
+       "$ref": "#/components/schemas/ProjectSongOut"
+      },
+      "title": "Songs",
+      "type": "array"
+     }
+    },
+    "required": [
+     "songs",
+     "not_asked",
+     "no_music"
+    ],
+    "title": "ProjectSongsOut",
     "type": "object"
    },
    "ProjectSourceIn": {
@@ -5649,6 +5759,45 @@
      }
     },
     "summary": "Get Project People"
+   }
+  },
+  "/api/projects/{project_id}/songs": {
+   "get": {
+    "operationId": "get_project_songs_api_projects__project_id__songs_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectSongsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Project Songs"
    }
   },
   "/api/projects/{project_id}/sources": {

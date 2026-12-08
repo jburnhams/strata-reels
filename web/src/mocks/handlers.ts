@@ -11,6 +11,7 @@ import type {
   Chapter,
   People,
   ProjectPeople,
+  ProjectSongs,
   ReelDetail,
   Render,
   Revision,
@@ -198,6 +199,7 @@ export const paths = {
   project: '/api/projects/:id',
   projectSources: '/api/projects/:id/sources',
   projectPeople: '/api/projects/:id/people',
+  projectSongs: '/api/projects/:id/songs',
   looks: '/api/looks',
   projectLook: '/api/projects/:id/look',
   lookSamples: '/api/projects/:id/look/samples',
@@ -390,6 +392,34 @@ export const handlers = [
   }),
   // src/app/people.py project_people: each member tape's named people, added up by identity; a tape whose faces are not
   // stored yet (its people say they are waiting) is listed, not counted.
+  // src/app/songs.py project_songs: each tape's songs, merged by title and artist; the tapes never asked, or with no music
+  // stem yet, are named, not asked.
+  http.get(at(paths.projectSongs), ({ params }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const found = new Map<string, ProjectSongs['songs'][number]>()
+    const exact = new Map<string, number>()
+    const notAsked: string[] = []
+    const noMusic: string[] = []
+    for (const id of p.sourceIds) {
+      const tape = sourceOf(id)
+      if (!tape) continue
+      const here = mock.songs[id] ?? noSongs(id)
+      if (!here.has_music) noMusic.push(tape.name)
+      else if (!here.ready) notAsked.push(tape.name)
+      for (const s of here.songs) {
+        const key = JSON.stringify([s.title.toLowerCase(), s.artist.toLowerCase()])
+        const now = found.get(key) ?? { title: s.title, artist: s.artist, url: s.url ?? null, seconds: 0, plays: [] }
+        now.url ??= s.url ?? null
+        exact.set(key, (exact.get(key) ?? 0) + s.end - s.start)
+        now.seconds = Math.round((exact.get(key) ?? 0) * 10) / 10
+        now.plays.push({ source_id: id, source_name: tape.name, start: s.start, end: s.end })
+        found.set(key, now)
+      }
+    }
+    const songs = [...found.values()].sort((a, b) => b.seconds - a.seconds || a.title.localeCompare(b.title))
+    return HttpResponse.json({ songs, not_asked: notAsked, no_music: noMusic } satisfies ProjectSongs)
+  }),
   http.get(at(paths.projectPeople), ({ params }) => {
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)

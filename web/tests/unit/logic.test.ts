@@ -23,6 +23,7 @@ import {
 } from '../../src/mocks/tape'
 import { describeJob, describeMore, describeQueue, isBusy } from '../../src/screens/JobsScreen'
 import { describeProjectPeople, seen } from '../../src/screens/ProjectPeople'
+import { describeProjectSongs } from '../../src/screens/ProjectSongs'
 import {
   aspectNumber,
   describeReel,
@@ -479,5 +480,18 @@ describe('isProjectPeople', () => {
       false,
       false,
     ])
+  })
+})
+
+describe('describeProjectSongs', () => {
+  it('counts the songs and names the tapes not asked or without music', () => {
+    const say = (f: Parameters<typeof describeProjectSongs>[0]) => describeProjectSongs(f).replaceAll('\u00a0', ' ')
+    expect(say({ songs: [], not_asked: [], no_music: [] })).toBe('No songs found.')
+    const song = { title: 'A', artist: 'B', url: null, seconds: 5, plays: [] }
+    expect(say({ songs: [song], not_asked: ['a.mkv'], no_music: [] })).toBe('1 song; 1 tape not asked yet (a.mkv).')
+    expect(say({ songs: [song, song], not_asked: [], no_music: ['c.mkv'] })).toBe('2 songs; 1 tape with no music split out (c.mkv).')
+    expect(say({ songs: [], not_asked: ['a.mkv'], no_music: ['c.mkv'] })).toBe(
+      'No songs found; 1 tape not asked yet (a.mkv), 1 tape with no music split out (c.mkv).',
+    )
   })
 })

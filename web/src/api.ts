@@ -38,6 +38,8 @@ export type Speakers = Schema<'Speakers'>
 export type Answer = Schema<'AnswerOut'>
 export type Stems = Schema<'StemsOut'>
 export type StemFile = Schema<'StemFileOut'>
+/** The songs recognised on a project's tapes, merged by title and artist (src/app/songs.py). */
+export type ProjectSongs = Schema<'ProjectSongsOut'>
 /** The songs recognised in a tape's music stem (src/app/songs.py). */
 export type Songs = Schema<'SongsOut'>
 export type SpeakerIdentity = Schema<'SpeakerIdentityOut'>
@@ -87,6 +89,7 @@ export const keys = {
   projects: ['projects'],
   project: (id: number) => ['projects', id] as const,
   projectPeople: (id: number) => ['projects', id, 'people'] as const,
+  projectSongs: (id: number) => ['projects', id, 'songs'] as const,
   scenes: (id: number) => ['sources', id, 'scenes'] as const,
   transcript: (id: number) => ['sources', id, 'transcript'] as const,
   peaks: (id: number) => ['sources', id, 'peaks'] as const,
