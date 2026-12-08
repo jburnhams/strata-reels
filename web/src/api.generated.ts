@@ -3318,11 +3318,13 @@ export interface components {
              * Op
              * @enum {string}
              */
-            op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio" | "filter_add" | "filter_move" | "filter_trim" | "filter_set" | "filter_attach" | "filter_delete";
+            op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio" | "restore" | "filter_add" | "filter_move" | "filter_trim" | "filter_set" | "filter_attach" | "filter_delete";
             /** Params */
             params?: {
                 [key: string]: unknown;
             } | null;
+            /** Revision */
+            revision?: number | null;
             /** Seed */
             seed?: number | null;
             /**

@@ -4878,6 +4878,7 @@
        "trim",
        "delete",
        "audio",
+       "restore",
        "filter_add",
        "filter_move",
        "filter_trim",
@@ -4899,6 +4900,17 @@
        }
       ],
       "title": "Params"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
      },
      "seed": {
       "anyOf": [

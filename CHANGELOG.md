@@ -2,6 +2,25 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-08, evening
+
+**Timeline: CodeRabbit's findings on #67.** Fixed: a trim past the end of its tape is refused (`timelines._within_source`, 400, test); deleting a selection that holds a group and lone shots is one action, so a refusal stops the rest and shows its sentence; a restore clears the chosen shots; the Sound panel lists a stem the shot plays that the tape no longer has, so it can be taken off; the mock server answers the project it was asked about, keeps a 404 for a missing shot and expands a scene or chapter into its shots as the server does. Not done (said in `docs/overview.md` §6d): linking the playhead and the preview, measuring the width for Fit to view.
+
+**Timeline: stem sub-lanes and the Sound panel (stage 3; same branch and PR as the editor screen).** Jonathan said to continue with the next stage on the same PR. The document and the `audio` edit already held per-shot stems; this is their screen.
+- `web/src/screens/TimelinePanel.tsx` (`Sound`), `web/src/screens/timelineDoc.ts` (`lanesOf`, `stemLabel`, `shotOfItem`, stem items in `itemsOf`): a chosen shot's level and the tape's stems to play instead of its mix (level, mute each), applied as one `audio` edit; stems appear as sub-lanes, refused when dragged, and pressing one chooses its shot.
+- `web/src/mocks/timeline.ts`: the mock answers `audio`; `exampleTimeline` has a shot with speech and music. Tests in `TimelinePanel.test.tsx`, `timelineDoc.test.ts`. Baselines changed: the two timeline stories and the `project-timeline` route only.
+- Not done: previewing stems (the preview plays the mix), stems in a render (there is no timeline render yet), waveforms on the bars, a folding track header (strata-react#493).
+
+
+**Timeline: the editor screen (stage 2; branch `claude/timeline-editor-screen`).** Jonathan said yes to the editor screen: browse a project's tapes' chapters, scenes and shots, add them to the timeline, move, trim, group, delete, preview, and go back. strata-react 2.3.9 (the first with `Timeline` groups) is the new minimum.
+- `web/src/screens/TimelinePanel.tsx`, `web/src/screens/timelineDoc.ts` (new): the Timeline tab (browser, preview, timeline, history) and the reading of the document and of a drag as an edit.
+- `web/src/screens/ProjectScreen.tsx`: the Timeline tab; `web/src/screens/TapeScreen.tsx`: `chapterName` is exported; `web/src/api.ts`: types and query keys.
+- `src/app/timelines.py`, `src/app/server/app.py`: the `restore` edit (an earlier saved state saved again as the newest; 404 for a state that is not this timeline's); `web/openapi.json`, `web/src/api.generated.ts` regenerated; `tests/unit/test_timelines.py`.
+- `web/src/mocks/timeline.ts` (new), `web/src/mocks/handlers.ts`: the mock server answers the four timeline routes (a 409 for an old revision, a 400 for an overlap).
+- `web/tests/integration/TimelinePanel.test.tsx`, `web/tests/unit/timelineDoc.test.ts` (new); stories `TimelineTab`, `TimelineEdited` and the route `project-timeline`. **Baselines changed**: every project screen (the tab bar has a Timeline tab, checked on `project--ready--wide--light`: only the tab bar moved) and the new timeline shots.
+- `web/stories/project.stories.tsx`: stories `TimelineTab` and `TimelineEdited`; `web/strata-visual.config.ts`: the `project-timeline` route.
+- `package.json`, `package-lock.json`: strata-react `^2.3.9` (was `^2.3.5`; no new dependency).
+- Not done: stem sub-lanes (stage 3), render of a timeline, redo, a fitted initial zoom, waveforms on shots (strata-react#493), a live_app test of the timeline routes.
 ## 2026-12-08, filters
 
 **Timeline: effects as filter items (stage 1 of filters, no UI, no render yet; branch `claude/project-thread-rqkwth`).** Jonathan asked for effects (VHS, focus pull) to fit the timeline: filters are draggable items with a start and end, with no exclusion rules. Design in `docs/overview.md` §6d.

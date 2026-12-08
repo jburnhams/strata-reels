@@ -6,7 +6,9 @@ Each save is its own immutable row, so the rows are the undo history. Chapters, 
 as the browser shows them; what they are at the moment of adding is copied onto the timeline as exact ranges, so a later regrouping
 of the tape does not move what is already cut."""
 
+import copy
 import datetime
+from fractions import Fraction
 from typing import Any, Literal
 
 from pydantic import Field
@@ -211,12 +213,15 @@ def add(
 
 
 def edit(db: Session, project: Project, base: int | None, change: dict[str, Any], *, author: str) -> TimelineRevision:
-    """Apply one edit (`op`: group, ungroup, move, trim, delete or audio, with the fields `server.app.TimelineEditIn` names) to the
+    """Apply one edit (`op`: group, ungroup, move, trim, delete, audio or restore (a saved state's document saved again as the newest, so the history only grows), with the fields `server.app.TimelineEditIn` names) to the
     newest document and save it as a revision whose label says what was done. ValueError for an edit that is missing what it needs."""
     current = head(db, project)
     _stale(current, base)
     doc = timeline_doc.empty() if current is None else current.doc
     op, ids = change["op"], list(change["shots"])
+    if op == "restore":
+        old = _revision_of(db, project, change.get("revision"))
+        return save(db, project, base, copy.deepcopy(old.doc), label=f"Went back to: {old.label}", author=author)
     if op.startswith("filter_"):
         new, label = _edit_filter(doc, op, change)
         return save(db, project, base, new, label=label, author=author)
@@ -233,6 +238,7 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
         if len(ids) != 1:
             raise ValueError("trim one shot at a time: name it in `shots`")
         new, label = timeline_doc.trim(doc, ids[0], start=change["start"], end=change["end"]), "Trimmed a shot"
+        _within_source(db, project, new, ids[0])
     elif op == "delete":
         new = timeline_doc.delete(doc, shots=ids, groups=[change["group"]] if change["group"] else [])
         label = "Deleted from the timeline"
@@ -242,6 +248,29 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
         new = timeline_doc.set_audio(doc, ids[0], gain_db=change["gain_db"], stems=change["stems"])
         label = "Changed a shot's sound"
     return save(db, project, base, new, label=label, author=author)
+
+
+def _within_source(db: Session, project: Project, doc: dict[str, Any], shot: str) -> None:
+    """ValueError when a trimmed shot reaches past the end of its tape (a tape whose length is not known yet is not checked)."""
+    s = timeline_doc.by_id(doc, shot)
+    source = db.get(Source, s["source_id"])
+    if (
+        source is not None
+        and source.duration is not None
+        and mediatime.rational(s["end"]) > Fraction(str(source.duration))
+    ):
+        raise ValueError(
+            f"{source.name} is {source.duration:g} s long: the shot cannot reach {float(mediatime.rational(s['end'])):g} s"
+        )
+
+
+def _revision_of(db: Session, project: Project, revision: int | None) -> TimelineRevision:
+    """One of this project's saved states, for `restore`. KeyError (404) when it is not this project's timeline's."""
+    tl = _timeline(db, project)
+    rev = None if tl is None or revision is None else db.get(TimelineRevision, revision)
+    if rev is None or tl is None or rev.timeline_id != tl.id:
+        raise KeyError(f"The timeline has no saved state {revision}.")
+    return rev
 
 
 def _check_effect(kind: str, params: dict[str, Any], seed: int) -> dict[str, Any]:

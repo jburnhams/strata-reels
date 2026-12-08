@@ -51,6 +51,7 @@ import {
   thumbnailSvg,
   waitingScenes,
 } from './tape'
+import { addTo, editTo, stateOf, stepsOf, type TimelineSteps } from './timeline'
 
 /** What the mock server holds. Writes change it, so a test can add a source and see it listed. */
 export const mock = {
@@ -79,6 +80,8 @@ export const mock = {
   /** Each tape's songs, once asked for (POST /songs/identify). */
   songs: {} as Record<number, Songs>,
   stemsExtracting: new Set<number>(),
+  /** Each project's timeline, once it has an edit: its saved states, oldest first (src/mocks/timeline.ts). */
+  timelines: {} as Record<number, TimelineSteps>,
 }
 
 type MockProject = {
@@ -119,6 +122,7 @@ export function resetMock() {
   mock.stemsSeparating = new Set()
   mock.songs = {}
   mock.stemsExtracting = new Set()
+  mock.timelines = {}
 }
 
 /** A reel's numbers again after a change, as `reels.detail` counts them. */
@@ -210,6 +214,10 @@ export const paths = {
   projectUploads: '/api/projects/:id/uploads',
   projectPeople: '/api/projects/:id/people',
   projectSongs: '/api/projects/:id/songs',
+  timeline: '/api/projects/:id/timeline',
+  timelineAdd: '/api/projects/:id/timeline/add',
+  timelineEdit: '/api/projects/:id/timeline/edit',
+  timelineSteps: '/api/projects/:id/timeline/revisions',
   looks: '/api/looks',
   projectLook: '/api/projects/:id/look',
   lookSamples: '/api/projects/:id/look/samples',
@@ -407,6 +415,32 @@ export const handlers = [
   http.get(at(paths.project), ({ params }) => {
     const p = projectOf(params.id)
     return p ? HttpResponse.json(projectOut(p)) : noProject(params.id)
+  }),
+  // src/app/timelines.py: a project's one timeline, saved as a revision per edit; an edit on an older revision is a 409.
+  http.get(at(paths.timeline), ({ params }) => {
+    const p = projectOf(params.id)
+    return p ? HttpResponse.json(stateOf(p.id, mock.timelines[p.id])) : noProject(params.id)
+  }),
+  http.get(at(paths.timelineSteps), ({ params }) => {
+    const p = projectOf(params.id)
+    return p ? HttpResponse.json(stepsOf(mock.timelines[p.id])) : noProject(params.id)
+  }),
+  http.post(at(paths.timelineAdd), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const made = addTo(mock.timelines[p.id], (await request.json()) as Parameters<typeof addTo>[1])
+    if ('detail' in made) return HttpResponse.json(made, { status: made.status })
+    mock.timelines[p.id] = made
+    return HttpResponse.json(stateOf(p.id, made), { status: 201 })
+  }),
+  http.post(at(paths.timelineEdit), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const body = (await request.json()) as Parameters<typeof editTo>[1]
+    const made = editTo(mock.timelines[p.id], body)
+    if ('detail' in made) return HttpResponse.json(made, { status: made.status })
+    mock.timelines[p.id] = made
+    return HttpResponse.json(stateOf(p.id, made))
   }),
   // src/app/people.py project_people: each member tape's named people, added up by identity; a tape whose faces are not
   // stored yet (its people say they are waiting) is listed, not counted.

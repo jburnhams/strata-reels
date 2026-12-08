@@ -23,7 +23,7 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
                                       revision to name as `base`; GET .../timeline/revisions lists every saved state, newest first
     POST /api/projects/{id}/timeline/add {base, source_id, kind: chapter|scene|shot, index, at?}   put a chapter, scene or shot of one
                                       of the project's tapes on the timeline (a chapter or scene as one group) and save it
-    POST /api/projects/{id}/timeline/edit {base, op, ...}   group, ungroup, move, trim, delete or audio; and filter_add, filter_move,
+    POST /api/projects/{id}/timeline/edit {base, op, ...}   group, ungroup, move, trim, delete, audio or restore; and filter_add, filter_move,
                                       filter_trim, filter_set, filter_attach or filter_delete (effects on the timeline); saved as a new revision
                                       (409 when `base` is no longer the newest)
     GET /api/sources/{id}             one source (404 when there is none)
@@ -263,7 +263,7 @@ class TimelineEditIn(BaseModel):
 
     base: int | None = None
     op: Literal[
-        "group", "ungroup", "move", "trim", "delete", "audio",
+        "group", "ungroup", "move", "trim", "delete", "audio", "restore",
         "filter_add", "filter_move", "filter_trim", "filter_set", "filter_attach", "filter_delete",
     ]  # fmt: skip
     shots: list[str] = []
@@ -274,6 +274,7 @@ class TimelineEditIn(BaseModel):
     end: str | None = None
     gain_db: float | None = None
     stems: list[dict[str, Any]] | None = None
+    revision: int | None = None  # restore: the saved state to go back to
     # filters (`filter_*`): `shots[0]` is the shot a filter is attached to (none: free); `at` is its start on the timeline
     filter: str | None = None
     filters: list[str] | None = None

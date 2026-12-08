@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from strata_python.tasks import Conflict
 
 from app import chapters, describe, jobs, projects, scenes, shots, sources, speech, timelines
+from app.models import Source
 
 
 @pytest.fixture
@@ -158,6 +159,47 @@ def test_a_chapter_made_from_other_scenes_than_the_ones_read_is_refused(engine, 
         monkeypatch.setattr(chapters, "current", lambda db, src: stale)
         with pytest.raises(ValueError, match="grouped again"):
             timelines.add(s, project, None, source_id=sid, kind="chapter", index=0, at=None, author="a")
+
+
+def test_going_back_to_a_saved_state_saves_it_again_as_the_newest(client: TestClient, engine, tmp_path, tape_models):
+    sid, pid = analysed(engine, tmp_path)
+    base = f"/api/projects/{pid}/timeline"
+    first = client.post(f"{base}/add", json={"base": None, "source_id": sid, "kind": "scene", "index": 0}).json()
+    gid = first["doc"]["groups"][0]["id"]
+    deleted = client.post(f"{base}/edit", json={"base": first["revision"], "op": "delete", "group": gid}).json()
+    assert deleted["doc"]["shots"] == []
+    back = client.post(
+        f"{base}/edit", json={"base": deleted["revision"], "op": "restore", "revision": first["revision"]}
+    )
+    assert back.status_code == 200
+    assert back.json()["doc"] == first["doc"]
+    assert back.json()["revision"] > deleted["revision"]
+    assert back.json()["label"].startswith("Went back to: ")
+    # a state that is not this timeline's, or none named, is a 404
+    assert (
+        client.post(
+            f"{base}/edit", json={"base": back.json()["revision"], "op": "restore", "revision": 99999}
+        ).status_code
+        == 404
+    )
+    assert client.post(f"{base}/edit", json={"base": back.json()["revision"], "op": "restore"}).status_code == 404
+
+
+def test_a_trim_cannot_reach_past_the_end_of_the_tape(client: TestClient, engine, tmp_path, tape_models):
+    sid, pid = analysed(engine, tmp_path)
+    base = f"/api/projects/{pid}/timeline"
+    added = client.post(f"{base}/add", json={"base": None, "source_id": sid, "kind": "shot", "index": 0}).json()
+    shot = added["doc"]["shots"][0]["id"]
+    with Session(engine) as s:
+        length = s.get(Source, sid).duration
+    assert length
+    too_far = client.post(
+        f"{base}/edit", json={"base": added["revision"], "op": "trim", "shots": [shot], "end": str(length + 5)}
+    )
+    assert too_far.status_code == 400
+    assert "long" in too_far.json()["detail"]
+    ok = client.post(f"{base}/edit", json={"base": added["revision"], "op": "trim", "shots": [shot], "end": "1"})
+    assert ok.status_code == 200
 
 
 def test_the_routes_add_move_set_and_delete_filters_and_refuse_bad_settings(
