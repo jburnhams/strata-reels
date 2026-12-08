@@ -23,7 +23,8 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
                                       revision to name as `base`; GET .../timeline/revisions lists every saved state, newest first
     POST /api/projects/{id}/timeline/add {base, source_id, kind: chapter|scene|shot, index, at?}   put a chapter, scene or shot of one
                                       of the project's tapes on the timeline (a chapter or scene as one group) and save it
-    POST /api/projects/{id}/timeline/edit {base, op, ...}   group, ungroup, move, trim, delete or audio; saved as a new revision
+    POST /api/projects/{id}/timeline/edit {base, op, ...}   group, ungroup, move, trim, delete or audio; and filter_add, filter_move,
+                                      filter_trim, filter_set, filter_attach or filter_delete (effects on the timeline); saved as a new revision
                                       (409 when `base` is no longer the newest)
     GET /api/sources/{id}             one source (404 when there is none)
     GET /api/sources/{id}/scenes      its scenes with their pictures, speech, descriptions and faces, as far as the
@@ -261,7 +262,10 @@ class TimelineEditIn(BaseModel):
     """One edit of the timeline, saved as its own revision. Which fields are read depends on `op`."""
 
     base: int | None = None
-    op: Literal["group", "ungroup", "move", "trim", "delete", "audio"]
+    op: Literal[
+        "group", "ungroup", "move", "trim", "delete", "audio",
+        "filter_add", "filter_move", "filter_trim", "filter_set", "filter_attach", "filter_delete",
+    ]  # fmt: skip
     shots: list[str] = []
     group: str | None = None
     name: str = "Group"
@@ -270,6 +274,15 @@ class TimelineEditIn(BaseModel):
     end: str | None = None
     gain_db: float | None = None
     stems: list[dict[str, Any]] | None = None
+    # filters (`filter_*`): `shots[0]` is the shot a filter is attached to (none: free); `at` is its start on the timeline
+    filter: str | None = None
+    filters: list[str] | None = None
+    kind: str | None = None
+    length: str | None = None
+    lane: int | None = None
+    params: dict[str, Any] | None = None
+    seed: int | None = None
+    label: str | None = None
 
 
 class PlanIn(BaseModel):

@@ -217,6 +217,9 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
     _stale(current, base)
     doc = timeline_doc.empty() if current is None else current.doc
     op, ids = change["op"], list(change["shots"])
+    if op.startswith("filter_"):
+        new, label = _edit_filter(doc, op, change)
+        return save(db, project, base, new, label=label, author=author)
     if op == "group":
         new, _ = timeline_doc.group(doc, ids, change["name"])
         label = f"Grouped {len(ids)} shots as {change['name']}"
@@ -239,6 +242,50 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
         new = timeline_doc.set_audio(doc, ids[0], gain_db=change["gain_db"], stems=change["stems"])
         label = "Changed a shot's sound"
     return save(db, project, base, new, label=label, author=author)
+
+
+def _check_effect(kind: str, params: dict[str, Any], seed: int) -> dict[str, Any]:
+    """The settings of a filter as strata-python's effect takes them (every setting named, defaults filled in), or ValueError that
+    says which one is wrong and why: an unknown effect, a setting out of its bounds."""
+    from strata_python import effects
+
+    return effects.Applied(kind, params, seed=seed).params
+
+
+def _edit_filter(doc: dict[str, Any], op: str, change: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """One filter edit (`filter_add`, `filter_move`, `filter_trim`, `filter_set`, `filter_attach`, `filter_delete`)."""
+    fid = change.get("filter")
+    if op == "filter_add":
+        kind = _need(change, "kind")
+        params = _check_effect(kind, change.get("params") or {}, int(change.get("seed") or 0))
+        one = change["shots"][0] if change["shots"] else None
+        new, _ = timeline_doc.add_filter(
+            doc, kind, at=_need(change, "at"), length=_need(change, "length"), params=params, seed=int(change.get("seed") or 0),
+            lane=int(change.get("lane") or 0), shot=one, label=change.get("label") or "",
+        )  # fmt: skip
+        return new, f"Added a {kind} filter"
+    if op == "filter_delete":
+        ids = list(change.get("filters") or ([fid] if fid else []))
+        if not ids:
+            raise ValueError("filter_delete needs `filter` or `filters`")
+        return timeline_doc.delete_filters(doc, ids), "Deleted filters"
+    fid = _need(change, "filter")
+    if op == "filter_move":
+        return timeline_doc.move_filter(doc, fid, at=change.get("at"), lane=change.get("lane")), "Moved a filter"
+    if op == "filter_trim":
+        return timeline_doc.trim_filter(doc, fid, at=change.get("at"), length=change.get("length")), "Trimmed a filter"
+    if op == "filter_attach":
+        one = change["shots"][0] if change["shots"] else None
+        return timeline_doc.attach_filter(doc, fid, one), "Attached a filter" if one else "Detached a filter"
+    # filter_set: the settings are checked against the filter's own effect, with the seed it will have
+    f = next((x for x in doc.get("filters", []) if x["id"] == fid), None)
+    if f is None:
+        raise KeyError(f"there is no filter {fid} on the timeline")
+    seed = f["seed"] if change.get("seed") is None else int(change["seed"])
+    params = None if change.get("params") is None else _check_effect(f["kind"], change["params"], seed)
+    return timeline_doc.set_filter(
+        doc, fid, params=params, seed=change.get("seed"), label=change.get("label")
+    ), "Changed a filter"
 
 
 def _need(change: dict[str, Any], field: str) -> str:

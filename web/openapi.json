@@ -4774,6 +4774,31 @@
       ],
       "title": "End"
      },
+     "filter": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filter"
+     },
+     "filters": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filters"
+     },
      "gain_db": {
       "anyOf": [
        {
@@ -4796,6 +4821,50 @@
       ],
       "title": "Group"
      },
+     "kind": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kind"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Label"
+     },
+     "lane": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lane"
+     },
+     "length": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Length"
+     },
      "name": {
       "default": "Group",
       "title": "Name",
@@ -4808,10 +4877,39 @@
        "move",
        "trim",
        "delete",
-       "audio"
+       "audio",
+       "filter_add",
+       "filter_move",
+       "filter_trim",
+       "filter_set",
+       "filter_attach",
+       "filter_delete"
       ],
       "title": "Op",
       "type": "string"
+     },
+     "params": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Params"
+     },
+     "seed": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seed"
      },
      "shots": {
       "default": [],

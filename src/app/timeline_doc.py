@@ -9,7 +9,15 @@ no `stems` plays its mix.
 Every edit takes a document and returns a new one (never mutates), so a revision is a value and undo is the one before. Times are
 `mediatime.text` strings (exact rationals), never floats. Nothing here reads the database or a file: `timelines.py` resolves a
 chapter, scene or shot to its ranges and stores the result. v1 has one video lane and no overlap, so `check` refuses a document in
-which two shots share a moment; gaps are allowed (the renderer will fill them, spec §8)."""
+which two shots share a moment; gaps are allowed (the renderer will fill them, spec §8).
+
+Filters (picture and sound effects: VHS damage, a focus pull, later the look, grain and enhancement) are items on the same timeline, in
+`filters`: a `kind` (an effect of strata-python's `effects`), the `lane` it sits on, where it starts (`at`) and how long it lasts
+(`length`), its `params` and `seed`. Unlike shots they may overlap freely: nothing excludes anything, and where one should not apply
+the person leaves it out of that stretch. A filter may be *attached* to a shot (`attach`: the shot and the filter's `offset` from the
+shot's start): it then moves with the shot and goes when the shot does, while a free filter stays at its own time. A trim of a shot's
+start moves its `at`, and its attached filters with it. The document keeps `params` as the person set them (`timelines.py` checks them
+against the effect); times are on the timeline, so a render maps them to the edit."""
 
 import copy
 import itertools
@@ -27,7 +35,7 @@ STEMS = ("speech", "music", "sfx", "residual")  # and `speaker:<id>` for a voice
 
 def empty() -> dict[str, Any]:
     """A timeline with nothing on it."""
-    return {"version": VERSION, "seq": 0, "shots": [], "groups": []}
+    return {"version": VERSION, "seq": 0, "shots": [], "groups": [], "filters": []}
 
 
 def _t(value: Any) -> Fraction:
@@ -41,6 +49,11 @@ def end_of(doc: dict[str, Any]) -> Fraction:
 
 def duration(doc: dict[str, Any]) -> Fraction:
     return end_of(doc)
+
+
+def _filters(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """The document's filters (a revision saved before filters existed has none)."""
+    return doc.setdefault("filters", [])
 
 
 def _new_id(doc: dict[str, Any], prefix: str) -> str:
@@ -67,6 +80,21 @@ def check(doc: dict[str, Any]) -> None:
     for (_, e1, i1), (a2, _, i2) in itertools.pairwise(placed):
         if a2 < e1:
             raise ValueError(f"shots {i1} and {i2} would play at the same moment")
+    seen_filters: set[str] = set()
+    for f in doc.get("filters", []):
+        if f["id"] in seen_filters:
+            raise ValueError(f"filter {f['id']} is on the timeline twice")
+        seen_filters.add(f["id"])
+        if _t(f["length"]) <= 0:
+            raise ValueError(f"filter {f['id']} has no length: it lasts {f['length']} seconds")
+        if _t(f["at"]) < 0:
+            raise ValueError(f"filter {f['id']} starts before the timeline does")
+        if not isinstance(f["lane"], int) or isinstance(f["lane"], bool) or f["lane"] < 0:
+            raise ValueError(f"filter {f['id']} is on lane {f['lane']!r}: a lane is a whole number from 0")
+        if f.get("attach") is not None and f["attach"]["shot"] not in ids:
+            raise ValueError(
+                f"filter {f['id']} is attached to shot {f['attach']['shot']}, which is not on the timeline"
+            )
     seen: set[str] = set()
     for g in doc["groups"]:
         for m in g["members"]:
@@ -190,6 +218,16 @@ def _members(doc: dict[str, Any], shot: str | None, group_id: str | None) -> lis
     return [_by_id(doc, str(shot))]
 
 
+def _follow(doc: dict[str, Any], shots: set[str], delta: Fraction) -> None:
+    """Move the filters attached to `shots` by `delta` with them. A filter that would start before 0 is held at 0 (its offset follows)."""
+    for f in _filters(doc):
+        a = f.get("attach")
+        if a is not None and a["shot"] in shots and delta != 0:
+            new = max(Fraction(0), _t(f["at"]) + delta)
+            f["at"] = mediatime.text(new)
+            a["offset"] = mediatime.text(new - _t(_by_id(doc, a["shot"])["at"]))
+
+
 def move(doc: dict[str, Any], *, shot: str | None = None, group_id: str | None = None, at: str) -> dict[str, Any]:
     """Move a shot, or a whole group keeping its shots' spacing, so the first starts at `at`. ValueError when it would overlap
     another shot or start before 0."""
@@ -198,6 +236,7 @@ def move(doc: dict[str, Any], *, shot: str | None = None, group_id: str | None =
     delta = _t(at) - min(_t(s["at"]) for s in moving)
     for s in moving:
         s["at"] = mediatime.text(_t(s["at"]) + delta)
+    _follow(out, {s["id"] for s in moving}, delta)
     _tidy(out)
     check(out)
     return out
@@ -212,11 +251,17 @@ def trim(doc: dict[str, Any], shot: str, *, start: str | None = None, end: str |
     if start is not None:
         delta = _t(start) - _t(s["start"])
         s["start"], s["at"] = mediatime.text(_t(start)), mediatime.text(_t(s["at"]) + delta)
+        _follow(out, {shot}, delta)
     if end is not None:
         s["end"] = mediatime.text(_t(end))
     _tidy(out)
     check(out)
     return out
+
+
+def _attached_shot(f: dict[str, Any]) -> str | None:
+    a = f.get("attach")
+    return a["shot"] if a else None
 
 
 def delete(doc: dict[str, Any], *, shots: Iterable[str] = (), groups: Iterable[str] = ()) -> dict[str, Any]:
@@ -230,6 +275,7 @@ def delete(doc: dict[str, Any], *, shots: Iterable[str] = (), groups: Iterable[s
     out["shots"] = [s for s in out["shots"] if s["id"] not in gone]
     for g in out["groups"]:
         g["members"] = [m for m in g["members"] if m not in gone]
+    out["filters"] = [f for f in _filters(out) if _attached_shot(f) not in gone]  # attached ones go with it
     _tidy(out)
     return out
 
@@ -261,4 +307,133 @@ def set_audio(
             {"stem": st["stem"], "gain_db": _gain(st.get("gain_db", 0.0)), "mute": bool(st.get("mute", False))}
             for st in stems
         ]
+    return out
+
+
+# --- filters ---------------------------------------------------------------------------------------------------------------------
+
+
+def _filter(doc: dict[str, Any], filter_id: str) -> dict[str, Any]:
+    for f in _filters(doc):
+        if f["id"] == filter_id:
+            return f
+    raise KeyError(f"there is no filter {filter_id} on the timeline")
+
+
+def _attachment(doc: dict[str, Any], shot: str | None, at: Fraction) -> dict[str, str] | None:
+    if shot is None:
+        return None
+    return {"shot": shot, "offset": mediatime.text(at - _t(_by_id(doc, shot)["at"]))}
+
+
+def add_filter(
+    doc: dict[str, Any],
+    kind: str,
+    *,
+    at: str,
+    length: str,
+    params: dict[str, Any] | None = None,
+    seed: int = 0,
+    lane: int = 0,
+    shot: str | None = None,
+    label: str = "",
+) -> tuple[dict[str, Any], str]:
+    """Put a filter (an effect of `kind`) on the timeline from `at` for `length` seconds, on `lane`. With `shot` it is attached to that
+    shot and moves with it. Overlap with other filters, and with shots, is allowed. Returns the new document and the filter's id.
+    ValueError for no length or a start before 0; KeyError for a shot that is not there."""
+    out = copy.deepcopy(doc)
+    start, span = _t(at), _t(length)
+    if span <= 0:
+        raise ValueError(f"a filter needs a length: {length}")
+    if start < 0:
+        raise ValueError("a filter cannot start before the timeline does")
+    fid = _new_id(out, "f")
+    _filters(out).append(
+        {
+            "id": fid,
+            "kind": kind,
+            "lane": lane,
+            "at": mediatime.text(start),
+            "length": mediatime.text(span),
+            "params": copy.deepcopy(params or {}),
+            "seed": int(seed),
+            "label": label,
+            "attach": _attachment(out, shot, start),
+        }
+    )
+    check(out)
+    return out, fid
+
+
+def move_filter(
+    doc: dict[str, Any], filter_id: str, *, at: str | None = None, lane: int | None = None
+) -> dict[str, Any]:
+    """Move a filter in time and/or to another lane; an attached filter keeps its shot and takes the new offset from it."""
+    out = copy.deepcopy(doc)
+    f = _filter(out, filter_id)
+    if at is not None:
+        f["at"] = mediatime.text(_t(at))
+        if f.get("attach") is not None:
+            f["attach"]["offset"] = mediatime.text(_t(at) - _t(_by_id(out, f["attach"]["shot"])["at"]))
+    if lane is not None:
+        f["lane"] = lane
+    check(out)
+    return out
+
+
+def trim_filter(
+    doc: dict[str, Any], filter_id: str, *, at: str | None = None, length: str | None = None
+) -> dict[str, Any]:
+    """Change when a filter starts and how long it lasts. Moving the start (`at`) with no `length` keeps the end where it was
+    (an NLE's head trim); a new `length` alone keeps the start."""
+    out = copy.deepcopy(doc)
+    f = _filter(out, filter_id)
+    end = _t(f["at"]) + _t(f["length"])
+    if at is not None:
+        f["at"] = mediatime.text(_t(at))
+        if length is None:
+            f["length"] = mediatime.text(end - _t(at))
+        if f.get("attach") is not None:
+            f["attach"]["offset"] = mediatime.text(_t(at) - _t(_by_id(out, f["attach"]["shot"])["at"]))
+    if length is not None:
+        f["length"] = mediatime.text(_t(length))
+    check(out)
+    return out
+
+
+def set_filter(
+    doc: dict[str, Any],
+    filter_id: str,
+    *,
+    params: dict[str, Any] | None = None,
+    seed: int | None = None,
+    label: str | None = None,
+) -> dict[str, Any]:
+    """Change a filter's settings (all of `params` replaces the old ones), its seed (another random draw of the same settings) or its label."""
+    out = copy.deepcopy(doc)
+    f = _filter(out, filter_id)
+    if params is not None:
+        f["params"] = copy.deepcopy(params)
+    if seed is not None:
+        f["seed"] = int(seed)
+    if label is not None:
+        f["label"] = label
+    return out
+
+
+def attach_filter(doc: dict[str, Any], filter_id: str, shot: str | None) -> dict[str, Any]:
+    """Attach a filter to a shot (it keeps its place and moves with the shot from now on), or with None leave it free."""
+    out = copy.deepcopy(doc)
+    f = _filter(out, filter_id)
+    f["attach"] = _attachment(out, shot, _t(f["at"]))
+    return out
+
+
+def delete_filters(doc: dict[str, Any], filter_ids: Iterable[str]) -> dict[str, Any]:
+    """Take filters off the timeline; nothing else moves."""
+    out = copy.deepcopy(doc)
+    gone = set(filter_ids)
+    for i in gone:
+        _filter(out, i)
+    out["filters"] = [f for f in _filters(out) if f["id"] not in gone]
     return out
