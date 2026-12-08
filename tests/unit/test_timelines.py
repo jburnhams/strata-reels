@@ -120,3 +120,41 @@ def test_the_routes_add_edit_and_list_and_a_stale_base_is_409(client: TestClient
     assert client.post(f"{base}/edit", json={"base": deleted["revision"], "op": "trim"}).status_code == 400
     assert client.post(f"{base}/edit", json={"base": deleted["revision"], "op": "audio"}).status_code == 400
     assert client.get("/api/projects/999/timeline").status_code == 404
+
+
+def test_a_stale_edit_is_a_conflict_before_it_is_applied_and_a_long_name_fits_the_history(
+    engine, tmp_path, tape_models
+):
+    sid, pid = analysed(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        one = timelines.add(s, project, None, source_id=sid, kind="shot", index=0, at=None, author="a")
+        shot = timelines.get(s, project).doc["shots"][0]["id"]
+        timelines.edit(s, project, one.id, {"op": "delete", "shots": [shot], "group": None}, author="b")
+        # an edit of the deleted shot on the old base: a conflict (409), not a 404 for a shot the other tab removed
+        with pytest.raises(Conflict):
+            timelines.edit(s, project, one.id, {"op": "move", "shots": [shot], "group": None, "at": "5"}, author="a")
+        with pytest.raises(Conflict):
+            timelines.add(s, project, one.id, source_id=sid, kind="shot", index=0, at=None, author="a")
+        newest = timelines.head(s, project)
+        assert newest is not None
+        long = timelines.save(s, project, newest.id, newest.doc, label="x" * 500, author="a")
+        assert len(long.label) == timelines.LABEL_CHARS
+        assert long.label.endswith("…")
+
+
+def test_a_chapter_made_from_other_scenes_than_the_ones_read_is_refused(engine, tmp_path, tape_models, monkeypatch):
+    sid, pid = analysed(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        source = s.get(sources.Source, sid)
+        assert source is not None
+        made = chapters.current(s, source)
+        assert made is not None
+        # a regrouping lands between the two reads: `chapters.current` then answers for scenes the shots were not read from
+        stale = type(
+            "R", (), {"parameters": {**made.parameters, "scenes": "an older grouping"}, "payload": made.payload}
+        )()
+        monkeypatch.setattr(chapters, "current", lambda db, src: stale)
+        with pytest.raises(ValueError, match="grouped again"):
+            timelines.add(s, project, None, source_id=sid, kind="chapter", index=0, at=None, author="a")

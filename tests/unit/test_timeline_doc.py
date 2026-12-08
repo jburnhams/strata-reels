@@ -118,3 +118,12 @@ def test_check_finds_a_broken_document():
     doc["shots"].append(dict(doc["shots"][0]))
     with pytest.raises(ValueError, match="twice"):
         td.check(doc)
+
+
+def test_a_gain_must_be_a_number():
+    doc, a, _ = two_groups()
+    for bad in (None, "loud", float("nan"), True):
+        with pytest.raises(ValueError, match="decibels"):
+            td.set_audio(doc, a[0], stems=[{"stem": "music", "gain_db": bad}])
+    with pytest.raises(ValueError, match="decibels"):
+        td.set_audio(doc, a[0], gain_db="3")  # type: ignore[arg-type]

@@ -234,6 +234,12 @@ def delete(doc: dict[str, Any], *, shots: Iterable[str] = (), groups: Iterable[s
     return out
 
 
+def _gain(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:  # value != value is NaN
+        raise ValueError(f"a gain is a number of decibels, not {value!r}")
+    return float(value)
+
+
 def set_audio(
     doc: dict[str, Any],
     shot: str,
@@ -246,13 +252,13 @@ def set_audio(
     out = copy.deepcopy(doc)
     s = _by_id(out, shot)
     if gain_db is not None:
-        s["gain_db"] = float(gain_db)
+        s["gain_db"] = _gain(gain_db)
     if stems is not None:
         for st in stems:
             if st["stem"] not in STEMS and not str(st["stem"]).startswith("speaker:"):
                 raise ValueError(f"{st['stem']} is not a stem: use {', '.join(STEMS)} or speaker:<voice>")
         s["stems"] = [
-            {"stem": st["stem"], "gain_db": float(st.get("gain_db", 0.0)), "mute": bool(st.get("mute", False))}
+            {"stem": st["stem"], "gain_db": _gain(st.get("gain_db", 0.0)), "mute": bool(st.get("mute", False))}
             for st in stems
         ]
     return out

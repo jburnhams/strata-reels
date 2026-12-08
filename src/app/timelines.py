@@ -21,6 +21,11 @@ from app import chapters, projects, scenes, shots, timeline_doc
 from app.models import Project, Source, Timeline, TimelineRevision
 
 Kind = Literal["chapter", "scene", "shot"]
+LABEL_CHARS = 200  # the column's width: a long file or group name is kept whole in the document, shortened only in the history's words
+
+
+def _fit(label: str) -> str:
+    return label if len(label) <= LABEL_CHARS else label[: LABEL_CHARS - 1] + "…"
 
 
 class StepOut(ApiModel):
@@ -103,6 +108,7 @@ def save(
     """Store `doc` as the timeline's next revision if `base` is still the newest (None for the first save). Conflict otherwise, and
     ValueError for a document that is not valid (`timeline_doc.check`)."""
     timeline_doc.check(doc)
+    lock_row(db, Project, project.id)  # first: two first edits both see no timeline, and only one may make it
     tl = _timeline(db, project)
     if tl is None:
         tl = Timeline(project_id=project.id)
@@ -122,7 +128,7 @@ def save(
         timeline_id=tl.id,
         base_id=base,
         author=author,
-        label=label,
+        label=_fit(label),
         doc=doc,
         duration=mediatime.text(timeline_doc.duration(doc)),
     )
@@ -162,6 +168,10 @@ def ranges_of(db: Session, source: Source, kind: Kind, index: int) -> tuple[list
         made = chapters.current(db, source)
         if made is None:
             raise KeyError(f"{source.name} has no chapters yet")
+        if (
+            made.parameters.get("scenes") != grouped.cache_key
+        ):  # a regrouping landed between the two reads: its chapters count other scenes
+            raise ValueError(f"{source.name} is being grouped again: try adding the chapter once that is done")
         listed: list[dict[str, Any]] = made.payload["chapters"]
         if not 0 <= index < len(listed):
             raise KeyError(f"{source.name} has no chapter {index}")
@@ -183,6 +193,7 @@ def add(
 ) -> TimelineRevision:
     """Add a chapter, scene or shot of one of the project's tapes to the end of the timeline (or at `at`) and save it. A chapter or
     scene arrives as one group; a shot arrives alone."""
+    _stale(head(db, project), base)
     source = _tape(db, project, source_id)
     found, name = ranges_of(db, source, kind, index)
     current = head(db, project)
@@ -203,6 +214,7 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
     """Apply one edit (`op`: group, ungroup, move, trim, delete or audio, with the fields `server.app.TimelineEditIn` names) to the
     newest document and save it as a revision whose label says what was done. ValueError for an edit that is missing what it needs."""
     current = head(db, project)
+    _stale(current, base)
     doc = timeline_doc.empty() if current is None else current.doc
     op, ids = change["op"], list(change["shots"])
     if op == "group":
@@ -233,3 +245,13 @@ def _need(change: dict[str, Any], field: str) -> str:
     if change.get(field) is None:
         raise ValueError(f"{change['op']} needs `{field}`")
     return str(change[field])
+
+
+def _stale(current: TimelineRevision | None, base: int | None) -> None:
+    """Conflict before an edit is applied to a newer document than the person saw (else a shot another tab deleted answers 404, a
+    move 400). `save` checks again under the lock, for a change that lands after this."""
+    if (None if current is None else current.id) != base:
+        raise Conflict(
+            "The timeline has changed since you loaded it: reload it and make the edit again.",
+            payload={"current": None if current is None else current.id},
+        )
