@@ -6,11 +6,12 @@ say a project, and where the migration put everything that existed before projec
 import datetime
 from typing import Any
 
+from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from app import sources
+from app import looks, sources
 from app.models import Project, ProjectSource, Reel, Source
 
 LIBRARY = "Library"
@@ -25,6 +26,8 @@ class ProjectOut(ApiModel):
     created: datetime.datetime
     sources: int
     reels: int
+    look: str | None = Field(description="the id of the look applied to every render, None for none (`looks`)")
+    look_strength: float = Field(description="how much of the look, 0 to 1")
 
 
 class ProjectDetail(ProjectOut):
@@ -80,6 +83,17 @@ def rename(db: Session, project: Project, name: str) -> Project:
     if other is not None:
         raise ValueError(f"there is already a project called {named}")
     project.name = named
+    db.flush()
+    return project
+
+
+def set_look(db: Session, project: Project, look: str | None, strength: float) -> Project:
+    """Choose the project's look (None for none) and how much of it. KeyError for an id that is not a look, ValueError for
+    a strength outside 0 to 1. Renders already made keep the look they were made with; the next one uses this."""
+    if not 0.0 <= strength <= 1.0:
+        raise ValueError("a look's strength is 0 to 1")
+    project.look = None if look is None else looks.check(look)
+    project.look_strength = strength
     db.flush()
     return project
 
@@ -153,7 +167,15 @@ def projects_of(db: Session, source: Source) -> list[Project]:
 def out(db: Session, project: Project) -> ProjectOut:
     n = db.scalar(select(func.count()).select_from(ProjectSource).where(ProjectSource.project_id == project.id)) or 0
     r = db.scalar(select(func.count()).select_from(Reel).where(Reel.project_id == project.id)) or 0
-    return ProjectOut(id=project.id, name=project.name, created=_utc(project.created), sources=n, reels=r)
+    return ProjectOut(
+        id=project.id,
+        name=project.name,
+        created=_utc(project.created),
+        sources=n,
+        reels=r,
+        look=project.look,
+        look_strength=project.look_strength,
+    )
 
 
 def detail(db: Session, project: Project) -> ProjectDetail:

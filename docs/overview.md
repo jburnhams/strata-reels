@@ -76,6 +76,17 @@ Decided with Jonathan, 2026-12-07: a **project** collects sources worked on toge
 - **Built (step 2)**: a reel can be cut across every ready tape of its project: `Reel.source_id` is null, the planner reads each tape's scenes (each `Scene` carries its tape, its place in the project and its rate; a chapter is `(tape, n)`), a pin, ban or lock names its tape, and clips are ordered by the project's tape order then time. A tape with no scenes yet is skipped. Removing a tape is refused while a one-tape reel of it exists, and for a project's last tape while a reel across the project exists; otherwise a whole-project reel keeps the clips it has. The preview's frame-step rate is the first tape's.
 - **Still to do, in this order**: (3) people across tapes (names pre-suggested from the project's other tapes, a project People tab built from the per-tape casts at read time, no new table at first); (4) songs (a project Songs tab merging by recognised track id, with where each is heard). Overrides get a `project` scope between "source" and "all" when step 2 needs it.
 
+## 6b. Colour: the fix and the look
+
+Decided with Jonathan, 2026-12-08 (design: the colour treatment note in the project files). Two layers, in this order on the output: restore, then **fix** (neutralise), then **look**, then grain.
+
+- **The fix is per shot and belongs to the source**: lighting differs between shots, so levels, white balance and saturation are estimated for each cut and stored on the tape (strata-python `grade.Grade`, carried on each `render.Cut`). Not built yet; renders carry no fix until it is.
+- **The look is the project's and belongs to the output**: one colour lookup table (`.cube`, laid on with ffmpeg's `lut3d`) and a strength, set on the Look tab (`projects.set_look`), applied to every render of the project after the cuts are joined, so choosing one never re-runs a tape. Built: `looks.py`, `PUT /api/projects/{id}/look`, a preview of the project's own footage through the same filter graph the render uses (`/look/samples`).
+- **Colourspace first**: SD tape is BT.601 and nearly every look assumes Rec.709, so the render converts to 709 before the look and tags the file BT.709 (strata-python 0.5.10 `grade.to_709`, `grade.source_colour`).
+- **Built-in looks are made by the app**: `looks.py` writes each one to a `.cube` in the app home from a function, so nothing third-party is stored in a repo. Third-party packs (the CC BY-SA Natron set, others whose licence allows it) will be **downloaded on demand** into the app home with their attribution, never committed; packs with no stated licence are left out.
+- **A render records its look**: the manifest has the look's id, strength and the file's SHA-256, and the render's key includes them, so a changed look is a new render and a queued job refuses to run if the look changed since it was queued.
+- **Still to do**: download-on-demand packs, the per-shot fix (an estimator role in strata-models, with judged evals), grain on the preview page (the grain thread).
+
 ## 7. The app skeleton
 
 The repository was made from [python-app-template](https://github.com/jburnhams/python-app-template): a FastAPI server and CLI in `src/app/` on strata-python, and a React app in `web/` on strata-react that builds into `src/app/server/static/`. The template's sample (greetings, a paged log, sample settings) was left out; the screens are Projects (each with its sources and reels), Jobs, System and Settings (appearance only). Conventions are in [AGENTS.md](../AGENTS.md).

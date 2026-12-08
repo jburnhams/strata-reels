@@ -21,3 +21,5 @@ export const ServerError: Story = { beforeEach: ({ msw }) => msw.use(projectErro
 /** Adding fails; enter a path and press Add to see it. */
 export const AddingFails: Story = { beforeEach: ({ msw }) => msw.use(addFails), tags: ['no-visual'] }
 export const Phone: Story = { tags: ['visual-phone'] }
+/** The Look tab: the project's footage with no look, to choose one on. */
+export const LookTab: Story = { render: () => <AppAt route="/projects/1?tab=look" /> }

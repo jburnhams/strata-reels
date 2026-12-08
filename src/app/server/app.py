@@ -95,7 +95,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Response
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 from strata_python import web
 from strata_python.client import ServiceClient
@@ -114,6 +114,7 @@ from app import (
     dates,
     db,
     jobs,
+    looks,
     people,
     planner,
     projects,
@@ -150,6 +151,13 @@ class SourceIn(BaseModel):
 
 class ProjectIn(BaseModel):
     name: str
+
+
+class LookIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a misspelt key must not read as "no look" and clear the project's look
+
+    look: str | None = None  # the id of a look from /api/looks, None for none
+    strength: float = 1.0
 
 
 class ProjectSourceIn(BaseModel):
@@ -312,6 +320,32 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         project = projects.rename(s, projects.get(s, project_id), b.name)
         s.commit()
         return projects.detail(s, project)
+
+    # Looks (`looks`): a colour treatment for the project's output, chosen on the Look page and applied by every render.
+    @app.get("/api/looks")
+    def get_looks() -> list[looks.LookOut]:
+        return looks.catalogue()
+
+    @app.put("/api/projects/{project_id}/look")
+    def put_project_look(project_id: int, b: LookIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.set_look(s, projects.get(s, project_id), b.look, b.strength)
+        s.commit()
+        return projects.detail(s, project)
+
+    @app.get("/api/projects/{project_id}/look/samples")
+    def get_look_samples(project_id: int, s: DbSession) -> list[looks.SampleOut]:
+        return looks.samples(s, projects.get(s, project_id))
+
+    @app.get("/api/projects/{project_id}/look/samples/{n}", response_class=FileResponse)
+    def get_look_sample(
+        project_id: int, n: int, s: DbSession, look: str | None = None, strength: float = 1.0
+    ) -> FileResponse:
+        look = look or None  # the page sends no look as an empty value
+        frame = looks.sample_path(s, projects.get(s, project_id), n)
+        results.release(s)
+        return FileResponse(
+            looks.preview(frame, look, strength), media_type="image/jpeg", headers={"Cache-Control": REVALIDATE}
+        )
 
     @app.post("/api/projects/{project_id}/sources", status_code=201)
     def post_project_source(

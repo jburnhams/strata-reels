@@ -2,6 +2,21 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-08
+
+**Colour: one look for a project's renders (step 1 of the colour treatment; branch `claude/project-thread-fcdojj`).** Jonathan decided the fix is per shot and the look is chosen per project and applied to the output; he asked to start with a single look, with third-party packs downloadable on demand. This is the look half: a Look tab, built-in looks, and a render that converts SD tape to Rec.709 before laying the look on. Needs strata-python 0.5.10 (`grade`, and `render.Output.look`).
+- `src/app/looks.py` (new): the built-in looks, written as `.cube` files from functions into the app home (nothing third-party is stored); `resolve` gives the render its `grade.Look`; `preview` runs a project's own thumbnail through the render's look graph; the project's sample pictures.
+- `src/app/models.py`, `src/app/migrations/20261208_4d8a1c6e9b27_project_look.py` (new): `projects.look` and `look_strength`.
+- `src/app/projects.py`, `src/app/browse.py`, `src/app/server/app.py`: `set_look`, `thumbnails`; `GET /api/looks`, `PUT /api/projects/{id}/look`, `GET /api/projects/{id}/look/samples[/{n}]`. `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `src/app/renders.py`: a render's key includes the look; `make` refuses to run if the key changed since it was queued; the manifest records the look's id, strength and file hash, and the look's path is removed from the recorded command.
+- `web/src/screens/LookPanel.tsx` (new), `ProjectScreen.tsx`, `api.ts`, `mocks/handlers.ts`, `stories/project.stories.tsx`: the Look tab (choose a look and a strength, see the project's footage with it, apply).
+- `pyproject.toml`, `uv.lock`: `strata-python[db]>=0.5.10,<0.6` (was `>=0.4.2,<0.5`); the 0.5 line is the one with `grade`.
+- `tests/unit/test_looks.py`, `tests/integration/test_looks_ffmpeg.py` (real ffmpeg), `web/tests/integration/LookPanel.test.tsx` (new).
+- Visual baselines: `screens-project--look-tab` (new, both themes); every Project screen baseline changed by about 170 pixels because the tab bar has a third tab, "Look". Written with Chromium 158 here; CI uses 159.
+- `docs/overview.md` §6b (new).
+- Review fixes: `renders.snapshot` reads the look once so the key a render is checked with and the look it is made with are the same, before the database is released; `PUT /look` refuses unknown keys (a misspelt one cleared the look); the sample route reads an empty `look=` as none and the page leaves it out; the mock catalogue uses the server's ids and returns no samples for an empty project; tests for the empty state, a refused look and the no-look URL.
+- Not done: the per-shot fix, download-on-demand packs, grain on the preview.
+
 ## 2026-12-07
 
 **Songs in a tape's music stem: `music-recognise` wired in, shown on the Tracks tab (branch `claude/project-thread-qths6l`)**

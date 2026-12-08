@@ -1515,6 +1515,75 @@
     "title": "Known",
     "type": "object"
    },
+   "LookIn": {
+    "additionalProperties": false,
+    "properties": {
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Look"
+     },
+     "strength": {
+      "default": 1.0,
+      "title": "Strength",
+      "type": "number"
+     }
+    },
+    "title": "LookIn",
+    "type": "object"
+   },
+   "LookOut": {
+    "description": "A look the Look page offers.",
+    "properties": {
+     "about": {
+      "title": "About",
+      "type": "string"
+     },
+     "group": {
+      "title": "Group",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "licence": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Licence"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "source": {
+      "title": "Source",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "group",
+     "about",
+     "source",
+     "licence"
+    ],
+    "title": "LookOut",
+    "type": "object"
+   },
    "MarkIn": {
     "description": "Whether a chapter starts at the scene: True starts one, False keeps it with the chapter before, None leaves it\nto the grouping (the mark taken back).",
     "properties": {
@@ -2206,6 +2275,23 @@
       "title": "Id",
       "type": "integer"
      },
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the id of the look applied to every render, None for none (`looks`)",
+      "title": "Look"
+     },
+     "look_strength": {
+      "description": "how much of the look, 0 to 1",
+      "title": "Look Strength",
+      "type": "number"
+     },
      "members": {
       "items": {
        "$ref": "#/components/schemas/Described"
@@ -2232,6 +2318,8 @@
      "created",
      "sources",
      "reels",
+     "look",
+     "look_strength",
      "members"
     ],
     "title": "ProjectDetail",
@@ -2262,6 +2350,23 @@
       "title": "Id",
       "type": "integer"
      },
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the id of the look applied to every render, None for none (`looks`)",
+      "title": "Look"
+     },
+     "look_strength": {
+      "description": "how much of the look, 0 to 1",
+      "title": "Look Strength",
+      "type": "number"
+     },
      "name": {
       "title": "Name",
       "type": "string"
@@ -2280,7 +2385,9 @@
      "name",
      "created",
      "sources",
-     "reels"
+     "reels",
+     "look",
+     "look_strength"
     ],
     "title": "ProjectOut",
     "type": "object"
@@ -2948,6 +3055,35 @@
      "conflicts"
     ],
     "title": "RevisionOut",
+    "type": "object"
+   },
+   "SampleOut": {
+    "description": "A picture of the project's own footage the Look page shows each look on.",
+    "properties": {
+     "n": {
+      "title": "N",
+      "type": "integer"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     },
+     "source_name": {
+      "title": "Source Name",
+      "type": "string"
+     },
+     "time": {
+      "title": "Time",
+      "type": "number"
+     }
+    },
+    "required": [
+     "n",
+     "source_id",
+     "source_name",
+     "time"
+    ],
+    "title": "SampleOut",
     "type": "object"
    },
    "Scene": {
@@ -4853,6 +4989,28 @@
     ]
    }
   },
+  "/api/looks": {
+   "get": {
+    "operationId": "get_looks_api_looks_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/LookOut"
+         },
+         "title": "Response Get Looks Api Looks Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Looks"
+   }
+  },
   "/api/people": {
    "get": {
     "operationId": "get_known_api_people_get",
@@ -5168,6 +5326,165 @@
      }
     },
     "summary": "Put Project"
+   }
+  },
+  "/api/projects/{project_id}/look": {
+   "put": {
+    "operationId": "put_project_look_api_projects__project_id__look_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LookIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Project Look"
+   }
+  },
+  "/api/projects/{project_id}/look/samples": {
+   "get": {
+    "operationId": "get_look_samples_api_projects__project_id__look_samples_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/SampleOut"
+         },
+         "title": "Response Get Look Samples Api Projects  Project Id  Look Samples Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Look Samples"
+   }
+  },
+  "/api/projects/{project_id}/look/samples/{n}": {
+   "get": {
+    "operationId": "get_look_sample_api_projects__project_id__look_samples__n__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "n",
+      "required": true,
+      "schema": {
+       "title": "N",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "look",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Look"
+      }
+     },
+     {
+      "in": "query",
+      "name": "strength",
+      "required": false,
+      "schema": {
+       "default": 1.0,
+       "title": "Strength",
+       "type": "number"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Look Sample"
    }
   },
   "/api/projects/{project_id}/sources": {
