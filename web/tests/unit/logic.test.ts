@@ -22,6 +22,7 @@ import {
   waitingScenes,
 } from '../../src/mocks/tape'
 import { describeJob, describeMore, describeQueue, isBusy } from '../../src/screens/JobsScreen'
+import { describeProjectPeople, seen } from '../../src/screens/ProjectPeople'
 import {
   aspectNumber,
   describeReel,
@@ -455,5 +456,16 @@ describe('tapeChoice', () => {
     expect(tapeChoice('all', [])).toBe('')
     expect(tapeChoice('', [{ id: 1 }, { id: 2 }])).toBe('1')
     expect(tapeChoice('2', [{ id: 1 }, { id: 2 }])).toBe('2')
+  })
+})
+
+describe('describeProjectPeople', () => {
+  it('counts the people and names the tapes not yet counted', () => {
+    expect(describeProjectPeople({ people: [], waiting: [] })).toBe('Nobody is named yet.')
+    const who = { id: 1, name: 'Ann', tracks: 3, seconds: 9, face: null, crop: null, tapes: [] }
+    expect(describeProjectPeople({ people: [who], waiting: ['a.mkv', 'b.mkv'] }).replaceAll('\u00a0', ' ')).toBe(
+      '1 person named; 2 tapes not counted yet (a.mkv, b.mkv).',
+    )
+    expect([seen(1), seen(4)]).toEqual(['once', '4 times'])
   })
 })

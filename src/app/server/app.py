@@ -11,6 +11,7 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
     POST /api/sources {path, project_id?}  add footage (to the Library without a project): 201 when new, 200 when it is already a source, 400 when it cannot be one;
                                       its tape's analysis is queued (`jobs.TAPE`, one job
                                       that runs every stage not yet done)
+    GET /api/projects/{id}/people     who is named across the project's tapes, merged by the face store's identity
     GET /api/projects                 every project; POST {name} makes one; GET /api/projects/{id} has its sources in play
                                       order; PUT {name} renames; POST /api/projects/{id}/sources {source_id} adds a source
                                       (201, or 200 when it was there) and DELETE /api/projects/{id}/sources/{source_id}
@@ -311,6 +312,10 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         project = projects.rename(s, projects.get(s, project_id), b.name)
         s.commit()
         return projects.detail(s, project)
+
+    @app.get("/api/projects/{project_id}/people")
+    def get_project_people(project_id: int, s: DbSession) -> people.ProjectPeople:
+        return people.project_people(s, projects.members(s, projects.get(s, project_id)))
 
     @app.post("/api/projects/{project_id}/sources", status_code=201)
     def post_project_source(

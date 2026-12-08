@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-08
+
+**Projects: people across tapes (step 3 of 4; branch `claude/project-thread-omq9mc`).** Names already carry across tapes, because the face store keeps one identity per person and suggests it from every confirmed face; what a project lacked was a place that adds them up. It is read from each tape's own answers, so no table and no migration.
+- `src/app/people.py`: `project_people` and its models (`ProjectPeople`, `ProjectPerson`, `PersonOnTape`): per member tape the named people's tracks and seconds (no grouping of open tracks), merged by identity, tapes whose faces are not stored listed as waiting.
+- `src/app/server/app.py`: `GET /api/projects/{id}/people`. `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `web/src/screens/ProjectPeople.tsx` (new), `ProjectScreen.tsx`: a People tab (`?tab=people`) with each person's tapes linked to that tape's People tab. `web/src/mocks/handlers.ts`, `web/stories/project.stories.tsx`, `web/strata-visual.config.ts`: the mock, a story and a route state.
+- `tests/unit/test_people.py`, `web/tests/`: merge, waiting tapes, the route, the tab and its words.
+- `docs/overview.md` §6a, `docs/implementation-plan.md`: step 3 marked built.
+
 ## 2026-12-07
 
 **Projects: a reel across several sources (step 2 of 4; branch `claude/project-thread-omq9mc`).** Jonathan said to continue after step 1 merged (#57). A reel can now be cut from every tape of a project at once; one-tape reels work as before.

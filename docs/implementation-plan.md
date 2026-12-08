@@ -23,7 +23,7 @@ Collect several sources under a project, so a reel, the people and the songs can
 
 1. **Projects and their screens.** *(Built 2026-12-07: the `projects` and `project_sources` tables and the Library migration, `projects.py`, `/api/projects`, `./app projects`, reels made in a project, the Projects and project screens.)*
 2. **A reel across several sources of a project.** *(Built 2026-12-07: `Reel.source_id` may be null, meaning the whole project; `planner.Scene` carries its tape, order and rate; `reels.project_material`; a pin names its tape; `./app reel --project`; "All N sources" on the Reels tab.)* The planner reads every source's scenes; the chapter's worth falls across the project; order is the project's source order, then tape time.
-3. **People across tapes**: names suggested from the project's other tapes; a project People tab from the per-tape casts.
+3. **People across tapes.** *(Built 2026-12-08: names were already suggested across tapes by the face store; `people.project_people`, `GET /api/projects/{id}/people` and the project's People tab add them up by identity.)*
 4. **Songs across tapes**: a project Songs tab merging by recognised track id.
 
 ## Later (order to be agreed)

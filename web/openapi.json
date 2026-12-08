@@ -2064,6 +2064,35 @@
     "title": "PersonAgeSummary",
     "type": "object"
    },
+   "PersonOnTape": {
+    "description": "How much of one person a tape of the project holds.",
+    "properties": {
+     "seconds": {
+      "title": "Seconds",
+      "type": "number"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     },
+     "source_name": {
+      "title": "Source Name",
+      "type": "string"
+     },
+     "tracks": {
+      "title": "Tracks",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "source_id",
+     "source_name",
+     "tracks",
+     "seconds"
+    ],
+    "title": "PersonOnTape",
+    "type": "object"
+   },
    "Picture": {
     "properties": {
      "problems": {
@@ -2283,6 +2312,102 @@
      "reels"
     ],
     "title": "ProjectOut",
+    "type": "object"
+   },
+   "ProjectPeople": {
+    "description": "A project's People tab, put together when read from each tape's own answers (no table of its own: a tape's\nnames stay its own, and the face store already knows one person across tapes). `waiting` names the tapes whose faces\nare not stored yet, so they are not counted.",
+    "properties": {
+     "people": {
+      "items": {
+       "$ref": "#/components/schemas/ProjectPerson"
+      },
+      "title": "People",
+      "type": "array"
+     },
+     "waiting": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Waiting",
+      "type": "array"
+     }
+    },
+    "required": [
+     "people",
+     "waiting"
+    ],
+    "title": "ProjectPeople",
+    "type": "object"
+   },
+   "ProjectPerson": {
+    "description": "Someone named on at least one tape of a project: the same face-store identity everywhere, so the tapes add up.",
+    "properties": {
+     "crop": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "that still's crop, as `Member.crop`",
+      "title": "Crop"
+     },
+     "face": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "one of their stills, from the tape that shows them longest",
+      "title": "Face"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "seconds": {
+      "title": "Seconds",
+      "type": "number"
+     },
+     "tapes": {
+      "description": "where they are, the longest first",
+      "items": {
+       "$ref": "#/components/schemas/PersonOnTape"
+      },
+      "title": "Tapes",
+      "type": "array"
+     },
+     "tracks": {
+      "title": "Tracks",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "tracks",
+     "seconds",
+     "face",
+     "crop",
+     "tapes"
+    ],
+    "title": "ProjectPerson",
     "type": "object"
    },
    "ProjectSourceIn": {
@@ -5029,6 +5154,45 @@
      }
     },
     "summary": "Put Project"
+   }
+  },
+  "/api/projects/{project_id}/people": {
+   "get": {
+    "operationId": "get_project_people_api_projects__project_id__people_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectPeople"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Project People"
    }
   },
   "/api/projects/{project_id}/sources": {
