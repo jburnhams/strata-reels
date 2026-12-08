@@ -14,7 +14,31 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - Review fixes: the tapes of a cold read share one scan of the app's pictures (`decisions(images=)`); a naming answer refreshes the project's People tab.
 - `docs/overview.md` §6a, `docs/implementation-plan.md`: step 3 marked built.
 
+**Colour: one look for a project's renders (step 1 of the colour treatment; branch `claude/project-thread-fcdojj`).** Jonathan decided the fix is per shot and the look is chosen per project and applied to the output; he asked to start with a single look, with third-party packs downloadable on demand. This is the look half: a Look tab, built-in looks, and a render that converts SD tape to Rec.709 before laying the look on. Needs strata-python 0.5.10 (`grade`, and `render.Output.look`).
+- `src/app/looks.py` (new): the built-in looks, written as `.cube` files from functions into the app home (nothing third-party is stored); `resolve` gives the render its `grade.Look`; `preview` runs a project's own thumbnail through the render's look graph; the project's sample pictures.
+- `src/app/models.py`, `src/app/migrations/20261208_4d8a1c6e9b27_project_look.py` (new): `projects.look` and `look_strength`.
+- `src/app/projects.py`, `src/app/browse.py`, `src/app/server/app.py`: `set_look`, `thumbnails`; `GET /api/looks`, `PUT /api/projects/{id}/look`, `GET /api/projects/{id}/look/samples[/{n}]`. `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `src/app/renders.py`: a render's key includes the look; `make` refuses to run if the key changed since it was queued; the manifest records the look's id, strength and file hash, and the look's path is removed from the recorded command.
+- `web/src/screens/LookPanel.tsx` (new), `ProjectScreen.tsx`, `api.ts`, `mocks/handlers.ts`, `stories/project.stories.tsx`: the Look tab (choose a look and a strength, see the project's footage with it, apply).
+- `pyproject.toml`, `uv.lock`: `strata-python[db]>=0.5.10,<0.6` (was `>=0.4.2,<0.5`); the 0.5 line is the one with `grade`.
+- `tests/unit/test_looks.py`, `tests/integration/test_looks_ffmpeg.py` (real ffmpeg), `web/tests/integration/LookPanel.test.tsx` (new).
+- Visual baselines: `screens-project--look-tab` (new, both themes); every Project screen baseline changed by about 170 pixels because the tab bar has a third tab, "Look". Written with Chromium 158 here; CI uses 159.
+- `docs/overview.md` §6b (new).
+- Review fixes: `renders.snapshot` reads the look once so the key a render is checked with and the look it is made with are the same, before the database is released; `PUT /look` refuses unknown keys (a misspelt one cleared the look); the sample route reads an empty `look=` as none and the page leaves it out; the mock catalogue uses the server's ids and returns no samples for an empty project; tests for the empty state, a refused look and the no-look URL.
+- Not done: the per-shot fix, download-on-demand packs, grain on the preview.
+
 ## 2026-12-07
+
+**Songs in a tape's music stem: `music-recognise` wired in, shown on the Tracks tab (branch `claude/project-thread-qths6l`)**
+Jonathan asked for reels to identify the songs that play in a tape's music stem, using the recognition role strata-models gained in #260 (AudD and ShazamIO; on the digitised tape ShazamIO named a song from the music stem at about 20:20 that AudD missed). Reels keeps no recognition logic; it asks the role and stores what it names.
+- `src/app/songs.py` (**new**): `identify` asks `music-recognise` about the tape's current music stem (`max_queries` 30), merges hits of one song that touch into one stretch (`merge`) and records a `songs` result keyed on the tape's hash and the stem's cache key, so a new split of the soundtrack makes the songs stale; `status` and `SongsOut`/`SongOut` for the API.
+- `src/app/jobs.py`: the `songs` job (`identify_songs_later`, `identifying_songs`). It is **not** a pipeline stage: recognition sends clips of the music to an outside service and AudD bills each query, so only a person starts it.
+- `src/app/server/app.py`: `GET /api/sources/{id}/songs`, `POST /api/sources/{id}/songs/identify` (202; 400 until the soundtrack is split).
+- `src/app/cli.py`: `./app songs <id> [--identify] [--json]`.
+- `web/openapi.json`, `web/src/api.generated.ts`: regenerated.
+- `web/src/screens/TapeSongs.tsx` (**new**), `TapeTracks.tsx`, `api.ts`, `mocks/handlers.ts`: a "Songs in the music" section on the Tracks tab: a Find songs button that says the clips leave this machine, then each song with artist, time span, a link and Play on the tape.
+- `tests/unit/test_songs.py` (**new**), `web/tests/integration/TapeTracks.test.tsx`: merge, caching and staleness, job, routes, command; the section's three states.
+- Not done: the scene descriptions (strata-models' `scene-describe` preset) do not yet read the songs, and no eval of AudD against ShazamIO has been run (the models role's default is provisional).
 
 **Projects: a reel across several sources (step 2 of 4; branch `claude/project-thread-omq9mc`).** Jonathan said to continue after step 1 merged (#57). A reel can now be cut from every tape of a project at once; one-tape reels work as before.
 - `src/app/planner.py`: `Scene` gains `source`, `order`, `rate` and `chapter`; `Constraint` and `Clip` gain `source`; clips sort by the project's tape order, then time; the jitter changes only for tapes after the first, so one-tape plans are unchanged.

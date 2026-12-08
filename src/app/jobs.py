@@ -66,7 +66,7 @@ from strata_python.tasks.queue import Handler, Job, Queue, Worker
 from strata_python.workflow import Context, Pipeline, gate, request_key, step
 from strata_python.workflow.store import DbStore, enqueue
 
-from app import chapters, db, derived, describe, people, scenes, shots, speakers, speech, stems
+from app import chapters, db, derived, describe, people, scenes, shots, songs, speakers, speech, stems
 from app.models import JOBS, STAGES, Result, Source
 
 log = logging.getLogger(__name__)
@@ -441,6 +441,33 @@ def separating_stems(q: Queue, source: Source | int) -> bool:
     return bool(q.page(state=("queued", "running"), kind=AUDIO_STEMS, domain=f"audio-stems:{sid}", limit=1).items)
 
 
+SONGS = "songs"
+
+
+def identify_songs(job: Job) -> dict[str, Any]:
+    """The `songs` job: name the songs in a tape's music stem with strata-models' `music-recognise`. Started by the
+    person, never by the pipeline: the clips go to an outside recognition service (see `songs`)."""
+    with Session(_records(), expire_on_commit=False) as s:
+        source = s.get(Source, int(job.options["source"]))
+        if source is None:
+            raise KeyError(f"there is no source {job.options['source']}")
+        _same_footage(source.path, source.fingerprint)
+        r, new = songs.identify(s, source, job_id=job.id)
+        return {"result": r.id, "key": r.cache_key, "new": new, "songs": len(r.payload.get("songs") or [])}
+
+
+def identify_songs_later(q: Queue, source: Source | int) -> int:
+    """Queue the `songs` job for a tape; returns the queued/running job id (deduped per source)."""
+    sid = source if isinstance(source, int) else source.id
+    return q.enqueue(SONGS, {"source": sid}, domain=f"songs:{sid}", dedupe=True)
+
+
+def identifying_songs(q: Queue, source: Source | int) -> bool:
+    """Whether a `songs` job for the tape is queued or running."""
+    sid = source if isinstance(source, int) else source.id
+    return bool(q.page(state=("queued", "running"), kind=SONGS, domain=f"songs:{sid}", limit=1).items)
+
+
 def extract_speaker_stems(job: Job) -> dict[str, Any]:
     """The `speaker-stems` job: build per-speaker FLAC stems from the tape's `audio-stems` speech track and turns."""
     with Session(_records(), expire_on_commit=False) as s:
@@ -488,6 +515,7 @@ HANDLERS: dict[str, Handler] = {
     COMPARE: compare_speakers,
     AUDIO_STEMS: separate_audio_stems,
     SPEAKER_STEMS: extract_speaker_stems,
+    SONGS: identify_songs,
 }
 
 

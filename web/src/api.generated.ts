@@ -105,6 +105,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/looks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Looks */
+        get: operations["get_looks_api_looks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/people": {
         parameters: {
             query?: never;
@@ -185,6 +202,57 @@ export interface paths {
         get: operations["get_project_api_projects__project_id__get"];
         /** Put Project */
         put: operations["put_project_api_projects__project_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Project Look */
+        put: operations["put_project_look_api_projects__project_id__look_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/look/samples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Look Samples */
+        get: operations["get_look_samples_api_projects__project_id__look_samples_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/look/samples/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Look Sample */
+        get: operations["get_look_sample_api_projects__project_id__look_samples__n__get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -804,6 +872,43 @@ export interface paths {
         /** Put Scene Mark */
         put: operations["put_scene_mark_api_sources__source_id__shots__shot__scene_mark_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/songs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Songs */
+        get: operations["get_songs_api_sources__source_id__songs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/songs/identify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Songs Identify
+         * @description Ask the recognition service about the music stem. A person's request only: the clips leave this machine.
+         */
+        post: operations["post_songs_identify_api_sources__source_id__songs_identify_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1774,6 +1879,34 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /** LookIn */
+        LookIn: {
+            /** Look */
+            look?: string | null;
+            /**
+             * Strength
+             * @default 1
+             */
+            strength: number;
+        };
+        /**
+         * LookOut
+         * @description A look the Look page offers.
+         */
+        LookOut: {
+            /** About */
+            about: string;
+            /** Group */
+            group: string;
+            /** Id */
+            id: string;
+            /** Licence */
+            licence: string | null;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+        };
         /**
          * MarkIn
          * @description Whether a chapter starts at the scene: True starts one, False keeps it with the chapter before, None leaves it
@@ -2050,6 +2183,16 @@ export interface components {
             created: string;
             /** Id */
             id: number;
+            /**
+             * Look
+             * @description the id of the look applied to every render, None for none (`looks`)
+             */
+            look: string | null;
+            /**
+             * Look Strength
+             * @description how much of the look, 0 to 1
+             */
+            look_strength: number;
             /** Members */
             members: components["schemas"]["Described"][];
             /** Name */
@@ -2076,6 +2219,16 @@ export interface components {
             created: string;
             /** Id */
             id: number;
+            /**
+             * Look
+             * @description the id of the look applied to every render, None for none (`looks`)
+             */
+            look: string | null;
+            /**
+             * Look Strength
+             * @description how much of the look, 0 to 1
+             */
+            look_strength: number;
             /** Name */
             name: string;
             /** Reels */
@@ -2364,6 +2517,20 @@ export interface components {
             target_seconds: number;
         };
         /**
+         * SampleOut
+         * @description A picture of the project's own footage the Look page shows each look on.
+         */
+        SampleOut: {
+            /** N */
+            n: number;
+            /** Source Id */
+            source_id: number;
+            /** Source Name */
+            source_name: string;
+            /** Time */
+            time: number;
+        };
+        /**
          * Scene
          * @description One scene: its place on the tape, how sure the cut that starts it is, and what step 3 found about it (`None`
          *     where that job has not run yet).
@@ -2484,6 +2651,64 @@ export interface components {
             url: string;
             /** Version */
             version: string | null;
+        };
+        /**
+         * SongOut
+         * @description One song and where it plays, in seconds into the tape.
+         */
+        SongOut: {
+            /** Artist */
+            artist: string;
+            /**
+             * Backend
+             * @description the recognition service that named it (audd or shazamio)
+             */
+            backend: string | null;
+            /** End */
+            end: number;
+            /** Start */
+            start: number;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string | null;
+        };
+        /**
+         * SongsOut
+         * @description The songs found in the tape's music stem, and whether they can be asked for.
+         */
+        SongsOut: {
+            /**
+             * Has Music
+             * @description the soundtrack has been split, so there is a music stem to ask about
+             */
+            has_music: boolean;
+            /** Identifying */
+            identifying: boolean;
+            /** Model */
+            model: string | null;
+            /**
+             * Music S
+             * @description seconds of the music stem that sounded like music
+             */
+            music_s: number | null;
+            /**
+             * Named Music S
+             * @description of those, the seconds inside a named song
+             */
+            named_music_s: number | null;
+            /**
+             * Queried
+             * @description how many clips were sent to the service
+             */
+            queried: number | null;
+            /**
+             * Ready
+             * @description songs were asked for this split of the soundtrack
+             */
+            ready: boolean;
+            /** Songs */
+            songs: components["schemas"]["SongOut"][];
         };
         /**
          * SourceIn
@@ -3065,6 +3290,26 @@ export interface operations {
             };
         };
     };
+    get_looks_api_looks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LookOut"][];
+                };
+            };
+        };
+    };
     get_known_api_people_get: {
         parameters: {
             query?: {
@@ -3274,6 +3519,105 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_project_look_api_projects__project_id__look_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_look_samples_api_projects__project_id__look_samples_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_look_sample_api_projects__project_id__look_samples__n__get: {
+        parameters: {
+            query?: {
+                look?: string | null;
+                strength?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -4620,6 +4964,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_songs_api_sources__source_id__songs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SongsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_songs_identify_api_sources__source_id__songs_identify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SongsOut"];
                 };
             };
             /** @description Validation Error */

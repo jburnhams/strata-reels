@@ -96,7 +96,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Response
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 from strata_python import web
 from strata_python.client import ServiceClient
@@ -115,6 +115,7 @@ from app import (
     dates,
     db,
     jobs,
+    looks,
     people,
     planner,
     projects,
@@ -123,6 +124,7 @@ from app import (
     results,
     scenes,
     settings,
+    songs,
     sources,
     speakers,
     speech,
@@ -150,6 +152,13 @@ class SourceIn(BaseModel):
 
 class ProjectIn(BaseModel):
     name: str
+
+
+class LookIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a misspelt key must not read as "no look" and clear the project's look
+
+    look: str | None = None  # the id of a look from /api/looks, None for none
+    strength: float = 1.0
 
 
 class ProjectSourceIn(BaseModel):
@@ -316,6 +325,32 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.get("/api/projects/{project_id}/people")
     def get_project_people(project_id: int, s: DbSession) -> people.ProjectPeople:
         return people.project_people(s, projects.members(s, projects.get(s, project_id)))
+
+    # Looks (`looks`): a colour treatment for the project's output, chosen on the Look page and applied by every render.
+    @app.get("/api/looks")
+    def get_looks() -> list[looks.LookOut]:
+        return looks.catalogue()
+
+    @app.put("/api/projects/{project_id}/look")
+    def put_project_look(project_id: int, b: LookIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.set_look(s, projects.get(s, project_id), b.look, b.strength)
+        s.commit()
+        return projects.detail(s, project)
+
+    @app.get("/api/projects/{project_id}/look/samples")
+    def get_look_samples(project_id: int, s: DbSession) -> list[looks.SampleOut]:
+        return looks.samples(s, projects.get(s, project_id))
+
+    @app.get("/api/projects/{project_id}/look/samples/{n}", response_class=FileResponse)
+    def get_look_sample(
+        project_id: int, n: int, s: DbSession, look: str | None = None, strength: float = 1.0
+    ) -> FileResponse:
+        look = look or None  # the page sends no look as an empty value
+        frame = looks.sample_path(s, projects.get(s, project_id), n)
+        results.release(s)
+        return FileResponse(
+            looks.preview(frame, look, strength), media_type="image/jpeg", headers={"Cache-Control": REVALIDATE}
+        )
 
     @app.post("/api/projects/{project_id}/sources", status_code=201)
     def post_project_source(
@@ -532,6 +567,22 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             raise ValueError(f"{source.name} has no sound: nothing to separate")
         jobs.separate_stems_later(jobs.queue(records.engine()), source)
         return stems_of(s, source)
+
+    def songs_of(s: Session, source: sources.Source) -> songs.SongsOut:
+        return songs.status(s, source, identifying=jobs.identifying_songs(jobs.queue(records.engine()), source))
+
+    @app.get("/api/sources/{source_id}/songs")
+    def get_songs(source_id: int, s: DbSession) -> songs.SongsOut:
+        return songs_of(s, one(s, source_id))
+
+    @app.post("/api/sources/{source_id}/songs/identify", status_code=202)
+    def post_songs_identify(source_id: int, s: DbSession) -> songs.SongsOut:
+        """Ask the recognition service about the music stem. A person's request only: the clips leave this machine."""
+        source = one(s, source_id)
+        if stems.current(s, source) is None:
+            raise ValueError(f"{source.name} has no audio stems yet: separate audio before looking for songs")
+        jobs.identify_songs_later(jobs.queue(records.engine()), source)
+        return songs_of(s, source)
 
     @app.post("/api/sources/{source_id}/stems/speakers", status_code=202)
     def post_stems_speakers(source_id: int, s: DbSession, b: SpeakerStemsIn | None = None) -> stems.StemsOut:

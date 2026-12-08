@@ -38,6 +38,8 @@ export type Speakers = Schema<'Speakers'>
 export type Answer = Schema<'AnswerOut'>
 export type Stems = Schema<'StemsOut'>
 export type StemFile = Schema<'StemFileOut'>
+/** The songs recognised in a tape's music stem (src/app/songs.py). */
+export type Songs = Schema<'SongsOut'>
 export type SpeakerIdentity = Schema<'SpeakerIdentityOut'>
 export type VoiceSuggestion = Schema<'VoiceSuggestionOut'>
 export type IdentifyResult = Schema<'IdentifyOut'>
@@ -52,6 +54,9 @@ export type WorkflowRun = Schema<'WorkflowRun'>
 export type SystemStatus = Schema<'StrataReelsSystemInfo'>
 
 /** A project in the list, and one with its sources in the order it plays them (src/app/projects.py). */
+/** A look the Look tab offers (src/app/looks.py), and a picture of the project's footage to show it on. */
+export type Look = Schema<'LookOut'>
+export type LookSample = Schema<'SampleOut'>
 export type Project = Schema<'ProjectOut'>
 export type ProjectDetail = Schema<'ProjectDetail'>
 
@@ -72,6 +77,9 @@ export type ReferencePackSlot = Schema<'ReferencePackSlot'>
 
 export const api = createTypedApi<paths>()
 
+/** Whether a query key is a project's People tab (`keys.projectPeople`), for the writes that change who is named. */
+export const isProjectPeople = (key: readonly unknown[]): boolean => key[0] === 'projects' && key[2] === 'people'
+
 /** The query keys the screens share, so a write can invalidate every read it changes. */
 export const keys = {
   system: ['system'],
@@ -89,12 +97,16 @@ export const keys = {
   castReferencePacks: (id: number) => ['sources', id, 'cast-reference-packs'] as const,
   speakers: (id: number) => ['sources', id, 'speakers'] as const,
   stems: (id: number) => ['sources', id, 'stems'] as const,
+  // The version is the stems' URLs (they carry the stems' key): a new split reads the songs again, not the old ones.
+  songs: (id: number, version: string) => ['sources', id, 'songs', version] as const,
   // The version is the speaker stems' key: a rebuild under the same label reads its peaks again, not the old ones.
   stemPeaks: (id: number, stem: string, version: string | null) => ['sources', id, 'stems', 'peaks', stem, version] as const,
   known: ['people'],
   jobs: ['jobs'],
   run: (id: number) => ['sources', id, 'run'] as const,
   runs: ['sources', 'runs'],
+  looks: ['looks'],
+  lookSamples: (id: number) => ['projects', id, 'look-samples'] as const,
   reels: ['reels'],
   projectReels: (id: number) => ['reels', 'project', id] as const,
   reel: (id: number) => ['reels', id] as const,

@@ -1515,6 +1515,75 @@
     "title": "Known",
     "type": "object"
    },
+   "LookIn": {
+    "additionalProperties": false,
+    "properties": {
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Look"
+     },
+     "strength": {
+      "default": 1.0,
+      "title": "Strength",
+      "type": "number"
+     }
+    },
+    "title": "LookIn",
+    "type": "object"
+   },
+   "LookOut": {
+    "description": "A look the Look page offers.",
+    "properties": {
+     "about": {
+      "title": "About",
+      "type": "string"
+     },
+     "group": {
+      "title": "Group",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "licence": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Licence"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "source": {
+      "title": "Source",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "group",
+     "about",
+     "source",
+     "licence"
+    ],
+    "title": "LookOut",
+    "type": "object"
+   },
    "MarkIn": {
     "description": "Whether a chapter starts at the scene: True starts one, False keeps it with the chapter before, None leaves it\nto the grouping (the mark taken back).",
     "properties": {
@@ -2235,6 +2304,23 @@
       "title": "Id",
       "type": "integer"
      },
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the id of the look applied to every render, None for none (`looks`)",
+      "title": "Look"
+     },
+     "look_strength": {
+      "description": "how much of the look, 0 to 1",
+      "title": "Look Strength",
+      "type": "number"
+     },
      "members": {
       "items": {
        "$ref": "#/components/schemas/Described"
@@ -2261,6 +2347,8 @@
      "created",
      "sources",
      "reels",
+     "look",
+     "look_strength",
      "members"
     ],
     "title": "ProjectDetail",
@@ -2291,6 +2379,23 @@
       "title": "Id",
       "type": "integer"
      },
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the id of the look applied to every render, None for none (`looks`)",
+      "title": "Look"
+     },
+     "look_strength": {
+      "description": "how much of the look, 0 to 1",
+      "title": "Look Strength",
+      "type": "number"
+     },
      "name": {
       "title": "Name",
       "type": "string"
@@ -2309,7 +2414,9 @@
      "name",
      "created",
      "sources",
-     "reels"
+     "reels",
+     "look",
+     "look_strength"
     ],
     "title": "ProjectOut",
     "type": "object"
@@ -3075,6 +3182,35 @@
     "title": "RevisionOut",
     "type": "object"
    },
+   "SampleOut": {
+    "description": "A picture of the project's own footage the Look page shows each look on.",
+    "properties": {
+     "n": {
+      "title": "N",
+      "type": "integer"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     },
+     "source_name": {
+      "title": "Source Name",
+      "type": "string"
+     },
+     "time": {
+      "title": "Time",
+      "type": "number"
+     }
+    },
+    "required": [
+     "n",
+     "source_id",
+     "source_name",
+     "time"
+    ],
+    "title": "SampleOut",
+    "type": "object"
+   },
    "Scene": {
     "description": "One scene: its place on the tape, how sure the cut that starts it is, and what step 3 found about it (`None`\nwhere that job has not run yet).",
     "properties": {
@@ -3394,6 +3530,145 @@
      "detail"
     ],
     "title": "ServiceStatus",
+    "type": "object"
+   },
+   "SongOut": {
+    "description": "One song and where it plays, in seconds into the tape.",
+    "properties": {
+     "artist": {
+      "title": "Artist",
+      "type": "string"
+     },
+     "backend": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the recognition service that named it (audd or shazamio)",
+      "title": "Backend"
+     },
+     "end": {
+      "title": "End",
+      "type": "number"
+     },
+     "start": {
+      "title": "Start",
+      "type": "number"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     }
+    },
+    "required": [
+     "start",
+     "end",
+     "title",
+     "artist",
+     "url",
+     "backend"
+    ],
+    "title": "SongOut",
+    "type": "object"
+   },
+   "SongsOut": {
+    "description": "The songs found in the tape's music stem, and whether they can be asked for.",
+    "properties": {
+     "has_music": {
+      "description": "the soundtrack has been split, so there is a music stem to ask about",
+      "title": "Has Music",
+      "type": "boolean"
+     },
+     "identifying": {
+      "title": "Identifying",
+      "type": "boolean"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "music_s": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "seconds of the music stem that sounded like music",
+      "title": "Music S"
+     },
+     "named_music_s": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "of those, the seconds inside a named song",
+      "title": "Named Music S"
+     },
+     "queried": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "how many clips were sent to the service",
+      "title": "Queried"
+     },
+     "ready": {
+      "description": "songs were asked for this split of the soundtrack",
+      "title": "Ready",
+      "type": "boolean"
+     },
+     "songs": {
+      "items": {
+       "$ref": "#/components/schemas/SongOut"
+      },
+      "title": "Songs",
+      "type": "array"
+     }
+    },
+    "required": [
+     "has_music",
+     "ready",
+     "identifying",
+     "model",
+     "queried",
+     "music_s",
+     "named_music_s",
+     "songs"
+    ],
+    "title": "SongsOut",
     "type": "object"
    },
    "SourceIn": {
@@ -4839,6 +5114,28 @@
     ]
    }
   },
+  "/api/looks": {
+   "get": {
+    "operationId": "get_looks_api_looks_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/LookOut"
+         },
+         "title": "Response Get Looks Api Looks Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Looks"
+   }
+  },
   "/api/people": {
    "get": {
     "operationId": "get_known_api_people_get",
@@ -5154,6 +5451,165 @@
      }
     },
     "summary": "Put Project"
+   }
+  },
+  "/api/projects/{project_id}/look": {
+   "put": {
+    "operationId": "put_project_look_api_projects__project_id__look_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LookIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Project Look"
+   }
+  },
+  "/api/projects/{project_id}/look/samples": {
+   "get": {
+    "operationId": "get_look_samples_api_projects__project_id__look_samples_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/SampleOut"
+         },
+         "title": "Response Get Look Samples Api Projects  Project Id  Look Samples Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Look Samples"
+   }
+  },
+  "/api/projects/{project_id}/look/samples/{n}": {
+   "get": {
+    "operationId": "get_look_sample_api_projects__project_id__look_samples__n__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "n",
+      "required": true,
+      "schema": {
+       "title": "N",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "look",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Look"
+      }
+     },
+     {
+      "in": "query",
+      "name": "strength",
+      "required": false,
+      "schema": {
+       "default": 1.0,
+       "title": "Strength",
+       "type": "number"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Look Sample"
    }
   },
   "/api/projects/{project_id}/people": {
@@ -7071,6 +7527,85 @@
      }
     },
     "summary": "Put Scene Mark"
+   }
+  },
+  "/api/sources/{source_id}/songs": {
+   "get": {
+    "operationId": "get_songs_api_sources__source_id__songs_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SongsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Songs"
+   }
+  },
+  "/api/sources/{source_id}/songs/identify": {
+   "post": {
+    "description": "Ask the recognition service about the music stem. A person's request only: the clips leave this machine.",
+    "operationId": "post_songs_identify_api_sources__source_id__songs_identify_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SongsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Songs Identify"
    }
   },
   "/api/sources/{source_id}/speakers": {

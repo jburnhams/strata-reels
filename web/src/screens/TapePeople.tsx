@@ -54,6 +54,7 @@ import {
   type CastPersonPacks,
   type FaceGroup,
   type FaceMember,
+  isProjectPeople,
   type Known,
   keys,
   type People,
@@ -211,7 +212,7 @@ function PeopleBoard({
             queryClient.setQueryData(keys.people(id), p)
             void queryClient.invalidateQueries({ queryKey: keys.known })
             // a project that holds this tape adds its people up (the key is ['projects', id, 'people'])
-            void queryClient.invalidateQueries({ predicate: q => q.queryKey[0] === 'projects' && q.queryKey[2] === 'people' })
+            void queryClient.invalidateQueries({ predicate: q => isProjectPeople(q.queryKey) })
             void queryClient.invalidateQueries({ queryKey: keys.castReferences(id) })
             void queryClient.invalidateQueries({ queryKey: keys.castAges(id) })
             void queryClient.invalidateQueries({ queryKey: keys.castReferencePacks(id) })

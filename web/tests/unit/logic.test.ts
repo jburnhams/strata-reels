@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { colorSchemeScript, format } from 'strata-react'
 import { describe, expect, it } from 'vitest'
-import type { Revision } from '../../src/api'
+import { isProjectPeople, keys, type Revision } from '../../src/api'
 import { initialSources, systemModelsDown, systemNearlyFull, systemStatus } from '../../src/mocks/fixtures'
 import { clipsOf, renderOf, sideAReel, tapeReel } from '../../src/mocks/reels'
 import { speakersWaiting, tapeSpeakersDraft, tapeSpeakersMarked } from '../../src/mocks/speakers'
@@ -467,5 +467,17 @@ describe('describeProjectPeople', () => {
       '1 person named; 2 tapes not counted yet (a.mkv, b.mkv).',
     )
     expect([seen(1), seen(4)]).toEqual(['once', '4 times'])
+  })
+})
+
+describe('isProjectPeople', () => {
+  it('matches only the People read of a project', () => {
+    expect(isProjectPeople(keys.projectPeople(3))).toBe(true)
+    expect([keys.project(3), keys.people(3), keys.projects, ['projects', 3, 'look']].map(k => isProjectPeople(k))).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ])
   })
 })
