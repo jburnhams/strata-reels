@@ -127,10 +127,10 @@ describe('Timeline tab', () => {
     await user.click(within(table).getByRole('button', { name: 'Add scene Scene 1' }))
     await waitFor(() => expect(mock.timelines[1]?.length).toBe(2))
     const all = await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ })
-    expect(all).toHaveLength(2)
+    expect(all).toHaveLength(7) // the lone shot and the scene's six
     await user.click(all[0]!)
     await user.keyboard('{Control>}')
-    await user.click(all[1]!)
+    await user.click(all.at(-1)!)
     await user.keyboard('{/Control}')
     await user.click(screen.getByRole('button', { name: 'Delete selection' }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots).toEqual([]))
@@ -257,5 +257,40 @@ describe('Timeline tab', () => {
     await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
     await user.click(await screen.findByRole('button', { name: /christmas-1996\.mkv from/ }))
     expect(await screen.findByText('No stems yet')).toBeInTheDocument()
+  })
+
+  it('lists a stem the shot plays that the tape no longer has, so it can be taken off', async () => {
+    mock.timelines[1] = [
+      {
+        id: 1,
+        label: 'Added shot 1',
+        created: '2026-12-08T12:00:00Z',
+        doc: {
+          version: 1,
+          seq: 1,
+          groups: [],
+          shots: [
+            { id: 's1', source_id: 5, start: '0', end: '5', at: '0', gain_db: 0, stems: [{ stem: 'speaker:S1', gain_db: 0, mute: false }] },
+          ],
+        },
+      },
+    ]
+    const { user } = openApp('/projects/1?tab=timeline')
+    await user.click(await screen.findByRole('button', { name: /christmas-1996\.mkv from/ }))
+    await user.click(await screen.findByRole('checkbox', { name: /Voice S1 \(not on the tape now\)/ }))
+    await user.click(screen.getByRole('button', { name: 'Apply sound' }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toEqual([]))
+  })
+
+  it('goes back and clears the choice, and stops deleting when a request is refused', async () => {
+    const { user } = await openOnTape()
+    const table = await screen.findByRole('grid', { name: 'Scenes of the tape' })
+    await user.click(within(table).getByRole('button', { name: 'Add scene Scene 1' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
+    await user.click((await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ }))[0]!)
+    server.use(http.post('*/api/projects/1/timeline/edit', () => HttpResponse.json({ detail: 'the timeline is locked' }, { status: 400 })))
+    await user.click(screen.getByRole('button', { name: 'Delete selection' }))
+    expect(await screen.findByText(/locked/)).toBeInTheDocument()
+    expect(mock.timelines[1]?.length).toBe(1)
   })
 })

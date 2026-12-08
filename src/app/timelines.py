@@ -8,6 +8,7 @@ of the tape does not move what is already cut."""
 
 import copy
 import datetime
+from fractions import Fraction
 from typing import Any, Literal
 
 from pydantic import Field
@@ -234,6 +235,7 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
         if len(ids) != 1:
             raise ValueError("trim one shot at a time: name it in `shots`")
         new, label = timeline_doc.trim(doc, ids[0], start=change["start"], end=change["end"]), "Trimmed a shot"
+        _within_source(db, project, new, ids[0])
     elif op == "delete":
         new = timeline_doc.delete(doc, shots=ids, groups=[change["group"]] if change["group"] else [])
         label = "Deleted from the timeline"
@@ -243,6 +245,20 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
         new = timeline_doc.set_audio(doc, ids[0], gain_db=change["gain_db"], stems=change["stems"])
         label = "Changed a shot's sound"
     return save(db, project, base, new, label=label, author=author)
+
+
+def _within_source(db: Session, project: Project, doc: dict[str, Any], shot: str) -> None:
+    """ValueError when a trimmed shot reaches past the end of its tape (a tape whose length is not known yet is not checked)."""
+    s = timeline_doc.by_id(doc, shot)
+    source = db.get(Source, s["source_id"])
+    if (
+        source is not None
+        and source.duration is not None
+        and mediatime.rational(s["end"]) > Fraction(str(source.duration))
+    ):
+        raise ValueError(
+            f"{source.name} is {source.duration:g} s long: the shot cannot reach {float(mediatime.rational(s['end'])):g} s"
+        )
 
 
 def _revision_of(db: Session, project: Project, revision: int | None) -> TimelineRevision:

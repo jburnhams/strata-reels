@@ -77,7 +77,7 @@ def check(doc: dict[str, Any]) -> None:
             seen.add(m)
 
 
-def _by_id(doc: dict[str, Any], shot: str) -> dict[str, Any]:
+def by_id(doc: dict[str, Any], shot: str) -> dict[str, Any]:
     for s in doc["shots"]:
         if s["id"] == shot:
             return s
@@ -156,7 +156,7 @@ def group(doc: dict[str, Any], shots: Iterable[str], name: str) -> tuple[dict[st
     out = copy.deepcopy(doc)
     placed = {s["id"]: _t(s["at"]) for s in out["shots"]}
     for i in ids:
-        _by_id(out, i)
+        by_id(out, i)
     for g in out["groups"]:
         g["members"] = [m for m in g["members"] if m not in ids]
     gid = _new_id(out, "g")
@@ -187,7 +187,7 @@ def _members(doc: dict[str, Any], shot: str | None, group_id: str | None) -> lis
     if group_id is not None:
         wanted = set(_group(doc, group_id)["members"])
         return [s for s in doc["shots"] if s["id"] in wanted]
-    return [_by_id(doc, str(shot))]
+    return [by_id(doc, str(shot))]
 
 
 def move(doc: dict[str, Any], *, shot: str | None = None, group_id: str | None = None, at: str) -> dict[str, Any]:
@@ -208,7 +208,7 @@ def trim(doc: dict[str, Any], shot: str, *, start: str | None = None, end: str |
     was on the timeline (an NLE's head trim); trimming the end leaves `at`. The group is untouched. ValueError for no length or an
     overlap."""
     out = copy.deepcopy(doc)
-    s = _by_id(out, shot)
+    s = by_id(out, shot)
     if start is not None:
         delta = _t(start) - _t(s["start"])
         s["start"], s["at"] = mediatime.text(_t(start)), mediatime.text(_t(s["at"]) + delta)
@@ -226,7 +226,7 @@ def delete(doc: dict[str, Any], *, shots: Iterable[str] = (), groups: Iterable[s
     for g in groups:
         gone |= set(_group(out, g)["members"])
     for i in gone:
-        _by_id(out, i)
+        by_id(out, i)
     out["shots"] = [s for s in out["shots"] if s["id"] not in gone]
     for g in out["groups"]:
         g["members"] = [m for m in g["members"] if m not in gone]
@@ -250,7 +250,7 @@ def set_audio(
     """A shot's sound: its gain, and the stems it plays in place of its mix (each `{stem, gain_db, mute}`; an empty list is the mix).
     ValueError for a stem name that is not speech, music, sfx, residual or a `speaker:` voice."""
     out = copy.deepcopy(doc)
-    s = _by_id(out, shot)
+    s = by_id(out, shot)
     if gain_db is not None:
         s["gain_db"] = _gain(gain_db)
     if stems is not None:

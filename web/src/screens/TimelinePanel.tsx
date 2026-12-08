@@ -103,17 +103,14 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     queryClient.setQueryData(keys.timeline(project.id), next)
     await queryClient.invalidateQueries({ queryKey: keys.timelineSteps(project.id) })
   }
-  const send = useAsyncAction(
-    async (edit: TimelineEdit) => {
-      await saved(
-        await api.post('/api/projects/{project_id}/timeline/edit', {
-          path: { project_id: project.id },
-          json: { name: 'Group', shots: [], ...edit, base: revision.current },
-        }),
-      )
-    },
-    { onError: () => void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) }) },
-  )
+  const post = async (edit: TimelineEdit) =>
+    saved(
+      await api.post('/api/projects/{project_id}/timeline/edit', {
+        path: { project_id: project.id },
+        json: { name: 'Group', shots: [], ...edit, base: revision.current },
+      }),
+    )
+  const send = useAsyncAction(post, { onError: () => void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) }) })
   const add = useAsyncAction(
     async (source_id: number, kind: 'chapter' | 'scene' | 'shot', index: number) => {
       await saved(
@@ -125,7 +122,6 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     },
     { onError: () => void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) }) },
   )
-  const error = send.error ?? add.error
 
   const byId = useMemo(() => new Map(doc.shots.map(s => [s.id, s])), [doc.shots])
   const onItemChange = (id: string, next: TimelineChange) => {
@@ -135,17 +131,18 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   const onGroupMove = (groupId: string, by: number) => {
     void send.run({ op: 'move', group: groupId, at: text(groupStart(doc, groupId) + by) })
   }
-  const onDelete = (ids: string[]) => {
+  // A group goes with its own edit (the server's delete takes one), the lone shots with another. One action, so a refusal stops
+  // the rest and shows its sentence instead of being cleared by the next request.
+  const remove = useAsyncAction(async (ids: string[]) => {
     const whole = doc.groups.filter(g => g.members.every(m => ids.includes(m))).map(g => g.id)
     const inGroups = new Set(doc.groups.filter(g => whole.includes(g.id)).flatMap(g => g.members))
     const single = ids.filter(i => !inGroups.has(i))
-    // The server's delete takes shots and at most one group per edit: a group goes with its own edit, the rest with another.
-    void (async () => {
-      for (const g of whole) await send.run({ op: 'delete', group: g })
-      if (single.length) await send.run({ op: 'delete', shots: single })
-      setSelected(new Set())
-    })()
-  }
+    for (const g of whole) await post({ op: 'delete', group: g })
+    if (single.length) await post({ op: 'delete', shots: single })
+    setSelected(new Set())
+  })
+  const onDelete = (ids: string[]) => void remove.run(ids)
+  const error = send.error ?? add.error ?? remove.error
   const chosen = [...selected]
   const one = chosen.length === 1 ? byId.get(chosen[0] as string) : undefined
   const chosenGroups = doc.groups.filter(g => g.members.some(m => selected.has(m)))
@@ -240,7 +237,15 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           onApply={(gain_db, stems) => void send.run({ op: 'audio', shots: [one.id], gain_db, stems })}
         />
       )}
-      <History project={project} tl={tl} onRestore={r => void send.run({ op: 'restore', revision: r })} />
+      <History
+        project={project}
+        tl={tl}
+        onRestore={r => {
+          // Shot ids come back as they were, so a chosen shot could be another shot after a later add.
+          setSelected(new Set())
+          void send.run({ op: 'restore', revision: r })
+        }}
+      />
     </div>
   )
 }
@@ -279,7 +284,8 @@ function Sound({
       </Field>
       <DataView
         state={load}
-        isEmpty={d => d.stems.length + d.speaker_tracks.length === 0}
+        // A stem the shot plays that the tape no longer has is still listed (below), so it can be taken off.
+        isEmpty={d => d.stems.length + d.speaker_tracks.length === 0 && Object.keys(chosen).length === 0}
         skeleton={<Skeleton className="h-24 w-full" />}
         empty={
           <EmptyState title="No stems yet">
@@ -290,7 +296,7 @@ function Sound({
         {d => (
           <fieldset className="grid gap-2">
             <legend className="type-label">Play these instead of the mix</legend>
-            {[...d.stems, ...d.speaker_tracks].map(st => {
+            {stemChoices(d.stems, d.speaker_tracks, chosen).map(st => {
               const picked = chosen[st.name]
               return (
                 <div key={st.name} className="flex flex-wrap items-center gap-3">
@@ -327,6 +333,22 @@ function Sound({
       </div>
     </section>
   )
+}
+
+/** The tape's stems, then any the shot plays that the tape does not have now (its files are gone), so those can be taken off. */
+export function stemChoices(
+  stems: readonly { name: string; label: string }[],
+  voices: readonly { name: string; label: string }[],
+  chosen: Readonly<Record<string, DocStem>>,
+): { name: string; label: string }[] {
+  const have = [...stems, ...voices]
+  const names = new Set(have.map(h => h.name))
+  return [
+    ...have,
+    ...Object.keys(chosen)
+      .filter(n => !names.has(n))
+      .map(n => ({ name: n, label: `${stemLabel(n)} (not on the tape now)` })),
+  ]
 }
 
 /** What to add from: one of the project's tapes, and whether to list its chapters, scenes or shots. */

@@ -18,11 +18,11 @@ const end = (d: Doc) => Math.max(0, ...d.shots.map(s => num(s.at) + num(s.end) -
 const head = (steps?: TimelineSteps) => steps?.at(-1)
 const stale = (): Refusal => ({ detail: 'The timeline has changed since you loaded it: reload it and make the edit again.', status: 409 })
 
-export function stateOf(steps?: TimelineSteps): TimelineState {
+export function stateOf(project: number, steps?: TimelineSteps): TimelineState {
   const h = head(steps)
   const doc = h?.doc ?? empty()
   return {
-    project_id: 1,
+    project_id: project,
     revision: h?.id ?? null,
     label: h?.label ?? null,
     duration_seconds: end(doc),
@@ -51,7 +51,7 @@ const save = (steps: TimelineSteps = [], doc: Doc, label: string): TimelineSteps
 
 type AddBody = { base: number | null; source_id: number; kind: 'chapter' | 'scene' | 'shot'; index: number; at?: string | null }
 
-/** Adds a chapter or scene of the fixture tape as a group, a shot alone. */
+/** Adds a chapter or scene of the fixture tape as a group of its shots (as the server expands it), a shot alone. */
 export function addTo(steps: TimelineSteps | undefined, b: AddBody): TimelineSteps | Refusal {
   if ((head(steps)?.id ?? null) !== b.base) return stale()
   const doc = structuredClone(head(steps)?.doc ?? empty())
@@ -60,8 +60,10 @@ export function addTo(steps: TimelineSteps | undefined, b: AddBody): TimelineSte
     b.kind === 'shot'
       ? scenes.flatMap(s => s.cuts).filter(c => c.shot === b.index)
       : b.kind === 'scene'
-        ? scenes.filter(s => s.index === b.index)
-        : (tapeScenes.chapters?.find(c => c.index === b.index)?.scenes ?? []).flatMap(i => scenes.filter(s => s.index === i))
+        ? scenes.filter(s => s.index === b.index).flatMap(s => s.cuts)
+        : (tapeScenes.chapters?.find(c => c.index === b.index)?.scenes ?? []).flatMap(i =>
+            scenes.filter(s => s.index === i).flatMap(s => s.cuts),
+          )
   if (!found.length) return { detail: `This tape has no ${b.kind} ${b.index}.`, status: 404 }
   let at = b.at ? num(b.at) : end(doc)
   const ids: string[] = []

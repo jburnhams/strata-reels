@@ -419,7 +419,7 @@ export const handlers = [
   // src/app/timelines.py: a project's one timeline, saved as a revision per edit; an edit on an older revision is a 409.
   http.get(at(paths.timeline), ({ params }) => {
     const p = projectOf(params.id)
-    return p ? HttpResponse.json(stateOf(mock.timelines[p.id])) : noProject(params.id)
+    return p ? HttpResponse.json(stateOf(p.id, mock.timelines[p.id])) : noProject(params.id)
   }),
   http.get(at(paths.timelineSteps), ({ params }) => {
     const p = projectOf(params.id)
@@ -429,9 +429,9 @@ export const handlers = [
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)
     const made = addTo(mock.timelines[p.id], (await request.json()) as Parameters<typeof addTo>[1])
-    if ('detail' in made) return HttpResponse.json(made, { status: 409 })
+    if ('detail' in made) return HttpResponse.json(made, { status: made.status })
     mock.timelines[p.id] = made
-    return HttpResponse.json(stateOf(made), { status: 201 })
+    return HttpResponse.json(stateOf(p.id, made), { status: 201 })
   }),
   http.post(at(paths.timelineEdit), async ({ params, request }) => {
     const p = projectOf(params.id)
@@ -440,7 +440,7 @@ export const handlers = [
     const made = editTo(mock.timelines[p.id], body)
     if ('detail' in made) return HttpResponse.json(made, { status: made.status })
     mock.timelines[p.id] = made
-    return HttpResponse.json(stateOf(made))
+    return HttpResponse.json(stateOf(p.id, made))
   }),
   // src/app/people.py project_people: each member tape's named people, added up by identity; a tape whose faces are not
   // stored yet (its people say they are waiting) is listed, not counted.

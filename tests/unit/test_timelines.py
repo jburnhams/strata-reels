@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from strata_python.tasks import Conflict
 
 from app import chapters, describe, jobs, projects, scenes, shots, sources, speech, timelines
+from app.models import Source
 
 
 @pytest.fixture
@@ -182,3 +183,20 @@ def test_going_back_to_a_saved_state_saves_it_again_as_the_newest(client: TestCl
         == 404
     )
     assert client.post(f"{base}/edit", json={"base": back.json()["revision"], "op": "restore"}).status_code == 404
+
+
+def test_a_trim_cannot_reach_past_the_end_of_the_tape(client: TestClient, engine, tmp_path, tape_models):
+    sid, pid = analysed(engine, tmp_path)
+    base = f"/api/projects/{pid}/timeline"
+    added = client.post(f"{base}/add", json={"base": None, "source_id": sid, "kind": "shot", "index": 0}).json()
+    shot = added["doc"]["shots"][0]["id"]
+    with Session(engine) as s:
+        length = s.get(Source, sid).duration
+    assert length
+    too_far = client.post(
+        f"{base}/edit", json={"base": added["revision"], "op": "trim", "shots": [shot], "end": str(length + 5)}
+    )
+    assert too_far.status_code == 400
+    assert "long" in too_far.json()["detail"]
+    ok = client.post(f"{base}/edit", json={"base": added["revision"], "op": "trim", "shots": [shot], "end": "1"})
+    assert ok.status_code == 200
