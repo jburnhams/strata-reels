@@ -21,6 +21,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `web/stories/project.stories.tsx`: stories `TimelineTab` and `TimelineEdited`; `web/strata-visual.config.ts`: the `project-timeline` route.
 - `package.json`, `package-lock.json`: strata-react `^2.3.9` (was `^2.3.5`; no new dependency).
 - Not done: stem sub-lanes (stage 3), render of a timeline, redo, a fitted initial zoom, waveforms on shots (strata-react#493), a live_app test of the timeline routes.
+## 2026-12-08, filters
+
+**Timeline: effects as filter items (stage 1 of filters, no UI, no render yet; branch `claude/project-thread-rqkwth`).** Jonathan asked for effects (VHS, focus pull) to fit the timeline: filters are draggable items with a start and end, with no exclusion rules. Design in `docs/overview.md` §6d.
+- `src/app/timeline_doc.py`: `filters[]` in the document; `add_filter`, `move_filter`, `trim_filter`, `set_filter`, `attach_filter`, `delete_filters`; `check` validates them; a filter attached to a shot follows its move and head trim and is deleted with it.
+- `src/app/timelines.py`: `edit` handles the `filter_*` ops; settings are validated by `strata_python.effects` (needs strata-python 0.5.11, the pin and `uv.lock` are bumped).
+- `src/app/server/app.py`, `web/openapi.json`, `web/src/api.generated.ts`: the new ops and fields on `TimelineEditIn`.
+- `tests/unit/test_timeline_doc.py`, `tests/unit/test_timelines.py`: filter edits, following, validation, the route.
+- Not done: render of filters (gap filling, `Output.effects`), preview windows, the event lane and settings form in strata-react.
 
 ## 2026-12-08, later
 

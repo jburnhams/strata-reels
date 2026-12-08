@@ -3293,10 +3293,22 @@ export interface components {
             base?: number | null;
             /** End */
             end?: string | null;
+            /** Filter */
+            filter?: string | null;
+            /** Filters */
+            filters?: string[] | null;
             /** Gain Db */
             gain_db?: number | null;
             /** Group */
             group?: string | null;
+            /** Kind */
+            kind?: string | null;
+            /** Label */
+            label?: string | null;
+            /** Lane */
+            lane?: number | null;
+            /** Length */
+            length?: string | null;
             /**
              * Name
              * @default Group
@@ -3306,9 +3318,15 @@ export interface components {
              * Op
              * @enum {string}
              */
-            op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio" | "restore";
+            op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio" | "restore" | "filter_add" | "filter_move" | "filter_trim" | "filter_set" | "filter_attach" | "filter_delete";
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            } | null;
             /** Revision */
             revision?: number | null;
+            /** Seed */
+            seed?: number | null;
             /**
              * Shots
              * @default []

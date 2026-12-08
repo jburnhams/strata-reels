@@ -127,3 +127,118 @@ def test_a_gain_must_be_a_number():
             td.set_audio(doc, a[0], stems=[{"stem": "music", "gain_db": bad}])
     with pytest.raises(ValueError, match="decibels"):
         td.set_audio(doc, a[0], gain_db="3")  # type: ignore[arg-type]
+
+
+# --- filters ---------------------------------------------------------------------------------------------------------------------
+
+
+def with_filter():
+    doc, ids = td.add(td.empty(), 1, [("0", "4"), ("4", "6")], how="scene", name="Beach")
+    doc, f = td.add_filter(
+        doc, "vhs", at="1", length="2", params={"rate": 1.5}, seed=3, lane=1, shot=ids[0], label="Glitchy"
+    )
+    return doc, ids, f
+
+
+def test_filters_are_items_with_a_lane_a_time_and_a_length_and_may_overlap_anything():
+    doc, ids, f = with_filter()
+    item = doc["filters"][0]
+    assert (item["kind"], item["lane"], item["at"], item["length"], item["seed"], item["label"]) == (
+        "vhs",
+        1,
+        "1",
+        "2",
+        3,
+        "Glitchy",
+    )
+    assert item["params"] == {"rate": 1.5}
+    assert item["attach"] == {"shot": ids[0], "offset": "1"}
+    more, g = td.add_filter(
+        doc, "focus", at="0", length="10"
+    )  # free, past the shots' end, over the same time as the first
+    assert [x["id"] for x in more["filters"]] == [f, g]
+    assert more["filters"][1]["attach"] is None
+    assert doc["filters"][0]["params"] == {"rate": 1.5}
+    assert len(doc["filters"]) == 1  # the original is untouched
+    assert td.duration(more) == 6  # filters do not lengthen the timeline
+
+
+def test_an_old_document_without_filters_still_works():
+    old = {"version": 1, "seq": 0, "shots": [], "groups": []}
+    td.check(old)
+    new, _ = td.add_filter(old, "vhs", at="0", length="1")
+    assert len(new["filters"]) == 1
+    assert "filters" not in old
+
+
+def test_a_filter_needs_a_length_a_start_a_lane_and_a_shot_that_exists():
+    doc, _ids, _ = with_filter()
+    with pytest.raises(ValueError, match="needs a length"):
+        td.add_filter(doc, "vhs", at="0", length="0")
+    with pytest.raises(ValueError, match="before the timeline"):
+        td.add_filter(doc, "vhs", at="-1", length="1")
+    with pytest.raises(KeyError, match="no shot s99"):
+        td.add_filter(doc, "vhs", at="0", length="1", shot="s99")
+    with pytest.raises(ValueError, match="lane"):
+        td.add_filter(doc, "vhs", at="0", length="1", lane=-1)
+    bad = {**doc, "filters": [{**doc["filters"][0], "attach": {"shot": "s99", "offset": "0"}}]}
+    with pytest.raises(ValueError, match="not on the timeline"):
+        td.check(bad)
+
+
+def test_an_attached_filter_moves_with_its_shot_or_group_and_a_free_one_stays():
+    doc, ids, f = with_filter()
+    doc, free = td.add_filter(doc, "focus", at="5", length="1")
+    moved = td.move(doc, shot=ids[0], at="10")
+    assert {x["id"]: x["at"] for x in moved["filters"]} == {f: "11", free: "5"}
+    assert moved["filters"][0]["attach"]["offset"] == "1"  # the same distance from its shot's start
+    group = td.move(doc, group_id=doc["groups"][0]["id"], at="20")
+    assert {x["id"]: x["at"] for x in group["filters"]} == {f: "21", free: "5"}
+    head = td.trim(doc, ids[0], start="1")  # a head trim moves the shot's `at` by 1, and the filter with it
+    assert head["shots"][0]["at"] == "1"
+    assert head["filters"][0]["at"] == "2"
+    assert head["filters"][0]["attach"]["offset"] == "1"
+    tail = td.trim(doc, ids[0], end="3")  # a tail trim moves nothing
+    assert tail["filters"][0]["at"] == "1"
+
+
+def test_deleting_a_shot_takes_its_filters_and_leaves_the_others():
+    doc, ids, f = with_filter()
+    doc, free = td.add_filter(doc, "focus", at="5", length="1")
+    after = td.delete(doc, shots=[ids[0]])
+    assert [x["id"] for x in after["filters"]] == [free]
+    assert [x["id"] for x in td.delete(doc, shots=[ids[1]])["filters"]] == [f, free]
+    assert [x["id"] for x in td.delete(doc, groups=[doc["groups"][0]["id"]])["filters"]] == [free]
+
+
+def test_a_filter_is_moved_trimmed_set_attached_and_deleted():
+    doc, ids, f = with_filter()
+    moved = td.move_filter(doc, f, at="2", lane=0)
+    assert (moved["filters"][0]["at"], moved["filters"][0]["lane"], moved["filters"][0]["attach"]["offset"]) == (
+        "2",
+        0,
+        "2",
+    )
+    head = td.trim_filter(doc, f, at="2")  # the start moves, the end (3) stays
+    assert (head["filters"][0]["at"], head["filters"][0]["length"]) == ("2", "1")
+    assert td.trim_filter(doc, f, length="5")["filters"][0]["length"] == "5"
+    both = td.trim_filter(doc, f, at="0", length="9")
+    assert (both["filters"][0]["at"], both["filters"][0]["length"]) == ("0", "9")
+    with pytest.raises(ValueError, match="no length"):
+        td.trim_filter(doc, f, at="3")  # past its own end
+    changed = td.set_filter(doc, f, params={"rate": 2}, seed=9, label="Other")
+    assert (changed["filters"][0]["params"], changed["filters"][0]["seed"], changed["filters"][0]["label"]) == (
+        {"rate": 2},
+        9,
+        "Other",
+    )
+    free = td.attach_filter(doc, f, None)
+    assert free["filters"][0]["attach"] is None
+    again = td.attach_filter(free, f, ids[1])  # keeps its place, offset from the new shot (which starts at 4)
+    assert again["filters"][0]["at"] == "1"
+    assert again["filters"][0]["attach"] == {"shot": ids[1], "offset": "-3"}
+    assert td.delete_filters(doc, [f])["filters"] == []
+    with pytest.raises(KeyError, match="no filter f99"):
+        td.delete_filters(doc, ["f99"])
+    with pytest.raises(KeyError, match="no filter f99"):
+        td.move_filter(doc, "f99", at="1")
