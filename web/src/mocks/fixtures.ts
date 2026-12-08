@@ -3,12 +3,13 @@
 // each. Dates are fixed, so screenshots do not change from day to day.
 import type { Source, SystemStatus } from '../api'
 
-const pal = { codec: 'ffv1', width: 720, height: 576, rate: '25/1', field_order: 'tt' }
+export const pal = { codec: 'ffv1', width: 720, height: 576, rate: '25/1', field_order: 'tt' }
 
 /** What the server holds in the healthy state: three tape transfers, a phone clip and a file with no picture, newest first, as `GET /api/sources` returns them. */
 export const initialSources: Source[] = [
   {
     id: 5,
+    kind: 'video',
     name: 'christmas-1996.mkv',
     path: '/home/ada/tapes/christmas-1996.mkv',
     size: 41.7e9,
@@ -18,6 +19,7 @@ export const initialSources: Source[] = [
   },
   {
     id: 4,
+    kind: 'video',
     name: 'beach.mp4',
     path: '/home/ada/phone/beach.mp4',
     size: 212e6,
@@ -27,6 +29,7 @@ export const initialSources: Source[] = [
   },
   {
     id: 3,
+    kind: 'audio',
     name: 'interview.wav',
     path: '/home/ada/audio/interview.wav',
     size: 58e6,
@@ -36,6 +39,7 @@ export const initialSources: Source[] = [
   },
   {
     id: 2,
+    kind: 'video',
     name: 'wedding-1994-side-b.mkv',
     path: '/home/ada/tapes/wedding-1994-side-b.mkv',
     size: 30.2e9,
@@ -45,6 +49,7 @@ export const initialSources: Source[] = [
   },
   {
     id: 1,
+    kind: 'video',
     name: 'wedding-1994-side-a.mkv',
     path: '/home/ada/tapes/wedding-1994-side-a.mkv',
     size: 42.9e9,
@@ -57,7 +62,7 @@ export const initialSources: Source[] = [
 /** A new source, as the server describes a file it has just read: what `POST /api/sources` answers. */
 export function readSource(id: number, path: string): Source {
   const name = path.split('/').pop() ?? path
-  return { id, name, path, size: 8.1e9, duration: 2_710, video: pal, added: '2026-11-09T09:30:00Z' }
+  return { id, name, kind: 'video', path, size: 8.1e9, duration: 2_710, video: pal, added: '2026-11-09T09:30:00Z' }
 }
 
 export const GB = 1e9

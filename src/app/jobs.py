@@ -49,6 +49,7 @@ Stages (each finds its result stored, and makes nothing, when the same request r
 
 Restoration (strata-models' `video-enhance`) comes later in the pipeline, from the raw source."""
 
+import functools
 import logging
 import os
 import re
@@ -66,7 +67,7 @@ from strata_python.tasks.queue import Handler, Job, Queue, Worker
 from strata_python.workflow import Context, Pipeline, gate, request_key, step
 from strata_python.workflow.store import DbStore, enqueue
 
-from app import chapters, colour, db, derived, describe, people, scenes, shots, songs, speakers, speech, stems
+from app import chapters, colour, db, derived, describe, people, scenes, shots, songs, sources, speakers, speech, stems
 from app.models import JOBS, STAGES, Result, Source
 
 log = logging.getLogger(__name__)
@@ -154,12 +155,36 @@ def _hash(ctx: Context) -> dict[str, Any]:
     return {"sha256": digest}
 
 
+def _video_only(stage: Callable[[Context], dict[str, Any]]) -> Callable[[Context], dict[str, Any]]:
+    """A stage that reads pictures over time: a sound or a still is not worked on by it, and the stage says so. Its answer
+    has no result, as a stage with no sound has none, so the stages after it skip the same way."""
+
+    @functools.wraps(stage)
+    def run(ctx: Context) -> dict[str, Any]:
+        with Session(_records()) as s:
+            kind = sources.kind(_source(s, ctx))
+        if kind != "video":
+            return {"result": None, "skipped": f"a {kind}, not a video"}
+        return stage(ctx)
+
+    return run
+
+
+def _not_video(ctx: Context) -> bool:
+    """A gate's policy for a source with no pictures to check: there is nothing for a person to decide."""
+    with Session(_records()) as s:
+        return sources.kind(_source(s, ctx)) != "video"
+
+
 def _asset(kind: str) -> Callable[[Context], dict[str, Any]]:
     def make(ctx: Context) -> dict[str, Any]:
         with Session(_records(), expire_on_commit=False) as s:
             source = _source(s, ctx)
             if kind not in derived.wanted(source):
-                return {"result": None, "skipped": "no sound"}
+                return {
+                    "result": None,
+                    "skipped": "no sound" if kind == "peaks" else f"a {sources.kind(source)}, not a video",
+                }
             _same_footage(source.path, source.fingerprint)
             r, new = derived.make(s, source, kind, job_id=ctx.app.job_id)
             return _found(ctx, r, new, file=r.file)
@@ -219,7 +244,8 @@ def _store_faces(ctx: Context) -> dict[str, Any]:
 def _all_named(ctx: Context) -> bool:
     """The `name_people` gate's policy: approved once no track of the tape is left for the person to decide."""
     with Session(_records()) as s:
-        return not people.is_open(s, _source(s, ctx))
+        source = _source(s, ctx)
+        return sources.kind(source) != "video" or not people.is_open(s, source)
 
 
 def _cast(ctx: Context) -> dict[str, Any]:
@@ -289,21 +315,21 @@ TAPE = Pipeline(
         step("proxy", _asset("proxy"), needs=("hash",), version=_recipe("proxy"), resources=("disk",), label="Make a browser copy"),
         step("thumbnails", _asset("thumbnails"), needs=("hash",), version=_recipe("thumbnails"), resources=("disk",), label="Make thumbnails"),
         step("peaks", _asset("peaks"), needs=("hash",), version=_recipe("peaks"), resources=("disk",), label="Draw the sound"),
-        step("shots", _shots, needs=("hash",), version=_version(shots.ASK, str(shots.BLACK_SHARE)), label="Find the shots"),
-        step("keyframes", _keyframes, needs=("shots",), version=_version(shots.KEYFRAMES), resources=("disk",), label="Take pictures of each shot"),
-        step("scenes", _scenes, needs=("shots", "keyframes"), keys=("scene_marks",), version=scenes.VERSION, label="Group the shots into scenes"),
-        step("colour", _colour, needs=("keyframes",), version=colour.VERSION, label="Work out each shot's colour fix"),
-        step("faces", _faces, needs=("keyframes",), version=_version(describe.FACE_FIELDS), label="Find the faces"),
-        step("face_tracks", _face_tracks, needs=("shots",), version=_version(people.ASK), resources=("disk",), label="Follow the faces"),
-        step("store_faces", _store_faces, needs=("face_tracks",), version=_version(people.TAG), label="Keep the faces"),
+        step("shots", _video_only(_shots), needs=("hash",), version=_version(shots.ASK, str(shots.BLACK_SHARE)), label="Find the shots"),
+        step("keyframes", _video_only(_keyframes), needs=("shots",), version=_version(shots.KEYFRAMES), resources=("disk",), label="Take pictures of each shot"),
+        step("scenes", _video_only(_scenes), needs=("shots", "keyframes"), keys=("scene_marks",), version=scenes.VERSION, label="Group the shots into scenes"),
+        step("colour", _video_only(_colour), needs=("keyframes",), version=colour.VERSION, label="Work out each shot's colour fix"),
+        step("faces", _video_only(_faces), needs=("keyframes",), version=_version(describe.FACE_FIELDS), label="Find the faces"),
+        step("face_tracks", _video_only(_face_tracks), needs=("shots",), version=_version(people.ASK), resources=("disk",), label="Follow the faces"),
+        step("store_faces", _video_only(_store_faces), needs=("face_tracks",), version=_version(people.TAG), label="Keep the faces"),
         gate("name_people", needs=("store_faces",), auto=_all_named, label="Name the people"),
-        step("cast", _cast, needs=("name_people", "scenes", "keyframes"), keys=("face_said",), version=people.VERSION, label="Find who is in each scene"),
+        step("cast", _video_only(_cast), needs=("name_people", "scenes", "keyframes"), keys=("face_said",), version=people.VERSION, label="Find who is in each scene"),
         step("transcript", _transcript, needs=("hash",), version=_version(speech.PARAMETERS), label="Write down what is said"),
         step("speakers", _speakers, needs=("hash",), version=_version(speakers.PARAMETERS), label="Tell the voices apart"),
-        step("describe", _describe, needs=("scenes", "transcript", "cast"), version=_version(describe.PRESET, describe.FRAMES, speech.SAID_CHARS), label="Describe the scenes"),
-        step("chapters", _chapters, needs=("scenes", "describe"), keys=("chapter_marks",), version=_version(chapters.VERSION, chapters.PARAMETERS), label="Group the scenes into chapters"),
-        step("name_chapters", _name_chapters, needs=("chapters",), version=_version(chapters.NAME_PRESET, chapters.NAME_VERSION, chapters.NAMED_SCENES, chapters.SAID_CHARS), label="Name the chapters"),
-        gate("check_chapters", needs=("name_chapters",), label="Check the chapters"),
+        step("describe", _video_only(_describe), needs=("scenes", "transcript", "cast"), version=_version(describe.PRESET, describe.FRAMES, speech.SAID_CHARS), label="Describe the scenes"),
+        step("chapters", _video_only(_chapters), needs=("scenes", "describe"), keys=("chapter_marks",), version=_version(chapters.VERSION, chapters.PARAMETERS), label="Group the scenes into chapters"),
+        step("name_chapters", _video_only(_name_chapters), needs=("chapters",), version=_version(chapters.NAME_PRESET, chapters.NAME_VERSION, chapters.NAMED_SCENES, chapters.SAID_CHARS), label="Name the chapters"),
+        gate("check_chapters", needs=("name_chapters",), auto=_not_video, label="Check the chapters"),
     ],
 )  # fmt: skip
 

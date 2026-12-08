@@ -22,7 +22,7 @@ import type {
   Stems,
   WorkflowRun,
 } from '../api'
-import { initialSources, systemModelsDown as modelsDown, systemNearlyFull as nearlyFull, readSource, systemStatus } from './fixtures'
+import { initialSources, systemModelsDown as modelsDown, systemNearlyFull as nearlyFull, pal, readSource, systemStatus } from './fixtures'
 import { clipsOf, initialReels, initialRenders, listed, renderOf, revisionOf } from './reels'
 import { shown, speakersWaiting, tapeSpeakersDraft, tapeSpeakersMarked, tapeSpeakersOne } from './speakers'
 import {
@@ -206,6 +206,7 @@ export const paths = {
   projects: '/api/projects',
   project: '/api/projects/:id',
   projectSources: '/api/projects/:id/sources',
+  projectUploads: '/api/projects/:id/uploads',
   projectPeople: '/api/projects/:id/people',
   projectSongs: '/api/projects/:id/songs',
   looks: '/api/looks',
@@ -472,6 +473,36 @@ export const handlers = [
     if (!p.sourceIds.includes(id)) return notFound(`${sourceOf(id)?.name ?? id} is not in the project ${p.name}`)
     p.sourceIds = p.sourceIds.filter(x => x !== id)
     return HttpResponse.json(projectOut(p))
+  }),
+  // As the upload route does: the file's kind comes from its extension here (the server asks ffprobe), a name the app does not take is
+  // refused with its sentence, a name already held is that source again with 200, and anything else is kept with 201.
+  http.put(at(paths.projectUploads), ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const name = new URL(request.url).searchParams.get('name') ?? ''
+    const kind = /\.(wav|mp3|flac|m4a)$/i.test(name)
+      ? 'audio'
+      : /\.(jpe?g|png|webp)$/i.test(name)
+        ? 'image'
+        : /\.(mp4|mkv|mov)$/i.test(name)
+          ? 'video'
+          : null
+    if (kind === null)
+      return refused(`${name} is not a video, sound or picture file this takes (video, audio or still images such as .mp4, .wav, .jpg)`)
+    const known = mock.sources.find(s => s.name === name)
+    if (known) {
+      if (!p.sourceIds.includes(known.id)) p.sourceIds.push(known.id)
+      return HttpResponse.json(known)
+    }
+    const entry: Source = {
+      ...readSource(Math.max(0, ...mock.sources.map(s => s.id)) + 1, `/home/ada/.reels/projects/${p.id}/uploads/${name}`),
+      kind,
+      video: kind === 'audio' ? null : pal,
+      duration: kind === 'image' ? null : 61.5,
+    }
+    mock.sources = [entry, ...mock.sources]
+    p.sourceIds.push(entry.id)
+    return HttpResponse.json(entry, { status: 201 })
   }),
   // As sources.add does: a path under /missing/ is a file that is not there; a path already held is
   // the same record again with 200; anything else is read and kept with 201.
@@ -1063,6 +1094,15 @@ export const projectsEmpty = http.get(at(paths.projects), () => HttpResponse.jso
 export const projectError = http.get(at(paths.project), down)
 export const projectsError = http.get(at(paths.projects), down)
 export const addFails = http.post(at(paths.sources), down)
+/** The server reads the named file and finds it is not footage. */
+export const uploadRefused = (name: string) =>
+  http.put(at(paths.projectUploads), ({ request }) =>
+    new URL(request.url).searchParams.get('name') === name
+      ? refused(`${name} is not footage ffprobe can read: Invalid data found when processing input`)
+      : undefined,
+  )
+/** Sending a file fails: the server cannot answer. */
+export const uploadFails = http.put(at(paths.projectUploads), down)
 
 export const systemLoading = http.get(at(paths.system), () => delay('infinite'))
 export const systemError = http.get(at(paths.system), down)

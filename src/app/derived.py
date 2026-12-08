@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from strata_python import derive, files, media, mediatime
 from strata_python.tasks import report_progress
 
-from app import results, settings
+from app import results, settings, sources
 from app.models import Result, Source
 
 KINDS = ("proxy", "thumbnails", "peaks")
@@ -43,9 +43,11 @@ def parameters(kind: str) -> dict[str, Any]:
 
 
 def wanted(source: Source) -> list[str]:
-    """The kinds a source gets: peaks only where there is sound."""
-    has_audio = media.Probe.from_json(source.path, source.probe).audio is not None
-    return [k for k in KINDS if k != "peaks" or has_audio]
+    """The kinds a source gets: peaks only where there is sound, and the browser copy and thumbnails only for a video (a sound has
+    no picture to make them from, and a still is shown as it is)."""
+    info = media.Probe.from_json(source.path, source.probe)
+    video = sources.kind_of(info) == "video"
+    return [k for k in KINDS if (k == "peaks" and info.audio is not None) or (k != "peaks" and video)]
 
 
 def folder(key: str) -> str:

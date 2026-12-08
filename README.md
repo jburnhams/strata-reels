@@ -11,7 +11,7 @@ The web app is meant to be read as well as run: each screen in `web/src/screens/
 ```bash
 uv sync                              # creates .venv from uv.lock (install uv: https://docs.astral.sh/uv/)
 uv run app doctor                         # check the environment
-uv run app add /path/to/tape.mkv          # read a file with ffprobe and keep it as a source (~/.reels/reels.db)
+uv run app add /path/to/tape.mkv          # read a file (video, sound or picture) with ffprobe and keep it as a source (~/.reels/reels.db); the web app can also upload files into a project
 uv run app sources                        # the sources kept so far, with their content hash once it is read
 uv run app jobs                           # the job queue: one job per tape, which runs its pipeline's stages in turn
 uv run app work                           # run the queued jobs here until none is left, and print each tape's stages (the server runs them while it is up)

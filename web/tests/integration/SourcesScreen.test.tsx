@@ -1,6 +1,9 @@
+import { cleanup } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { delay, HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vitest'
-import { addFails, projectError } from '../../src/mocks/handlers'
+import { initialSources } from '../../src/mocks/fixtures'
+import { addFails, projectError, uploadFails, uploadRefused } from '../../src/mocks/handlers'
 import { tapeRunDone } from '../../src/mocks/tape'
 import { openApp, screen, waitFor, within } from '../utils/render'
 import { mock, server } from '../utils/server'
@@ -14,7 +17,7 @@ describe('A project’s sources', () => {
     expect(rows[0]).toHaveTextContent('christmas-1996.mkv')
     expect(rows[0]).toHaveTextContent('3:00:12')
     expect(rows[0]).toHaveTextContent(/720\s×\s576, 25\sfps, interlaced/)
-    expect(within(table).getByRole('row', { name: /interview\.wav/ })).toHaveTextContent('No video')
+    expect(within(table).getByRole('row', { name: /interview\.wav/ })).toHaveTextContent(/Sound\s*None/)
     expect(
       await screen.findByText(/^5\ssources running 8:37:23 in all; 1\stape to check, 1 stopped at a failed step, 1 analysing\.$/),
     ).toBeInTheDocument()
@@ -109,7 +112,7 @@ describe('A project’s sources', () => {
     const { user } = openApp('/projects/1')
     const field = await screen.findByRole('textbox', { name: 'Add footage' })
     await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(field).toHaveAccessibleDescription(/Enter the path of a video file/)
+    expect(field).toHaveAccessibleDescription(/Enter the path of a media file/)
     expect(field).toBeInvalid()
     await user.type(field, '/missing/tape.mkv')
     expect(field).not.toBeInvalid()
@@ -138,5 +141,89 @@ describe('A project’s sources', () => {
     server.use(projectError)
     openApp('/projects/1')
     expect(await screen.findByRole('alert')).toHaveTextContent('The server could not answer (503)')
+  })
+})
+
+describe('Sending footage to a project', () => {
+  const dropped = (...files: File[]) => files
+
+  const choose = async (files: File | File[]) => {
+    const { user } = openApp('/projects/1')
+    const picker = await screen.findByRole('button', { name: 'Choose files' })
+    const input = picker.parentElement?.querySelector('input[type="file"]') as HTMLInputElement
+    await user.upload(input, files)
+    return { user, sent: within(screen.getByRole('region', { name: 'Send footage' })) }
+  }
+
+  it('saves each chosen file in the project and lists it with its kind, a sound with no picture and a still with no length', async () => {
+    const { sent } = await choose(
+      dropped(
+        new File(['v'], 'tape.mkv', { type: 'video/x-matroska' }),
+        new File(['s'], 'memo.wav', { type: 'audio/wav' }),
+        new File(['p'], 'photo.jpg', { type: 'image/jpeg' }),
+      ),
+    )
+    await waitFor(() => expect(sent.getAllByText('Added')).toHaveLength(3))
+    const table = await screen.findByRole('grid', { name: /Sources/ })
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(9))
+    expect(within(table).getByRole('row', { name: /memo\.wav/ })).toHaveTextContent(/Sound\s*None/)
+    expect(within(table).getByRole('row', { name: /photo\.jpg/ })).toHaveTextContent(/Picture\s*720\s×\s576\s*\d/)
+    expect(within(table).getByRole('row', { name: /tape\.mkv/ })).toHaveTextContent('Video')
+  })
+
+  it('names a file the server refuses, with its reason, and still sends the rest', async () => {
+    server.use(uploadRefused('broken.mkv'))
+    const { sent } = await choose(dropped(new File(['x'], 'broken.mkv', { type: '' }), new File(['s'], 'memo.wav', { type: 'audio/wav' })))
+    expect(
+      await sent.findByText('broken.mkv is not footage ffprobe can read: Invalid data found when processing input'),
+    ).toBeInTheDocument()
+    expect(await sent.findByText('Added')).toBeInTheDocument()
+  })
+
+  it('says a file could not be sent, with Try again, and sends it again', async () => {
+    server.use(uploadFails)
+    const { user, sent } = await choose(new File(['v'], 'tape.mkv', { type: 'video/x-matroska' }))
+    expect(await sent.findByText('Failed')).toBeInTheDocument()
+    server.resetHandlers()
+    await user.click(sent.getByRole('button', { name: /Try again/ }))
+    expect(await sent.findByText('Added')).toBeInTheDocument()
+  })
+
+  it('says so when the connection drops or something other than the app answers, and stops sending when the page is left', async () => {
+    server.use(http.put('*/api/projects/1/uploads', () => HttpResponse.error()))
+    const { sent } = await choose(new File(['v'], 'tape.mkv', { type: 'video/x-matroska' }))
+    expect(await sent.findByText('tape.mkv could not be sent: the connection dropped. Try again.')).toBeInTheDocument()
+    server.use(http.put('*/api/projects/1/uploads', () => new HttpResponse('Bad gateway', { status: 502 })))
+    await userEvent.click(sent.getByRole('button', { name: /Try again/ }))
+    expect(await sent.findByText('tape.mkv was not added: the server answered 502. Try again.')).toBeInTheDocument()
+  })
+
+  it('cancels what is on its way and what waits its turn when the page is left', async () => {
+    let asked = 0
+    server.use(
+      http.put('*/api/projects/1/uploads', () => {
+        asked += 1
+        return delay('infinite')
+      }),
+    )
+    await choose(dropped(new File(['a'], 'a.mkv'), new File(['b'], 'b.mkv')))
+    await waitFor(() => expect(asked).toBe(1))
+    cleanup()
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(asked).toBe(1) // the second never starts
+  })
+
+  it('sends files one after another, and meters the one on its way', async () => {
+    const order: string[] = []
+    server.use(
+      http.put('*/api/projects/1/uploads', async ({ request }) => {
+        order.push(new URL(request.url).searchParams.get('name') ?? '')
+        await delay(50)
+        return HttpResponse.json({ ...initialSources[0], name: 'x' }, { status: 201 })
+      }),
+    )
+    const { sent } = await choose(dropped(new File(['a'], 'a.mkv'), new File(['b'], 'b.mkv')))
+    await waitFor(() => expect(sent.getAllByText('Added')).toHaveLength(2))
+    expect(order).toEqual(['a.mkv', 'b.mkv'])
   })
 })

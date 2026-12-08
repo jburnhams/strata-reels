@@ -8,7 +8,7 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-from probes import TAPE, answer
+from probes import AUDIO, STILL, TAPE, answer
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 from strata_python import media
@@ -308,3 +308,43 @@ def test_a_colour_stage_that_fails_does_not_hold_up_the_rest_of_the_tape(engine:
     assert states["colour"] != "done"
     assert states["describe"] == "done"
     assert states["chapters"] == "done"
+
+
+def add_kind(engine: Engine, tmp_path, name: str, raw: dict) -> Source:
+    f = tmp_path / name
+    f.write_bytes(name.encode() * 1000)
+    with Session(engine, expire_on_commit=False) as s:
+        source, _ = sources.add(s, str(f), probe=answer(raw))
+    return source
+
+
+def skipped(source: Source) -> list[str]:
+    records = jobs.store().load(jobs.subject_of(source))
+    return sorted(n for n, r in records.items() if isinstance(r.data, dict) and r.data.get("skipped"))
+
+
+def test_a_sound_runs_only_the_stages_that_read_sound(engine: Engine, tmp_path, tape_models):
+    """No picture to cut, so no shots, scenes, faces or chapters; its peaks, speech and voices are made. Nothing waits for a person."""
+    source = add_kind(engine, tmp_path, "memo.wav", AUDIO)
+    q = jobs.queue(engine)
+    jobs.ingest_later(q, source)
+    (done,) = jobs.work(q)
+    assert done.state == "done"
+    assert done.result["state"] == "done"  # even the chapters check holds nothing back: there are no chapters
+    reads_sound = {"hash", "peaks", "transcript", "speakers"}
+    gates = {"name_people", "check_chapters"}  # approved by their policies, not skipped
+    assert skipped(source) == sorted(set(STAGES) - reads_sound - gates)
+    assert jobs.checked(jobs.store(), source)
+
+
+def test_a_still_is_hashed_and_nothing_else_runs_on_it(engine: Engine, tmp_path, tape_models):
+    source = add_kind(engine, tmp_path, "photo.png", STILL)
+    q = jobs.queue(engine)
+    jobs.ingest_later(q, source)
+    (done,) = jobs.work(q)
+    assert done.state == "done"
+    assert done.result["state"] == "done"
+    assert "hash" not in skipped(source)
+    assert sorted(skipped(source)) == sorted(s for s in STAGES if s not in ("hash", "name_people", "check_chapters"))
+    assert sha256_of(engine, source.id) is not None
+    assert tape_models.jobs == []  # strata-models was never asked
