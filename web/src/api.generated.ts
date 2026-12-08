@@ -3165,7 +3165,7 @@ export interface components {
         };
         /**
          * StepOut
-         * @description One saved state of the timeline.
+         * @description One saved state of the timeline (named apart from reels' `RevisionOut`: the API schema names must be unique).
          */
         StepOut: {
             /** Author */
