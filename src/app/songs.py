@@ -208,7 +208,9 @@ class ProjectSongsOut(ApiModel):
     (clips leave this machine and AudD bills each query), so a tape never asked is named here, not asked for."""
 
     songs: list[ProjectSongOut]
-    not_asked: list[str] = Field(description="tapes whose music stem exists but whose songs were never asked for")
+    not_asked: list[str] = Field(
+        description="tapes whose current music stem has no recognition result: never asked, or split again since"
+    )
     no_music: list[str] = Field(
         description="tapes whose soundtrack is not split yet, so there is no music to ask about"
     )
@@ -221,6 +223,7 @@ def project_songs(db: Session, tapes: Sequence[Source]) -> ProjectSongsOut:
     found: dict[tuple[str, str], ProjectSongOut] = {}
     not_asked: list[str] = []
     no_music: list[str] = []
+    total: dict[tuple[str, str], float] = {}  # full precision; rounded once at the end
     for tape in tapes:
         got = status(db, tape)
         if not got.has_music:
@@ -235,6 +238,8 @@ def project_songs(db: Session, tapes: Sequence[Source]) -> ProjectSongsOut:
             elif kept.url is None:
                 kept.url = s.url
             kept.plays.append(PlayOut(source_id=tape.id, source_name=tape.name, start=s.start, end=s.end))
-            kept.seconds = round(kept.seconds + (s.end - s.start), 1)
+            total[key] = total.get(key, 0.0) + (s.end - s.start)
+    for key, kept in found.items():
+        kept.seconds = round(total[key], 1)
     out = sorted(found.values(), key=lambda p: (-p.seconds, p.title.casefold(), p.artist.casefold()))
     return ProjectSongsOut(songs=out, not_asked=not_asked, no_music=no_music)

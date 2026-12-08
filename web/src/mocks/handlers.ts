@@ -398,6 +398,7 @@ export const handlers = [
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)
     const found = new Map<string, ProjectSongs['songs'][number]>()
+    const exact = new Map<string, number>()
     const notAsked: string[] = []
     const noMusic: string[] = []
     for (const id of p.sourceIds) {
@@ -407,9 +408,11 @@ export const handlers = [
       if (!here.has_music) noMusic.push(tape.name)
       else if (!here.ready) notAsked.push(tape.name)
       for (const s of here.songs) {
-        const key = `${s.title.toLowerCase()}|${s.artist.toLowerCase()}`
+        const key = JSON.stringify([s.title.toLowerCase(), s.artist.toLowerCase()])
         const now = found.get(key) ?? { title: s.title, artist: s.artist, url: s.url ?? null, seconds: 0, plays: [] }
-        now.seconds = Math.round((now.seconds + s.end - s.start) * 10) / 10
+        now.url ??= s.url ?? null
+        exact.set(key, (exact.get(key) ?? 0) + s.end - s.start)
+        now.seconds = Math.round((exact.get(key) ?? 0) * 10) / 10
         now.plays.push({ source_id: id, source_name: tape.name, start: s.start, end: s.end })
         found.set(key, now)
       }

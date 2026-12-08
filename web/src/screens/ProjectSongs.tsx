@@ -40,9 +40,9 @@ export function ProjectSongs({ project }: { project: ProjectDetail }) {
         {found => (
           <ul aria-label="Songs in this project" className="grid gap-4">
             {found.songs.map(s => (
-              <li key={`${s.title}|${s.artist}`} className="min-w-0">
+              <li key={JSON.stringify([s.title, s.artist])} className="min-w-0">
                 <p className="type-body">
-                  {s.url ? <TextLink to={s.url}>{s.title}</TextLink> : s.title} <span className="text-muted-foreground">{s.artist}</span>
+                  {s.url ? <TextLink href={s.url}>{s.title}</TextLink> : s.title} <span className="text-muted-foreground">{s.artist}</span>
                 </p>
                 <p className="type-body-sm tabular-nums text-muted-foreground">{format.runningTime(s.seconds)} in all</p>
                 <ul aria-label={`Where ${s.title} plays`} className="mt-1 grid gap-0.5">

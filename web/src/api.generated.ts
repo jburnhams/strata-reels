@@ -2343,7 +2343,7 @@ export interface components {
             no_music: string[];
             /**
              * Not Asked
-             * @description tapes whose music stem exists but whose songs were never asked for
+             * @description tapes whose current music stem has no recognition result: never asked, or split again since
              */
             not_asked: string[];
             /** Songs */

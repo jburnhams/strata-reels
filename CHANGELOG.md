@@ -5,7 +5,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 ## 2026-12-08
 
 **Projects: songs across tapes (step 4 of 4; branch `claude/project-thread-omq9mc`).** A project shows the songs its tapes' recognition found, merged. It reads results only: sending clips to the recognition service stays a request on each tape, since clips leave the machine and AudD bills per query.
-- `src/app/songs.py`: `project_songs` and its models (`ProjectSongsOut`, `ProjectSongOut`, `PlayOut`): songs merged by title and artist (case ignored), each with every tape and stretch it plays, longest first; `not_asked` names tapes with a music stem never sent, `no_music` tapes not yet split.
+- `src/app/songs.py`: `project_songs` and its models (`ProjectSongsOut`, `ProjectSongOut`, `PlayOut`): songs merged by title and artist (case ignored), each with every tape and stretch it plays, longest first; `not_asked` names tapes whose current music stem has no recognition result (never sent, or split again since), `no_music` tapes not yet split.
 - `src/app/server/app.py`: `GET /api/projects/{id}/songs`. `web/openapi.json` and `web/src/api.generated.ts` regenerated.
 - `web/src/api.ts`, `web/src/screens/ProjectSongs.tsx` (new), `ProjectScreen.tsx`: the `ProjectSongs` type, query key and a Songs tab (`?tab=songs`) linking each play to its tape's Tracks tab. `web/src/mocks/handlers.ts`, `web/stories/project.stories.tsx`, `web/strata-visual.config.ts`: the mock, a story and a route state.
 - `tests/unit/test_songs.py`, `web/tests/integration/ProjectsScreen.test.tsx`, `web/tests/unit/logic.test.ts`: merge, the two lists of tapes, the route, the tab and its words.
