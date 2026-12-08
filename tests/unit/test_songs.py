@@ -13,7 +13,7 @@ from probes import TAPE, answer
 from sqlalchemy.orm import Session
 from strata_python.clients import models as sm
 
-from app import jobs, songs, sources, stems
+from app import jobs, projects, songs, sources, stems
 from app.models import Source
 
 
@@ -25,12 +25,12 @@ def _pcm(path: str, freq: float) -> str:
     return path
 
 
-def _tape(engine, tmp_path) -> int:
-    f = tmp_path / "tape.mkv"
-    f.write_bytes(b"tape" * 500)
+def _tape(engine, tmp_path, name: str = "tape.mkv", sha: str = "ab") -> int:
+    f = tmp_path / name
+    f.write_bytes(b"tape" * 500 + name.encode())
     with Session(engine, expire_on_commit=False) as s:
         src, _ = sources.add(s, str(f), probe=answer(TAPE))
-        src.sha256 = "ab" * 32
+        src.sha256 = sha * 32
         s.commit()
         return src.id
 
@@ -242,3 +242,39 @@ def test_songs_command_says_why_it_cannot_identify(capsys: pytest.CaptureFixture
     sid = _tape(jobs._records(), tmp_path)  # pyright: ignore[reportPrivateUsage]
     assert cli.main(["songs", str(sid), "--identify"]) == 1
     assert "separate audio" in capsys.readouterr().err
+
+
+def test_a_project_merges_its_tapes_songs_and_names_the_tapes_not_asked(db_env, client, tmp_path, monkeypatch):
+    engine = jobs._records()  # pyright: ignore[reportPrivateUsage]
+    ids = [_tape(engine, tmp_path, f"{n}.mkv", sha) for n, sha in (("a", "ab"), ("b", "cd"), ("c", "ef"), ("d", "01"))]
+    with Session(engine, expire_on_commit=False) as s:
+        project = projects.create(s, "Both")
+        tapes = [s.get(Source, i) for i in ids]
+        for t in tapes:
+            assert t is not None
+            projects.add_source(s, project, t)
+        s.commit()
+        a, b, c, d = (t for t in tapes if t is not None)
+        _split(monkeypatch, tmp_path, "x")
+        stems.decompose(s, a)
+        stems.decompose(s, b)
+        stems.decompose(s, d)  # c is never split
+        monkeypatch.setattr(sm, "run_with_provenance", _hits)
+        songs.identify(s, a)
+        songs.identify(s, b)  # d has music but was never asked
+        got = songs.project_songs(s, [a, b, c, d])
+        assert (got.not_asked, got.no_music) == (["d.mkv"], ["c.mkv"])
+        assert [(x.title, x.seconds) for x in got.songs] == [("Happy New Year", 68.0), ("Carol", 24.0)]
+        year = got.songs[0]
+        assert year.url == "https://x/y"
+        assert [(p.source_name, p.start, p.end) for p in year.plays] == [
+            ("a.mkv", 18.0, 42.0),
+            ("a.mkv", 90.0, 100.0),
+            ("b.mkv", 18.0, 42.0),
+            ("b.mkv", 90.0, 100.0),
+        ]
+        pid = project.id
+    body = client.get(f"/api/projects/{pid}/songs").json()
+    assert [x["title"] for x in body["songs"]] == ["Happy New Year", "Carol"]
+    assert client.get("/api/projects/999/songs").status_code == 404
+    assert songs.project_songs(s, []) == songs.ProjectSongsOut(songs=[], not_asked=[], no_music=[])

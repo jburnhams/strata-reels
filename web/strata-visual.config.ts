@@ -45,6 +45,7 @@ export default defineVisualConfig({
       { name: 'projects', path: '/projects' },
       { name: 'project-reels', path: '/projects/1?tab=reels' },
       { name: 'project-people', path: '/projects/1?tab=people' },
+      { name: 'project-songs', path: '/projects/1?tab=songs' },
       { name: 'tape', path: '/projects/1/sources/5' },
       { name: 'reel', path: '/projects/1/reels/1' },
       { name: 'jobs', path: '/jobs' },

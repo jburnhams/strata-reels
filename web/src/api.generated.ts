@@ -277,6 +277,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/songs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Songs */
+        get: operations["get_project_songs_api_projects__project_id__songs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/sources": {
         parameters: {
             query?: never;
@@ -2150,6 +2167,20 @@ export interface components {
             version: number;
         };
         /**
+         * PlayOut
+         * @description One stretch of a song on one tape, in seconds into that tape.
+         */
+        PlayOut: {
+            /** End */
+            end: number;
+            /** Source Id */
+            source_id: number;
+            /** Source Name */
+            source_name: string;
+            /** Start */
+            start: number;
+        };
+        /**
          * Progress
          * @description How far a task has got. `total` None means not known yet; `text` is the line a person reads ("Page 3 of 40").
          */
@@ -2276,6 +2307,47 @@ export interface components {
             tapes: components["schemas"]["PersonOnTape"][];
             /** Tracks */
             tracks: number;
+        };
+        /**
+         * ProjectSongOut
+         * @description A song as the project's Songs tab shows it: every tape and stretch where it plays.
+         */
+        ProjectSongOut: {
+            /** Artist */
+            artist: string;
+            /**
+             * Plays
+             * @description where it plays: the project's tape order, then time
+             */
+            plays: components["schemas"]["PlayOut"][];
+            /**
+             * Seconds
+             * @description how long it plays in all, across the tapes
+             */
+            seconds: number;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string | null;
+        };
+        /**
+         * ProjectSongsOut
+         * @description The songs recognised on a project's tapes, merged by title and artist. Recognition stays a request per tape
+         *     (clips leave this machine and AudD bills each query), so a tape never asked is named here, not asked for.
+         */
+        ProjectSongsOut: {
+            /**
+             * No Music
+             * @description tapes whose soundtrack is not split yet, so there is no music to ask about
+             */
+            no_music: string[];
+            /**
+             * Not Asked
+             * @description tapes whose music stem exists but whose songs were never asked for
+             */
+            not_asked: string[];
+            /** Songs */
+            songs: components["schemas"]["ProjectSongOut"][];
         };
         /** ProjectSourceIn */
         ProjectSourceIn: {
@@ -3648,6 +3720,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectPeople"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_songs_api_projects__project_id__songs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSongsOut"];
                 };
             };
             /** @description Validation Error */

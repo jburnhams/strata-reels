@@ -39,6 +39,36 @@ describe('Projects', () => {
     expect(await screen.findByRole('tab', { name: 'People', selected: true })).toBeInTheDocument()
   })
 
+  it('lists each song once with every tape and stretch it plays, and names the tapes it did not ask', async () => {
+    const asked = { has_music: true, ready: true, identifying: false, model: 'shazamio', queried: 2, music_s: 40, named_music_s: 30 }
+    mock.songs[5] = {
+      ...asked,
+      songs: [{ start: 20, end: 42, title: 'Happy New Year', artist: 'ABBA', url: 'https://example.com/song', backend: 'shazamio' }],
+    }
+    mock.songs[4] = {
+      ...asked,
+      songs: [
+        { start: 100, end: 130, title: 'happy new year', artist: 'Abba', url: null, backend: null },
+        { start: 5, end: 15, title: 'Carol', artist: 'Choir', url: null, backend: null },
+      ],
+    }
+    mock.songs[3] = { ...asked, ready: false, songs: [] } // split, never asked
+    const { user, router } = openApp('/projects/1?tab=songs')
+    const list = await screen.findByRole('list', { name: 'Songs in this project' })
+    expect(within(list).getAllByRole('link', { name: 'Happy New Year' })).toHaveLength(1)
+    expect(within(list).getByRole('list', { name: 'Where Happy New Year plays' }).querySelectorAll('li')).toHaveLength(2)
+    expect(within(list).getByText(/0:52 in all/)).toBeInTheDocument()
+    expect(await screen.findByText(/^2\ssongs; 1\stape not asked yet \(.*\), 2\stapes with no music split out/)).toBeInTheDocument()
+    await user.click(within(within(list).getByRole('list', { name: 'Where Carol plays' })).getByRole('link'))
+    expect(router.state.location.search).toBe('?view=tracks')
+  })
+
+  it('teaches how songs get found when there are none', async () => {
+    openApp('/projects/1?tab=songs')
+    expect(await screen.findByText('No songs found yet')).toBeInTheDocument()
+    expect(await screen.findByText(/^No songs found; 5\stapes with no music split out/)).toBeInTheDocument()
+  })
+
   it('teaches where names come from when nobody is named', async () => {
     mock.projects[0]?.sourceIds.splice(0, mock.projects[0].sourceIds.length, 1)
     openApp('/projects/1?tab=people')

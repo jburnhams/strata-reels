@@ -182,3 +182,59 @@ def status(db: Session, source: Source, *, identifying: bool = False) -> SongsOu
         named_music_s=p.get("named_music_s"),
         songs=[SongOut.model_validate(s) for s in cast("list[Any]", p.get("songs") or [])],
     )
+
+
+class PlayOut(ApiModel):
+    """One stretch of a song on one tape, in seconds into that tape."""
+
+    source_id: int
+    source_name: str
+    start: float
+    end: float
+
+
+class ProjectSongOut(ApiModel):
+    """A song as the project's Songs tab shows it: every tape and stretch where it plays."""
+
+    title: str
+    artist: str
+    url: str | None = None
+    seconds: float = Field(description="how long it plays in all, across the tapes")
+    plays: list[PlayOut] = Field(description="where it plays: the project's tape order, then time")
+
+
+class ProjectSongsOut(ApiModel):
+    """The songs recognised on a project's tapes, merged by title and artist. Recognition stays a request per tape
+    (clips leave this machine and AudD bills each query), so a tape never asked is named here, not asked for."""
+
+    songs: list[ProjectSongOut]
+    not_asked: list[str] = Field(description="tapes whose music stem exists but whose songs were never asked for")
+    no_music: list[str] = Field(
+        description="tapes whose soundtrack is not split yet, so there is no music to ask about"
+    )
+
+
+def project_songs(db: Session, tapes: Sequence[Source]) -> ProjectSongsOut:
+    """Each tape's own songs (`status`), merged across `tapes` by title and artist, ignoring case as `merge` does.
+    A song is listed once with all its stretches; the order is the one heard longest first. Reads only results already
+    kept: nothing here asks the recognition service."""
+    found: dict[tuple[str, str], ProjectSongOut] = {}
+    not_asked: list[str] = []
+    no_music: list[str] = []
+    for tape in tapes:
+        got = status(db, tape)
+        if not got.has_music:
+            no_music.append(tape.name)
+        elif not got.ready:
+            not_asked.append(tape.name)
+        for s in got.songs:
+            key = (s.title.casefold(), s.artist.casefold())
+            kept = found.get(key)
+            if kept is None:
+                kept = found[key] = ProjectSongOut(title=s.title, artist=s.artist, url=s.url, seconds=0.0, plays=[])
+            elif kept.url is None:
+                kept.url = s.url
+            kept.plays.append(PlayOut(source_id=tape.id, source_name=tape.name, start=s.start, end=s.end))
+            kept.seconds = round(kept.seconds + (s.end - s.start), 1)
+    out = sorted(found.values(), key=lambda p: (-p.seconds, p.title.casefold(), p.artist.casefold()))
+    return ProjectSongsOut(songs=out, not_asked=not_asked, no_music=no_music)
