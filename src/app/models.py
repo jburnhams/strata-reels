@@ -240,3 +240,30 @@ class Render(Base):
     manifest: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
     finished: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class Timeline(Base):
+    """A project's one timeline (`timelines`, overview §6d): the handle its revisions hang from, made when it is first edited."""
+
+    __tablename__ = "timelines"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), unique=True)
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
+
+
+class TimelineRevision(Base):
+    """One saved state of a timeline: its whole document (`timeline_doc`), never changed afterwards. A save names the revision it
+    was made on (`base_id`) and succeeds only if that is still the newest, under the timeline's row lock, so two tabs conflict
+    instead of overwriting each other; the newest row is the timeline, the earlier ones are its undo history."""
+
+    __tablename__ = "timeline_revisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    timeline_id: Mapped[int] = mapped_column(ForeignKey("timelines.id"), index=True)
+    base_id: Mapped[int | None] = mapped_column(ForeignKey("timeline_revisions.id"))
+    author: Mapped[str] = mapped_column(String(200))
+    label: Mapped[str] = mapped_column(String(200))  # the step in words: "Added chapter 2 of tape.mkv"
+    doc: Mapped[dict[str, Any]] = mapped_column(JSON)
+    duration: Mapped[str] = mapped_column(String(40))  # exact seconds
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)

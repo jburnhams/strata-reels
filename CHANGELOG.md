@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-08, later
+
+**Timeline: a project's one timeline, as a document of shots and groups (stage 1, no UI; branch `claude/project-thread-u7euly`).** Jonathan asked for projects to become more of an editor, with chapters, scenes and shots all added as shots, grouped by how they were added, regroupable, and audio as a mix plus stems; he decided the timeline is per project. Design in `docs/overview.md` §6d.
+- `src/app/timeline_doc.py` (new): the document and its pure edits (`add`, `group`, `ungroup`, `move`, `trim`, `delete`, `set_audio`, `check`).
+- `src/app/timelines.py` (new): revisions saved by compare-and-swap, `ranges_of` (a chapter, scene or shot as exact ranges), `add`, `edit`.
+- `src/app/models.py`, `migrations/20261208_b1f4d2a6c8e3_timelines.py` (new): `timelines`, `timeline_revisions`.
+- `src/app/server/app.py`: `GET /api/projects/{id}/timeline`, `.../timeline/revisions`, `POST .../timeline/add`, `POST .../timeline/edit`; `web/openapi.json`, `web/src/api.generated.ts` regenerated.
+- `tests/unit/test_timeline_doc.py`, `tests/unit/test_timelines.py` (new).
+- Not done: the editor screen, preview, render of a timeline, stems in the render, putting an auto reel on the timeline. A group component for strata-react's `Timeline` is strata-react#493.
+
 ## 2026-12-08
 
 **Uploads: send video, sound and pictures to a project (branch `claude/project-thread-co1tzi`).** Jonathan asked for an upload box on the project page, beside the path form, taking video, audio and still images, saving them into a directory of the project and ingesting them. Decisions: the body goes as raw bytes (no multipart parser, so no new dependency, and the page can show progress); sound and still pictures become sources of their own kind, and the video-only stages say they are skipped for them (details in `docs/overview.md` §6c).

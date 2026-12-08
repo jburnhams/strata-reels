@@ -1,0 +1,258 @@
+"""The timeline document (overview §6d): what a project's timeline holds, as plain JSON, and the pure edits of it.
+
+Everything on the timeline is a shot: an exact half-open stretch `[start, end)` of one source, placed at `at` on the timeline. A
+group is only a name and a way it was added (`how`: a chapter, a scene, a lone shot, or a person's own grouping) over an
+ordered set of shots; it moves, is selected and is deleted as one, and ungrouping keeps the shots. Audio is per shot: the shot's
+own mixed track (always) and, when asked, its separated stems as sub-tracks (`stems`, each with a gain and a mute); a shot with
+no `stems` plays its mix.
+
+Every edit takes a document and returns a new one (never mutates), so a revision is a value and undo is the one before. Times are
+`mediatime.text` strings (exact rationals), never floats. Nothing here reads the database or a file: `timelines.py` resolves a
+chapter, scene or shot to its ranges and stores the result. v1 has one video lane and no overlap, so `check` refuses a document in
+which two shots share a moment; gaps are allowed (the renderer will fill them, spec §8)."""
+
+import copy
+import itertools
+from collections.abc import Iterable, Sequence
+from fractions import Fraction
+from typing import Any, Literal
+
+from strata_python import mediatime
+
+VERSION = 1
+How = Literal["chapter", "scene", "shot", "manual"]
+HOWS: tuple[str, ...] = ("chapter", "scene", "shot", "manual")
+STEMS = ("speech", "music", "sfx", "residual")  # and `speaker:<id>` for a voice
+
+
+def empty() -> dict[str, Any]:
+    """A timeline with nothing on it."""
+    return {"version": VERSION, "seq": 0, "shots": [], "groups": []}
+
+
+def _t(value: Any) -> Fraction:
+    return mediatime.rational(value)
+
+
+def end_of(doc: dict[str, Any]) -> Fraction:
+    """Where the last shot ends on the timeline (0 for none)."""
+    return max((_t(s["at"]) + _t(s["end"]) - _t(s["start"]) for s in doc["shots"]), default=Fraction(0))
+
+
+def duration(doc: dict[str, Any]) -> Fraction:
+    return end_of(doc)
+
+
+def _new_id(doc: dict[str, Any], prefix: str) -> str:
+    doc["seq"] += 1
+    return f"{prefix}{doc['seq']}"
+
+
+def check(doc: dict[str, Any]) -> None:
+    """ValueError when a shot is empty or backwards, two shots share a moment, a group names a shot that is not there, or a shot is
+    in two groups."""
+    placed: list[tuple[Fraction, Fraction, str]] = []
+    ids: set[str] = set()
+    for s in doc["shots"]:
+        if s["id"] in ids:
+            raise ValueError(f"shot {s['id']} is on the timeline twice")
+        ids.add(s["id"])
+        if _t(s["end"]) <= _t(s["start"]) or _t(s["start"]) < 0:
+            raise ValueError(f"shot {s['id']} has no length: its range is {s['start']} to {s['end']}")
+        if _t(s["at"]) < 0:
+            raise ValueError(f"shot {s['id']} starts before the timeline does")
+        a = _t(s["at"])
+        placed.append((a, a + _t(s["end"]) - _t(s["start"]), s["id"]))
+    placed.sort()
+    for (_, e1, i1), (a2, _, i2) in itertools.pairwise(placed):
+        if a2 < e1:
+            raise ValueError(f"shots {i1} and {i2} would play at the same moment")
+    seen: set[str] = set()
+    for g in doc["groups"]:
+        for m in g["members"]:
+            if m not in ids:
+                raise ValueError(f"group {g['id']} names shot {m}, which is not on the timeline")
+            if m in seen:
+                raise ValueError(f"shot {m} is in two groups")
+            seen.add(m)
+
+
+def _by_id(doc: dict[str, Any], shot: str) -> dict[str, Any]:
+    for s in doc["shots"]:
+        if s["id"] == shot:
+            return s
+    raise KeyError(f"there is no shot {shot} on the timeline")
+
+
+def _group(doc: dict[str, Any], group: str) -> dict[str, Any]:
+    for g in doc["groups"]:
+        if g["id"] == group:
+            return g
+    raise KeyError(f"there is no group {group} on the timeline")
+
+
+def _order(shot: dict[str, Any]) -> tuple[Fraction, str]:
+    return _t(shot["at"]), str(shot["id"])
+
+
+def _tidy(doc: dict[str, Any]) -> None:
+    doc["groups"] = [g for g in doc["groups"] if g["members"]]
+    doc["shots"].sort(key=_order)
+
+
+def add(
+    doc: dict[str, Any],
+    source_id: int,
+    ranges: Sequence[tuple[str, str]],
+    *,
+    how: How,
+    name: str,
+    origin: dict[str, Any] | None = None,
+    at: str | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Put stretches of a source on the timeline, one after another from `at` (the end of the timeline by default), as shots. A
+    chapter, scene or manual `how` makes them one group named `name`; `shot` adds them ungrouped. Returns the new document and the ids
+    of the shots made. ValueError for no ranges or an unknown `how`."""
+    if how not in HOWS:
+        raise ValueError(f"how a shot is added is one of {', '.join(HOWS)}, not {how}")
+    if not ranges:
+        raise ValueError("there is nothing to add: the range is empty")
+    out = copy.deepcopy(doc)
+    cursor = end_of(out) if at is None else _t(at)
+    made: list[str] = []
+    for start, end in ranges:
+        s, e = _t(start), _t(end)
+        if e <= s:
+            raise ValueError(f"a shot needs a length: {start} to {end}")
+        sid = _new_id(out, "s")
+        out["shots"].append(
+            {
+                "id": sid,
+                "source_id": source_id,
+                "start": mediatime.text(s),
+                "end": mediatime.text(e),
+                "at": mediatime.text(cursor),
+                "gain_db": 0.0,
+                "stems": [],
+            }
+        )
+        made.append(sid)
+        cursor += e - s
+    if how != "shot":
+        out["groups"].append(
+            {"id": _new_id(out, "g"), "name": name, "how": how, "origin": origin or {}, "members": made}
+        )
+    _tidy(out)
+    check(out)
+    return out, made
+
+
+def group(doc: dict[str, Any], shots: Iterable[str], name: str) -> tuple[dict[str, Any], str]:
+    """Make a person's own group of shots, taking them out of any group they were in (a group left empty goes). Returns the new
+    document and the group's id."""
+    ids = list(dict.fromkeys(shots))
+    if not ids:
+        raise ValueError("choose at least one shot to group")
+    out = copy.deepcopy(doc)
+    placed = {s["id"]: _t(s["at"]) for s in out["shots"]}
+    for i in ids:
+        _by_id(out, i)
+    for g in out["groups"]:
+        g["members"] = [m for m in g["members"] if m not in ids]
+    gid = _new_id(out, "g")
+    out["groups"].append(
+        {
+            "id": gid,
+            "name": name.strip() or "Group",
+            "how": "manual",
+            "origin": {},
+            "members": sorted(ids, key=placed.__getitem__),
+        }
+    )
+    _tidy(out)
+    return out, gid
+
+
+def ungroup(doc: dict[str, Any], group_id: str) -> dict[str, Any]:
+    """Dissolve a group; its shots stay where they are."""
+    out = copy.deepcopy(doc)
+    _group(out, group_id)
+    out["groups"] = [g for g in out["groups"] if g["id"] != group_id]
+    return out
+
+
+def _members(doc: dict[str, Any], shot: str | None, group_id: str | None) -> list[dict[str, Any]]:
+    if (shot is None) == (group_id is None):
+        raise ValueError("name a shot or a group, one of the two")
+    if group_id is not None:
+        wanted = set(_group(doc, group_id)["members"])
+        return [s for s in doc["shots"] if s["id"] in wanted]
+    return [_by_id(doc, str(shot))]
+
+
+def move(doc: dict[str, Any], *, shot: str | None = None, group_id: str | None = None, at: str) -> dict[str, Any]:
+    """Move a shot, or a whole group keeping its shots' spacing, so the first starts at `at`. ValueError when it would overlap
+    another shot or start before 0."""
+    out = copy.deepcopy(doc)
+    moving = _members(out, shot, group_id)
+    delta = _t(at) - min(_t(s["at"]) for s in moving)
+    for s in moving:
+        s["at"] = mediatime.text(_t(s["at"]) + delta)
+    _tidy(out)
+    check(out)
+    return out
+
+
+def trim(doc: dict[str, Any], shot: str, *, start: str | None = None, end: str | None = None) -> dict[str, Any]:
+    """Change which stretch of the source a shot plays. Trimming the start moves `at` by the same amount, so the end stays where it
+    was on the timeline (an NLE's head trim); trimming the end leaves `at`. The group is untouched. ValueError for no length or an
+    overlap."""
+    out = copy.deepcopy(doc)
+    s = _by_id(out, shot)
+    if start is not None:
+        delta = _t(start) - _t(s["start"])
+        s["start"], s["at"] = mediatime.text(_t(start)), mediatime.text(_t(s["at"]) + delta)
+    if end is not None:
+        s["end"] = mediatime.text(_t(end))
+    _tidy(out)
+    check(out)
+    return out
+
+
+def delete(doc: dict[str, Any], *, shots: Iterable[str] = (), groups: Iterable[str] = ()) -> dict[str, Any]:
+    """Take shots, and every shot of the named groups, off the timeline (the rest stay where they are: no ripple)."""
+    out = copy.deepcopy(doc)
+    gone = set(shots)
+    for g in groups:
+        gone |= set(_group(out, g)["members"])
+    for i in gone:
+        _by_id(out, i)
+    out["shots"] = [s for s in out["shots"] if s["id"] not in gone]
+    for g in out["groups"]:
+        g["members"] = [m for m in g["members"] if m not in gone]
+    _tidy(out)
+    return out
+
+
+def set_audio(
+    doc: dict[str, Any],
+    shot: str,
+    *,
+    gain_db: float | None = None,
+    stems: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """A shot's sound: its gain, and the stems it plays in place of its mix (each `{stem, gain_db, mute}`; an empty list is the mix).
+    ValueError for a stem name that is not speech, music, sfx, residual or a `speaker:` voice."""
+    out = copy.deepcopy(doc)
+    s = _by_id(out, shot)
+    if gain_db is not None:
+        s["gain_db"] = float(gain_db)
+    if stems is not None:
+        for st in stems:
+            if st["stem"] not in STEMS and not str(st["stem"]).startswith("speaker:"):
+                raise ValueError(f"{st['stem']} is not a stem: use {', '.join(STEMS)} or speaker:<voice>")
+        s["stems"] = [
+            {"stem": st["stem"], "gain_db": float(st.get("gain_db", 0.0)), "mute": bool(st.get("mute", False))}
+            for st in stems
+        ]
+    return out

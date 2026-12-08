@@ -88,6 +88,15 @@ Asked by Jonathan, 2026-12-08: a Sources tab with an upload box beside the path 
 - **The pipeline for each kind**: it was built for video, and a stage that reads pictures over time says it is skipped ("a sound, not a video") rather than failing or being left out, so the tape's page and records are the same shape. A video runs everything. A sound runs the hash, peaks, transcript and who speaks when. A still runs the hash only. The two gates approve themselves for either (there are no faces or chapters to check). The browser copy and thumbnails are video only.
 - **Not done**: a still has no preview in the table (no thumbnail stage for pictures), nothing reads a sound's transcript into a reel (reels are cut from scenes, which only video has), faces in a still picture are not looked for, and partial files left by a server stopped mid-upload are not swept (they are dotted `.part` files in the project's uploads folder). Pausing a transfer and resuming after a dropped connection are not built: a failed file is sent again from the start.
 
+## 6d. The project's timeline
+
+Asked by Jonathan, 2026-12-08: make a project more of an editor; **one timeline per project** (not per reel). Design and staged plan: the thread "Turn projects into a timeline editor" (stage 1 is built; the UI is stage 2).
+
+- **Everything is a shot.** The timeline document (`timeline_doc.py`, plain JSON, pure edits that return a new document) holds `shots` (source, exact half-open range, `at` on the timeline, gain, `stems`) and `groups` (name, `how` it was added: `chapter`, `scene`, `shot` or `manual`, its origin, ordered member shots). Adding a chapter or scene makes its shots and one group; adding a shot makes it alone. Ungrouping keeps the shots; grouping takes shots out of any group they were in and makes a `manual` one.
+- **Audio per shot**: the shot's own mix by default; `stems` lists the stems (`speech`, `music`, `sfx`, `residual`, `speaker:<voice>`) played instead, each with gain and mute. The renderer already mixes stems per cut (`renders.py`); wiring the timeline to it is stage 3.
+- **Storage** (`timelines.py`, tables `timelines` and `timeline_revisions`): a project's timeline is made when first edited. Each save is an immutable revision holding the whole document, naming the revision it was made on; it wins only if that is still the newest (row lock, else `Conflict` 409), so the rows are the undo history and two tabs never overwrite each other. Chapters, scenes and shots are copied as exact ranges when added, so regrouping a tape later moves nothing already cut.
+- **v1 limits**: one video lane, no overlap (`check`), gaps allowed (the renderer does not fill them yet), no ripple on delete, a trim can extend past the source's ends (not checked yet), one rate (tapes of different rate are not conformed). Auto reels stay planner proposals; putting one onto the timeline is a later stage.
+
 ## 6b. Colour: the fix and the look
 
 Decided with Jonathan, 2026-12-08 (design: the colour treatment note in the project files). Two layers, in this order on the output: restore, then **fix** (neutralise), then **look**, then grain.

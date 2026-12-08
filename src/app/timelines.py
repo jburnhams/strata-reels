@@ -1,0 +1,235 @@
+"""A project's timeline (overview §6d): its saved revisions, and adding a chapter, scene or shot of any of the project's tapes.
+
+The document and its pure edits are `timeline_doc`; this module stores them. A save names the revision it was made on and wins only
+if that is still the newest (`Conflict`, a 409, otherwise), under the timeline's row lock, so two tabs never overwrite each other.
+Each save is its own immutable row, so the rows are the undo history. Chapters, scenes and shots are read from the tape's results
+as the browser shows them; what they are at the moment of adding is copied onto the timeline as exact ranges, so a later regrouping
+of the tape does not move what is already cut."""
+
+import datetime
+from typing import Any, Literal
+
+from pydantic import Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from strata_python import mediatime
+from strata_python.contracts import ApiModel
+from strata_python.db.writes import lock_row
+from strata_python.tasks import Conflict
+
+from app import chapters, projects, scenes, shots, timeline_doc
+from app.models import Project, Source, Timeline, TimelineRevision
+
+Kind = Literal["chapter", "scene", "shot"]
+
+
+class RevisionOut(ApiModel):
+    """One saved state of the timeline."""
+
+    id: int
+    base_id: int | None
+    author: str
+    label: str
+    duration: str = Field(description="exact seconds (mediatime text)")
+    duration_seconds: float
+    created: datetime.datetime
+
+
+class TimelineOut(ApiModel):
+    """The timeline as the editor loads it: the newest revision's document, or an empty one before the first edit."""
+
+    project_id: int
+    revision: int | None = Field(description="the id to name as `base` when saving; None before the first save")
+    label: str | None
+    duration_seconds: float
+    doc: dict[str, Any]
+
+
+def _utc(t: datetime.datetime) -> datetime.datetime:
+    return t.replace(tzinfo=datetime.UTC) if t.tzinfo is None else t.astimezone(datetime.UTC)
+
+
+def _timeline(db: Session, project: Project) -> Timeline | None:
+    return db.scalars(select(Timeline).where(Timeline.project_id == project.id)).first()
+
+
+def head(db: Session, project: Project) -> TimelineRevision | None:
+    """The newest saved revision, None before the first save."""
+    tl = _timeline(db, project)
+    if tl is None:
+        return None
+    return db.scalars(
+        select(TimelineRevision).where(TimelineRevision.timeline_id == tl.id).order_by(TimelineRevision.id.desc())
+    ).first()
+
+
+def get(db: Session, project: Project) -> TimelineOut:
+    rev = head(db, project)
+    doc = timeline_doc.empty() if rev is None else rev.doc
+    return TimelineOut(
+        project_id=project.id,
+        revision=None if rev is None else rev.id,
+        label=None if rev is None else rev.label,
+        duration_seconds=float(timeline_doc.duration(doc)),
+        doc=doc,
+    )
+
+
+def revisions(db: Session, project: Project) -> list[RevisionOut]:
+    """Every saved state, newest first: the history an undo walks back through."""
+    tl = _timeline(db, project)
+    if tl is None:
+        return []
+    rows = db.scalars(
+        select(TimelineRevision).where(TimelineRevision.timeline_id == tl.id).order_by(TimelineRevision.id.desc())
+    )
+    return [
+        RevisionOut(
+            id=r.id,
+            base_id=r.base_id,
+            author=r.author,
+            label=r.label,
+            duration=r.duration,
+            duration_seconds=float(mediatime.rational(r.duration)),
+            created=_utc(r.created),
+        )
+        for r in rows
+    ]
+
+
+def save(
+    db: Session, project: Project, base: int | None, doc: dict[str, Any], *, label: str, author: str
+) -> TimelineRevision:
+    """Store `doc` as the timeline's next revision if `base` is still the newest (None for the first save). Conflict otherwise, and
+    ValueError for a document that is not valid (`timeline_doc.check`)."""
+    timeline_doc.check(doc)
+    tl = _timeline(db, project)
+    if tl is None:
+        tl = Timeline(project_id=project.id)
+        db.add(tl)
+        db.flush()
+    lock_row(db, Timeline, tl.id)
+    newest = db.scalars(
+        select(TimelineRevision).where(TimelineRevision.timeline_id == tl.id).order_by(TimelineRevision.id.desc())
+    ).first()
+    if (None if newest is None else newest.id) != base:
+        db.rollback()
+        raise Conflict(
+            "The timeline has changed since you loaded it: reload it and make the edit again.",
+            payload={"current": None if newest is None else newest.id},
+        )
+    rev = TimelineRevision(
+        timeline_id=tl.id,
+        base_id=base,
+        author=author,
+        label=label,
+        doc=doc,
+        duration=mediatime.text(timeline_doc.duration(doc)),
+    )
+    db.add(rev)
+    db.commit()
+    return rev
+
+
+def _tape(db: Session, project: Project, source_id: int) -> Source:
+    for s in projects.members(db, project):
+        if s.id == source_id:
+            return s
+    raise KeyError(f"source {source_id} is not in the project")
+
+
+def ranges_of(db: Session, source: Source, kind: Kind, index: int) -> tuple[list[tuple[str, str]], str]:
+    """The shots of chapter, scene or shot number `index` (from 0, as the browser numbers them) as exact `(start, end)` ranges in the
+    tape's time, and a name for what was added. KeyError before the tape's scenes exist or for a number it does not have."""
+    cut, grouped = shots.current(db, source), scenes.current(db, source)
+    if cut is None or grouped is None or grouped.parameters.get("shots") != cut.cache_key:
+        raise KeyError(f"{source.name} has no scenes yet: its shots cannot be added")
+    every: list[dict[str, Any]] = cut.payload["shots"]
+    scene_list: list[dict[str, Any]] = grouped.payload["scenes"]
+
+    def of_scene(i: int) -> list[int]:
+        if not 0 <= i < len(scene_list):
+            raise KeyError(f"{source.name} has no scene {i}")
+        return list(scene_list[i]["shots"])
+
+    if kind == "shot":
+        if not 0 <= index < len(every):
+            raise KeyError(f"{source.name} has no shot {index}")
+        picked, name = [index], f"{source.name}: shot {index + 1}"
+    elif kind == "scene":
+        picked, name = of_scene(index), f"{source.name}: scene {index + 1}"
+    else:
+        made = chapters.current(db, source)
+        if made is None:
+            raise KeyError(f"{source.name} has no chapters yet")
+        listed: list[dict[str, Any]] = made.payload["chapters"]
+        if not 0 <= index < len(listed):
+            raise KeyError(f"{source.name} has no chapter {index}")
+        picked = [k for i in listed[index]["scenes"] for k in of_scene(i)]
+        name = chapters.titles(db, source).get(listed[index]["start"]) or f"{source.name}: chapter {index + 1}"
+    return [(every[k]["start"], every[k]["end"]) for k in picked], name
+
+
+def add(
+    db: Session,
+    project: Project,
+    base: int | None,
+    *,
+    source_id: int,
+    kind: Kind,
+    index: int,
+    at: str | None,
+    author: str,
+) -> TimelineRevision:
+    """Add a chapter, scene or shot of one of the project's tapes to the end of the timeline (or at `at`) and save it. A chapter or
+    scene arrives as one group; a shot arrives alone."""
+    source = _tape(db, project, source_id)
+    found, name = ranges_of(db, source, kind, index)
+    current = head(db, project)
+    doc = timeline_doc.empty() if current is None else current.doc
+    new, _ = timeline_doc.add(
+        doc,
+        source.id,
+        found,
+        how=kind,
+        name=name,
+        origin={"source_id": source.id, "kind": kind, "index": index},
+        at=at,
+    )
+    return save(db, project, base, new, label=f"Added {name}", author=author)
+
+
+def edit(db: Session, project: Project, base: int | None, change: dict[str, Any], *, author: str) -> TimelineRevision:
+    """Apply one edit (`op`: group, ungroup, move, trim, delete or audio, with the fields `server.app.TimelineEditIn` names) to the
+    newest document and save it as a revision whose label says what was done. ValueError for an edit that is missing what it needs."""
+    current = head(db, project)
+    doc = timeline_doc.empty() if current is None else current.doc
+    op, ids = change["op"], list(change["shots"])
+    if op == "group":
+        new, _ = timeline_doc.group(doc, ids, change["name"])
+        label = f"Grouped {len(ids)} shots as {change['name']}"
+    elif op == "ungroup":
+        new, label = timeline_doc.ungroup(doc, _need(change, "group")), "Ungrouped"
+    elif op == "move":
+        one = ids[0] if len(ids) == 1 and change["group"] is None else None
+        new = timeline_doc.move(doc, shot=one, group_id=change["group"], at=_need(change, "at"))
+        label = "Moved a group" if change["group"] else "Moved a shot"
+    elif op == "trim":
+        if len(ids) != 1:
+            raise ValueError("trim one shot at a time: name it in `shots`")
+        new, label = timeline_doc.trim(doc, ids[0], start=change["start"], end=change["end"]), "Trimmed a shot"
+    elif op == "delete":
+        new = timeline_doc.delete(doc, shots=ids, groups=[change["group"]] if change["group"] else [])
+        label = "Deleted from the timeline"
+    else:
+        if len(ids) != 1:
+            raise ValueError("change one shot's sound at a time: name it in `shots`")
+        new = timeline_doc.set_audio(doc, ids[0], gain_db=change["gain_db"], stems=change["stems"])
+        label = "Changed a shot's sound"
+    return save(db, project, base, new, label=label, author=author)
+
+
+def _need(change: dict[str, Any], field: str) -> str:
+    if change.get(field) is None:
+        raise ValueError(f"{change['op']} needs `{field}`")
+    return str(change[field])

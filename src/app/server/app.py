@@ -19,6 +19,12 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
                                       order; PUT {name} renames; POST /api/projects/{id}/sources {source_id} adds a source
                                       (201, or 200 when it was there) and DELETE /api/projects/{id}/sources/{source_id}
                                       takes it out (400 while a reel of the project is cut from it)
+    GET /api/projects/{id}/timeline   the project's one timeline: its newest revision's document (empty before the first edit) and the
+                                      revision to name as `base`; GET .../timeline/revisions lists every saved state, newest first
+    POST /api/projects/{id}/timeline/add {base, source_id, kind: chapter|scene|shot, index, at?}   put a chapter, scene or shot of one
+                                      of the project's tapes on the timeline (a chapter or scene as one group) and save it
+    POST /api/projects/{id}/timeline/edit {base, op, ...}   group, ungroup, move, trim, delete or audio; saved as a new revision
+                                      (409 when `base` is no longer the newest)
     GET /api/sources/{id}             one source (404 when there is none)
     GET /api/sources/{id}/scenes      its scenes with their pictures, speech, descriptions and faces, as far as the
                                       jobs have got (`browse.Scenes`; `waiting` says what for while there are none)
@@ -138,6 +144,7 @@ from app import (
     speech,
     stems,
     system,
+    timelines,
     uploads,
 )
 
@@ -240,6 +247,31 @@ class ReelIn(BaseModel):
     name: str | None = None
 
 
+class TimelineAddIn(BaseModel):
+    """Add a chapter, scene or shot (numbered from 0 as the browser shows them) of one of the project's tapes."""
+
+    base: int | None = None
+    source_id: int
+    kind: Literal["chapter", "scene", "shot"]
+    index: int
+    at: str | None = None
+
+
+class TimelineEditIn(BaseModel):
+    """One edit of the timeline, saved as its own revision. Which fields are read depends on `op`."""
+
+    base: int | None = None
+    op: Literal["group", "ungroup", "move", "trim", "delete", "audio"]
+    shots: list[str] = []
+    group: str | None = None
+    name: str = "Group"
+    at: str | None = None
+    start: str | None = None
+    end: str | None = None
+    gain_db: float | None = None
+    stems: list[dict[str, Any]] | None = None
+
+
 class PlanIn(BaseModel):
     """Plan the reel again: another seed for another version, or another length (which becomes the reel's)."""
 
@@ -335,6 +367,26 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         project = projects.rename(s, projects.get(s, project_id), b.name)
         s.commit()
         return projects.detail(s, project)
+
+    @app.get("/api/projects/{project_id}/timeline")
+    def get_timeline(project_id: int, s: DbSession) -> timelines.TimelineOut:
+        return timelines.get(s, projects.get(s, project_id))
+
+    @app.get("/api/projects/{project_id}/timeline/revisions")
+    def get_timeline_revisions(project_id: int, s: DbSession) -> list[timelines.RevisionOut]:
+        return timelines.revisions(s, projects.get(s, project_id))
+
+    @app.post("/api/projects/{project_id}/timeline/add", status_code=201)
+    def post_timeline_add(project_id: int, b: TimelineAddIn, s: DbSession) -> timelines.TimelineOut:
+        project = projects.get(s, project_id)
+        timelines.add(s, project, b.base, source_id=b.source_id, kind=b.kind, index=b.index, at=b.at, author=WHO)
+        return timelines.get(s, project)
+
+    @app.post("/api/projects/{project_id}/timeline/edit")
+    def post_timeline_edit(project_id: int, b: TimelineEditIn, s: DbSession) -> timelines.TimelineOut:
+        project = projects.get(s, project_id)
+        timelines.edit(s, project, b.base, b.model_dump(exclude={"base"}), author=WHO)
+        return timelines.get(s, project)
 
     @app.get("/api/projects/{project_id}/songs")
     def get_project_songs(project_id: int, s: DbSession) -> songs.ProjectSongsOut:

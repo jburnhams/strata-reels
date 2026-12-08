@@ -1,0 +1,122 @@
+"""A project's timeline (app/timelines.py and its routes): revisions saved by compare-and-swap, and chapters, scenes and shots of its
+tapes added as exact ranges. Over the test's migrated database with a tape analysed by the real jobs (`tape_models` stands in for
+strata-models)."""
+
+import pytest
+from fastapi.testclient import TestClient
+from probes import TAPE, answer
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+from strata_python.tasks import Conflict
+
+from app import chapters, describe, jobs, projects, scenes, shots, sources, speech, timelines
+
+
+@pytest.fixture
+def engine(db_env: str) -> Engine:
+    return jobs._records()  # pyright: ignore[reportPrivateUsage]
+
+
+def analysed(engine: Engine, tmp_path, project_name: str | None = "Holiday") -> tuple[int, int]:
+    f = tmp_path / "tape.mkv"
+    f.write_bytes(b"tape.mkv" * 500)
+    with Session(engine, expire_on_commit=False) as s:
+        source, _ = sources.add(s, str(f), probe=answer(TAPE))
+        project = projects.create(s, project_name or "x")
+        projects.add_source(s, project, source)
+        source.sha256 = (b"tape.mkv".hex() * 64)[:64]
+        s.commit()
+        shots.detect(s, source)
+        shots.keyframes(s, source)
+        scenes.find_scenes(s, source)
+        speech.transcribe(s, source)
+        describe.describe(s, source)
+        chapters.find_chapters(s, source)
+        return source.id, project.id
+
+
+def test_a_timeline_starts_empty_and_each_add_is_a_saved_revision(engine, tmp_path, tape_models):
+    sid, pid = analysed(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        empty = timelines.get(s, project)
+        assert (empty.revision, empty.duration_seconds, empty.doc["shots"]) == (None, 0.0, [])
+        one = timelines.add(s, project, None, source_id=sid, kind="scene", index=0, at=None, author="person")
+        two = timelines.add(s, project, one.id, source_id=sid, kind="chapter", index=0, at=None, author="person")
+        shown = timelines.get(s, project)
+        assert shown.revision == two.id
+        assert str(shown.label).startswith("Added ")
+        assert [g["how"] for g in shown.doc["groups"]] == ["scene", "chapter"]
+        assert shown.doc["groups"][0]["origin"] == {"source_id": sid, "kind": "scene", "index": 0}
+        assert [r.id for r in timelines.revisions(s, project)] == [two.id, one.id]
+        assert two.base_id == one.id
+
+
+def test_a_save_on_an_old_revision_is_a_conflict_and_changes_nothing(engine, tmp_path, tape_models):
+    sid, pid = analysed(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        one = timelines.add(s, project, None, source_id=sid, kind="shot", index=0, at=None, author="a")
+        with pytest.raises(Conflict):
+            timelines.add(s, project, None, source_id=sid, kind="shot", index=0, at="100", author="b")
+        assert timelines.get(s, project).revision == one.id
+        assert len(timelines.revisions(s, project)) == 1
+
+
+def test_adding_names_what_is_missing(engine, tmp_path, tape_models):
+    sid, pid = analysed(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        with pytest.raises(KeyError, match="not in the project"):
+            timelines.add(s, project, None, source_id=sid + 99, kind="scene", index=0, at=None, author="a")
+        for kind in ("shot", "scene", "chapter"):
+            with pytest.raises(KeyError, match="has no"):
+                timelines.add(s, project, None, source_id=sid, kind=kind, index=99, at=None, author="a")  # type: ignore[arg-type]
+
+
+def test_the_routes_add_edit_and_list_and_a_stale_base_is_409(client: TestClient, engine, tmp_path, tape_models):
+    sid, pid = analysed(engine, tmp_path)
+    base = f"/api/projects/{pid}/timeline"
+    assert client.get(base).json()["revision"] is None
+    r = client.post(f"{base}/add", json={"base": None, "source_id": sid, "kind": "scene", "index": 0})
+    assert r.status_code == 201
+    body = r.json()
+    shot_ids = [x["id"] for x in body["doc"]["shots"]]
+    gid = body["doc"]["groups"][0]["id"]
+    ungrouped = client.post(f"{base}/edit", json={"base": body["revision"], "op": "ungroup", "group": gid}).json()
+    assert ungrouped["doc"]["groups"] == []
+    regrouped = client.post(
+        f"{base}/edit", json={"base": ungrouped["revision"], "op": "group", "shots": shot_ids, "name": "Mine"}
+    ).json()
+    assert regrouped["doc"]["groups"][0]["name"] == "Mine"
+    moved = client.post(
+        f"{base}/edit",
+        json={"base": regrouped["revision"], "op": "move", "group": regrouped["doc"]["groups"][0]["id"], "at": "50"},
+    ).json()
+    assert moved["doc"]["shots"][0]["at"] == "50"
+    trimmed = client.post(
+        f"{base}/edit", json={"base": moved["revision"], "op": "trim", "shots": [shot_ids[0]], "end": "1"}
+    ).json()
+    assert trimmed["duration_seconds"] > 0
+    audio = client.post(
+        f"{base}/edit",
+        json={
+            "base": trimmed["revision"],
+            "op": "audio",
+            "shots": [shot_ids[0]],
+            "gain_db": -6,
+            "stems": [{"stem": "speech"}],
+        },
+    ).json()
+    assert audio["doc"]["shots"][0]["stems"][0]["stem"] == "speech"
+    deleted = client.post(
+        f"{base}/edit", json={"base": audio["revision"], "op": "delete", "group": audio["doc"]["groups"][0]["id"]}
+    ).json()
+    assert deleted["doc"]["shots"] == []
+    stale = client.post(f"{base}/add", json={"base": body["revision"], "source_id": sid, "kind": "shot", "index": 0})
+    assert stale.status_code == 409
+    assert len(client.get(f"{base}/revisions").json()) == 7
+    assert client.post(f"{base}/edit", json={"base": deleted["revision"], "op": "ungroup"}).status_code == 400
+    assert client.post(f"{base}/edit", json={"base": deleted["revision"], "op": "trim"}).status_code == 400
+    assert client.post(f"{base}/edit", json={"base": deleted["revision"], "op": "audio"}).status_code == 400
+    assert client.get("/api/projects/999/timeline").status_code == 404
