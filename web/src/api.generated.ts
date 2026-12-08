@@ -328,6 +328,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Timeline */
+        get: operations["get_timeline_api_projects__project_id__timeline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Timeline Add */
+        post: operations["post_timeline_add_api_projects__project_id__timeline_add_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Timeline Edit */
+        post: operations["post_timeline_edit_api_projects__project_id__timeline_edit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Timeline Revisions */
+        get: operations["get_timeline_revisions_api_projects__project_id__timeline_revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/uploads": {
         parameters: {
             query?: never;
@@ -3095,6 +3163,32 @@ export interface components {
              */
             turns_stale: boolean;
         };
+        /**
+         * StepOut
+         * @description One saved state of the timeline (named apart from reels' `RevisionOut`: the API schema names must be unique).
+         */
+        StepOut: {
+            /** Author */
+            author: string;
+            /** Base Id */
+            base_id: number | null;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /**
+             * Duration
+             * @description exact seconds (mediatime text)
+             */
+            duration: string;
+            /** Duration Seconds */
+            duration_seconds: number;
+            /** Id */
+            id: number;
+            /** Label */
+            label: string;
+        };
         /** StrataReelsSystemInfo */
         StrataReelsSystemInfo: {
             /** Commit */
@@ -3168,6 +3262,83 @@ export interface components {
              * @enum {string}
              */
             state: "queued" | "running" | "done" | "failed" | "cancelled";
+        };
+        /**
+         * TimelineAddIn
+         * @description Add a chapter, scene or shot (numbered from 0 as the browser shows them) of one of the project's tapes.
+         */
+        TimelineAddIn: {
+            /** At */
+            at?: string | null;
+            /** Base */
+            base?: number | null;
+            /** Index */
+            index: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chapter" | "scene" | "shot";
+            /** Source Id */
+            source_id: number;
+        };
+        /**
+         * TimelineEditIn
+         * @description One edit of the timeline, saved as its own revision. Which fields are read depends on `op`.
+         */
+        TimelineEditIn: {
+            /** At */
+            at?: string | null;
+            /** Base */
+            base?: number | null;
+            /** End */
+            end?: string | null;
+            /** Gain Db */
+            gain_db?: number | null;
+            /** Group */
+            group?: string | null;
+            /**
+             * Name
+             * @default Group
+             */
+            name: string;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio";
+            /**
+             * Shots
+             * @default []
+             */
+            shots: string[];
+            /** Start */
+            start?: string | null;
+            /** Stems */
+            stems?: {
+                [key: string]: unknown;
+            }[] | null;
+        };
+        /**
+         * TimelineOut
+         * @description The timeline as the editor loads it: the newest revision's document, or an empty one before the first edit.
+         */
+        TimelineOut: {
+            /** Doc */
+            doc: {
+                [key: string]: unknown;
+            };
+            /** Duration Seconds */
+            duration_seconds: number;
+            /** Label */
+            label: string | null;
+            /** Project Id */
+            project_id: number;
+            /**
+             * Revision
+             * @description the id to name as `base` when saving; None before the first save
+             */
+            revision: number | null;
         };
         /**
          * TitleIn
@@ -3935,6 +4106,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_api_projects__project_id__timeline_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_timeline_add_api_projects__project_id__timeline_add_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimelineAddIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_timeline_edit_api_projects__project_id__timeline_edit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimelineEditIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_revisions_api_projects__project_id__timeline_revisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepOut"][];
                 };
             };
             /** @description Validation Error */

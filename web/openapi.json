@@ -4420,6 +4420,59 @@
     "title": "StemsOut",
     "type": "object"
    },
+   "StepOut": {
+    "description": "One saved state of the timeline (named apart from reels' `RevisionOut`: the API schema names must be unique).",
+    "properties": {
+     "author": {
+      "title": "Author",
+      "type": "string"
+     },
+     "base_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Id"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "duration": {
+      "description": "exact seconds (mediatime text)",
+      "title": "Duration",
+      "type": "string"
+     },
+     "duration_seconds": {
+      "title": "Duration Seconds",
+      "type": "number"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "base_id",
+     "author",
+     "label",
+     "duration",
+     "duration_seconds",
+     "created"
+    ],
+    "title": "StepOut",
+    "type": "object"
+   },
    "StrataReelsSystemInfo": {
     "additionalProperties": true,
     "properties": {
@@ -4632,6 +4685,223 @@
      "domain"
     ],
     "title": "Task",
+    "type": "object"
+   },
+   "TimelineAddIn": {
+    "description": "Add a chapter, scene or shot (numbered from 0 as the browser shows them) of one of the project's tapes.",
+    "properties": {
+     "at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "At"
+     },
+     "base": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base"
+     },
+     "index": {
+      "title": "Index",
+      "type": "integer"
+     },
+     "kind": {
+      "enum": [
+       "chapter",
+       "scene",
+       "shot"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "source_id",
+     "kind",
+     "index"
+    ],
+    "title": "TimelineAddIn",
+    "type": "object"
+   },
+   "TimelineEditIn": {
+    "description": "One edit of the timeline, saved as its own revision. Which fields are read depends on `op`.",
+    "properties": {
+     "at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "At"
+     },
+     "base": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base"
+     },
+     "end": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "End"
+     },
+     "gain_db": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Gain Db"
+     },
+     "group": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Group"
+     },
+     "name": {
+      "default": "Group",
+      "title": "Name",
+      "type": "string"
+     },
+     "op": {
+      "enum": [
+       "group",
+       "ungroup",
+       "move",
+       "trim",
+       "delete",
+       "audio"
+      ],
+      "title": "Op",
+      "type": "string"
+     },
+     "shots": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Shots",
+      "type": "array"
+     },
+     "start": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Start"
+     },
+     "stems": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stems"
+     }
+    },
+    "required": [
+     "op"
+    ],
+    "title": "TimelineEditIn",
+    "type": "object"
+   },
+   "TimelineOut": {
+    "description": "The timeline as the editor loads it: the newest revision's document, or an empty one before the first edit.",
+    "properties": {
+     "doc": {
+      "additionalProperties": true,
+      "title": "Doc",
+      "type": "object"
+     },
+     "duration_seconds": {
+      "title": "Duration Seconds",
+      "type": "number"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Label"
+     },
+     "project_id": {
+      "title": "Project Id",
+      "type": "integer"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the id to name as `base` when saving; None before the first save",
+      "title": "Revision"
+     }
+    },
+    "required": [
+     "project_id",
+     "revision",
+     "label",
+     "duration_seconds",
+     "doc"
+    ],
+    "title": "TimelineOut",
     "type": "object"
    },
    "TitleIn": {
@@ -6024,6 +6294,186 @@
      }
     },
     "summary": "Delete Project Source"
+   }
+  },
+  "/api/projects/{project_id}/timeline": {
+   "get": {
+    "operationId": "get_timeline_api_projects__project_id__timeline_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TimelineOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Timeline"
+   }
+  },
+  "/api/projects/{project_id}/timeline/add": {
+   "post": {
+    "operationId": "post_timeline_add_api_projects__project_id__timeline_add_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TimelineAddIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TimelineOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Timeline Add"
+   }
+  },
+  "/api/projects/{project_id}/timeline/edit": {
+   "post": {
+    "operationId": "post_timeline_edit_api_projects__project_id__timeline_edit_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TimelineEditIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TimelineOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Timeline Edit"
+   }
+  },
+  "/api/projects/{project_id}/timeline/revisions": {
+   "get": {
+    "operationId": "get_timeline_revisions_api_projects__project_id__timeline_revisions_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/StepOut"
+         },
+         "title": "Response Get Timeline Revisions Api Projects  Project Id  Timeline Revisions Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Timeline Revisions"
    }
   },
   "/api/projects/{project_id}/uploads": {
