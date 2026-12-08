@@ -18,10 +18,12 @@ it was added, joined with no gap (`strata_python.render`), and a manifest of exa
   analysis), so a render of a long reel does not hold a request and the jobs page shows its progress."""
 
 import copy
+import dataclasses
 import datetime
 import hashlib
 import json
 import os
+import re
 from fractions import Fraction
 from typing import Any, Literal
 
@@ -33,14 +35,30 @@ from strata_python.contracts import ApiModel
 from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
-from app import results, settings
-from app.models import Reel, Render, Revision, Source
+from app import looks, results, settings
+from app.models import Project, Reel, Render, Revision, Source
 
 KIND = "render"
 
 # What a reel is rendered as: the tape's own size and rate (never scaled up), H.264 at a quality meant to be watched and
 # kept, AAC stereo. Changing a value is a new render (it is in the key).
 OUTPUT = render.Output(crf=18, preset="medium")
+
+
+def output_for(db: Session, reel: Reel) -> render.Output:
+    """What `reel` is rendered as: `OUTPUT` with its project's look (`looks`), if it has one. KeyError for a look that is
+    no longer one."""
+    project = db.get(Project, reel.project_id)
+    look = None if project is None else looks.resolve(project.look, project.look_strength)
+    return dataclasses.replace(OUTPUT, look=look)
+
+
+def _look_key(output: render.Output, project: Project | None) -> dict[str, Any] | None:
+    """The look as the key (and the manifest) name it: its id, the file's hash and the strength, never a path."""
+    if output.look is None or project is None:
+        return None
+    return {"id": project.look, "sha256": output.look.to_json()["sha256"], "strength": output.look.strength}
+
 
 State = Literal["queued", "running", "done", "failed", "cancelled"]
 
@@ -89,7 +107,17 @@ def key_of(db: Session, rev: Revision) -> str:
             cuts.append([c["source_id"], c["start"], c["end"], c.get("gain_db", 0.0), skey, mix_norm])
         else:
             cuts.append([c["source_id"], c["start"], c["end"], c.get("gain_db", 0.0)])
-    body: dict[str, Any] = {"cuts": cuts, "sources": shas, "recipe": render.RECIPE, "output": OUTPUT.to_json()}
+    reel = db.get(Reel, rev.reel_id)
+    if reel is None:
+        raise KeyError(f"revision {rev.id}'s reel is gone")
+    output = output_for(db, reel)
+    body: dict[str, Any] = {
+        "cuts": cuts,
+        "sources": shas,
+        "recipe": render.RECIPE,
+        "output": dataclasses.replace(output, look=None).to_json(),
+        "look": _look_key(output, db.get(Project, reel.project_id)),
+    }
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
@@ -220,9 +248,9 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
                 raise KeyError(f"source {sid} is gone")
             jobs.same_footage(s.path, s.fingerprint)
             sources[sid] = s
-    if any(c.get("stem_mix") for c in rev.clips) and key_of(db, rev) != r.key:
+    if key_of(db, rev) != r.key:  # the stems or the project's look changed while it waited
         raise ValueError(
-            f"render {r.id}'s audio stems changed since it was queued (expected key {r.key[:12]}); request a new render"
+            f"render {r.id}'s audio stems or look changed since it was queued (expected key {r.key[:12]}); request a new render"
         )
     stem_labels: dict[str, str] = {}
     cuts: list[render.Cut] = []
@@ -253,10 +281,16 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
     target = os.path.join(home, rel)
     os.makedirs(os.path.dirname(target), exist_ok=True)
     results.release(db)  # the render takes as long as the reel and more: nothing in it reads the database
+    reel = db.get(Reel, r.reel_id)
+    if reel is None:
+        raise KeyError(f"render {r.id}'s reel is gone")
+    output = output_for(db, reel)
+    project = db.get(Project, reel.project_id)
+    look_key = _look_key(output, project)
     made = render.render(
         cuts,
         target,
-        output=OUTPUT,
+        output=output,
         progress=lambda s: report_progress(int(s), int(total) or None, f"render: {int(s)} s of {int(total)} s"),
     )
     manifest: dict[str, Any] = {
@@ -277,6 +311,13 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
     }
     # Paths on this machine stay out of what is shown: the command names each source and stem by its id.
     manifest["command"] = [_shown(a, sources, target, stem_labels) for a in manifest["command"]]
+    if output.look is not None and look_key is not None:
+        # The look is named by its id and hash: the file's place on this machine stays out of the manifest too.
+        manifest["output"]["look"] = look_key
+        shown = f"look:{look_key['id']}"
+        manifest["command"] = [
+            re.sub(r"file='[^']*'", f"file='{shown}'", a.replace(output.look.path, shown)) for a in manifest["command"]
+        ]
     for cut in manifest["cuts"]:
         cut["path"] = _shown(cut["path"], sources, target, stem_labels)
         for st in cut.get("audio_stems") or ():

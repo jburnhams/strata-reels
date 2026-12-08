@@ -52,6 +52,9 @@ export type WorkflowRun = Schema<'WorkflowRun'>
 export type SystemStatus = Schema<'StrataReelsSystemInfo'>
 
 /** A project in the list, and one with its sources in the order it plays them (src/app/projects.py). */
+/** A look the Look tab offers (src/app/looks.py), and a picture of the project's footage to show it on. */
+export type Look = Schema<'LookOut'>
+export type LookSample = Schema<'SampleOut'>
 export type Project = Schema<'ProjectOut'>
 export type ProjectDetail = Schema<'ProjectDetail'>
 
@@ -92,6 +95,8 @@ export const keys = {
   jobs: ['jobs'],
   run: (id: number) => ['sources', id, 'run'] as const,
   runs: ['sources', 'runs'],
+  looks: ['looks'],
+  lookSamples: (id: number) => ['projects', id, 'look-samples'] as const,
   reels: ['reels'],
   projectReels: (id: number) => ['reels', 'project', id] as const,
   reel: (id: number) => ['reels', id] as const,

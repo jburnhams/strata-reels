@@ -63,6 +63,10 @@ class Project(Base):
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     name: Mapped[str] = mapped_column(String(200), unique=True)
     created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
+    # The project's look (`looks`): the id of a colour treatment applied to every render, or None for none, and how much
+    # of it. A setting of the output, so changing it touches no result of any tape.
+    look: Mapped[str | None] = mapped_column(String(100), default=None)
+    look_strength: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")
 
 
 class ProjectSource(Base):

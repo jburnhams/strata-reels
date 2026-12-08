@@ -234,6 +234,14 @@ def _asset(db: Session, source: Source, kind: str) -> Result | None:
     return found if found is not None and os.path.exists(derived.path_of(found)) else None
 
 
+def thumbnails(db: Session, source: Source) -> list[tuple[str, float]]:
+    """The names of a source's thumbnails and the second each is from, in time order; empty before they are made."""
+    r = _asset(db, source, "thumbnails")
+    if r is None:
+        return []
+    return [(str(x["name"]), float(mediatime.rational(x["time"]))) for x in r.payload["thumbnails"]]
+
+
 def _keyframes(db: Session, source: Source, cut: Result | None) -> Result | None:
     if cut is None:
         return None

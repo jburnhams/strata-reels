@@ -64,7 +64,7 @@ export const mock = {
   stemsExtracting: new Set<number>(),
 }
 
-type MockProject = { id: number; name: string; created: string; sourceIds: number[] }
+type MockProject = { id: number; name: string; created: string; sourceIds: number[]; look?: string | null; lookStrength?: number }
 function initialProjects(): MockProject[] {
   return [{ id: 1, name: 'Library', created: '2026-11-23T09:00:00Z', sourceIds: initialSources.map(s => s.id) }]
 }
@@ -181,6 +181,10 @@ export const paths = {
   projects: '/api/projects',
   project: '/api/projects/:id',
   projectSources: '/api/projects/:id/sources',
+  looks: '/api/looks',
+  projectLook: '/api/projects/:id/look',
+  lookSamples: '/api/projects/:id/look/samples',
+  lookSample: '/api/projects/:id/look/samples/:n',
   projectSource: '/api/projects/:id/sources/:source',
   source: '/api/sources/:id',
   scenes: '/api/sources/:id/scenes',
@@ -249,6 +253,8 @@ const projectOut = (p: MockProject) => ({
   created: p.created,
   sources: p.sourceIds.length,
   reels: mock.reels.filter(r => r.project_id === p.id).length,
+  look: p.look ?? null,
+  look_strength: p.lookStrength ?? 1,
   members: p.sourceIds.flatMap(id => sourceOf(id) ?? []),
 })
 const reelOf = (id: unknown) => mock.reels.find(r => r.id === Number(id))
@@ -268,11 +274,69 @@ const stemTurns = (id: number) =>
 const revealed = (request: Request) => new URL(request.url).searchParams.get('reveal') === 'true'
 const subjectId = (subject: unknown) => Number(/^source:(\d+)$/.exec(decodeURIComponent(String(subject)))?.[1] ?? Number.NaN)
 
+/** The looks the server offers (src/app/looks.py `catalogue`), and the tint each one gives the mock's sample pictures. */
+export const mockLooks = [
+  {
+    id: 'builtin:warm_slide',
+    name: 'Warm slide',
+    group: 'Film',
+    about: 'Golden, a little faded, like a slide left in a drawer.',
+    source: 'Made by this app',
+    licence: null,
+    tint: '#c98a3c',
+  },
+  {
+    id: 'builtin:cool_day',
+    name: 'Cool day',
+    group: 'Film',
+    about: 'Clean and blue-leaning, for bright days outside.',
+    source: 'The Natron clut set',
+    licence: 'CC BY-SA 4.0',
+    tint: '#4c7fb0',
+  },
+  {
+    id: 'builtin:black_white',
+    name: 'Black and white',
+    group: 'Mono',
+    about: 'Neutral black and white with a gentle curve.',
+    source: 'Made by this app',
+    licence: null,
+    tint: '#808080',
+  },
+]
+const lookTint = (id: unknown) => mockLooks.find(l => l.id === id)?.tint ?? '#7a7a7a'
+/** A sample picture: the footage drawn flat, and the look as a wash over it. */
+const sampleSvg = (look: unknown, strength: number) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360"><rect width="480" height="360" fill="#9aa59a"/><rect y="220" width="480" height="140" fill="#6f7a5e"/><circle cx="330" cy="110" r="44" fill="#e8dcb4"/>${look ? `<rect width="480" height="360" fill="${lookTint(look)}" opacity="${(0.45 * strength).toFixed(2)}"/>` : ''}</svg>`
+
 export const handlers = [
   http.get(at(paths.health), () => HttpResponse.json({ ok: true, version: systemStatus.version, commit: systemStatus.commit })),
   http.get(at(paths.system), () => HttpResponse.json({ ...systemStatus, sources: mock.sources.length })),
   http.get(at(paths.sources), () => HttpResponse.json(mock.sources)),
   // src/app/projects.py as the routes answer them; the list leaves out each project's sources.
+  http.get(at(paths.looks), () => HttpResponse.json(mockLooks.map(({ tint: _tint, ...l }) => l))),
+  http.put(at(paths.projectLook), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const body = (await request.json()) as { look?: string | null; strength?: number }
+    if (body.look && !mockLooks.some(l => l.id === body.look))
+      return new HttpResponse(JSON.stringify({ detail: `there is no look ${body.look}` }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    p.look = body.look ?? null
+    p.lookStrength = body.strength ?? 1
+    return HttpResponse.json(projectOut(p))
+  }),
+  http.get(at(paths.lookSamples), ({ params }) =>
+    projectOf(params.id)
+      ? HttpResponse.json([0, 1, 2].map(n => ({ n, source_id: tapeId, source_name: sourceOf(tapeId)?.name ?? 'Tape', time: 20 + n * 60 })))
+      : noProject(params.id),
+  ),
+  http.get(at(paths.lookSample), ({ request }) => {
+    const q = new URL(request.url).searchParams
+    return new HttpResponse(sampleSvg(q.get('look'), Number(q.get('strength') ?? 1)), { headers: { 'Content-Type': 'image/svg+xml' } })
+  }),
   http.get(at(paths.projects), () => HttpResponse.json(mock.projects.map(p => ({ ...projectOut(p), members: undefined })))),
   http.post(at(paths.projects), async ({ request }) => {
     const { name } = (await request.json()) as { name: string }
