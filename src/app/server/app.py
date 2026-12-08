@@ -95,7 +95,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Response
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 from strata_python import web
 from strata_python.client import ServiceClient
@@ -153,6 +153,8 @@ class ProjectIn(BaseModel):
 
 
 class LookIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a misspelt key must not read as "no look" and clear the project's look
+
     look: str | None = None  # the id of a look from /api/looks, None for none
     strength: float = 1.0
 
@@ -337,6 +339,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     def get_look_sample(
         project_id: int, n: int, s: DbSession, look: str | None = None, strength: float = 1.0
     ) -> FileResponse:
+        look = look or None  # the page sends no look as an empty value
         frame = looks.sample_path(s, projects.get(s, project_id), n)
         results.release(s)
         return FileResponse(

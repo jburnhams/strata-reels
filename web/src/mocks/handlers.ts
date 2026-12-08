@@ -277,7 +277,7 @@ const subjectId = (subject: unknown) => Number(/^source:(\d+)$/.exec(decodeURICo
 /** The looks the server offers (src/app/looks.py `catalogue`), and the tint each one gives the mock's sample pictures. */
 export const mockLooks = [
   {
-    id: 'builtin:warm_slide',
+    id: 'builtin:warm-slide',
     name: 'Warm slide',
     group: 'Film',
     about: 'Golden, a little faded, like a slide left in a drawer.',
@@ -286,7 +286,7 @@ export const mockLooks = [
     tint: '#c98a3c',
   },
   {
-    id: 'builtin:cool_day',
+    id: 'builtin:cool-day',
     name: 'Cool day',
     group: 'Film',
     about: 'Clean and blue-leaning, for bright days outside.',
@@ -295,7 +295,7 @@ export const mockLooks = [
     tint: '#4c7fb0',
   },
   {
-    id: 'builtin:black_white',
+    id: 'builtin:black-white',
     name: 'Black and white',
     group: 'Mono',
     about: 'Neutral black and white with a gentle curve.',
@@ -330,7 +330,14 @@ export const handlers = [
   }),
   http.get(at(paths.lookSamples), ({ params }) =>
     projectOf(params.id)
-      ? HttpResponse.json([0, 1, 2].map(n => ({ n, source_id: tapeId, source_name: sourceOf(tapeId)?.name ?? 'Tape', time: 20 + n * 60 })))
+      ? HttpResponse.json(
+          (projectOf(params.id)?.sourceIds.length ? [0, 1, 2] : []).map(n => ({
+            n,
+            source_id: tapeId,
+            source_name: sourceOf(tapeId)?.name ?? 'Tape',
+            time: 20 + n * 60,
+          })),
+        )
       : noProject(params.id),
   ),
   http.get(at(paths.lookSample), ({ request }) => {

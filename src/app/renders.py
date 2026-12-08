@@ -53,6 +53,13 @@ def output_for(db: Session, reel: Reel) -> render.Output:
     return dataclasses.replace(OUTPUT, look=look)
 
 
+def snapshot(db: Session, reel: Reel) -> tuple[render.Output, dict[str, Any] | None]:
+    """The output and the look's key entry read once, so the key a render is checked with and the look it is made with
+    cannot differ when the person applies another look in between."""
+    output = output_for(db, reel)
+    return output, _look_key(output, db.get(Project, reel.project_id))
+
+
 def _look_key(output: render.Output, project: Project | None) -> dict[str, Any] | None:
     """The look as the key (and the manifest) name it: its id, the file's hash and the strength, never a path."""
     if output.look is None or project is None:
@@ -86,7 +93,7 @@ def _utc(t: datetime.datetime) -> datetime.datetime:
     return t if t.tzinfo is not None else t.replace(tzinfo=datetime.UTC)
 
 
-def key_of(db: Session, rev: Revision) -> str:
+def key_of(db: Session, rev: Revision, snap: tuple[render.Output, dict[str, Any] | None] | None = None) -> str:
     """hash(clips, sources' SHA-256, stem mix + stem cache keys, recipe, output): two revisions with the same clips
     share a render."""
     from app import stems
@@ -110,13 +117,13 @@ def key_of(db: Session, rev: Revision) -> str:
     reel = db.get(Reel, rev.reel_id)
     if reel is None:
         raise KeyError(f"revision {rev.id}'s reel is gone")
-    output = output_for(db, reel)
+    output, look_key = snap if snap is not None else snapshot(db, reel)
     body: dict[str, Any] = {
         "cuts": cuts,
         "sources": shas,
         "recipe": render.RECIPE,
         "output": dataclasses.replace(output, look=None).to_json(),
-        "look": _look_key(output, db.get(Project, reel.project_id)),
+        "look": look_key,
     }
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
@@ -248,7 +255,11 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
                 raise KeyError(f"source {sid} is gone")
             jobs.same_footage(s.path, s.fingerprint)
             sources[sid] = s
-    if key_of(db, rev) != r.key:  # the stems or the project's look changed while it waited
+    reel = db.get(Reel, r.reel_id)
+    if reel is None:
+        raise KeyError(f"render {r.id}'s reel is gone")
+    output, look_key = snapshot(db, reel)
+    if key_of(db, rev, (output, look_key)) != r.key:  # the stems or the project's look changed while it waited
         raise ValueError(
             f"render {r.id}'s audio stems or look changed since it was queued (expected key {r.key[:12]}); request a new render"
         )
@@ -281,12 +292,6 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
     target = os.path.join(home, rel)
     os.makedirs(os.path.dirname(target), exist_ok=True)
     results.release(db)  # the render takes as long as the reel and more: nothing in it reads the database
-    reel = db.get(Reel, r.reel_id)
-    if reel is None:
-        raise KeyError(f"render {r.id}'s reel is gone")
-    output = output_for(db, reel)
-    project = db.get(Project, reel.project_id)
-    look_key = _look_key(output, project)
     made = render.render(
         cuts,
         target,

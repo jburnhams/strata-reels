@@ -80,6 +80,9 @@ def test_the_routes_list_the_looks_and_choose_one_for_a_project(client: TestClie
         client.put(f"/api/projects/{pid}/look", json={"look": "builtin:faded-film", "strength": 2}).status_code == 400
     )
     assert client.put("/api/projects/99/look", json={}).status_code == 404
+    # a misspelt key is refused, not read as "no look" (which would clear the project's look)
+    assert client.put(f"/api/projects/{pid}/look", json={"look_id": "builtin:cool-day"}).status_code == 422
+    assert client.get(f"/api/projects/{pid}").json()["look"] == "builtin:faded-film"
     cleared = client.put(f"/api/projects/{pid}/look", json={"look": None}).json()
     assert (cleared["look"], cleared["look_strength"]) == (None, 1.0)
 

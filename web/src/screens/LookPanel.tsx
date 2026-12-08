@@ -83,7 +83,9 @@ export function LookPanel({ project }: { project: ProjectDetail }) {
             {list.map(s => (
               <li key={s.n} className="grid gap-2">
                 <img
-                  src={api.url(`/api/projects/${project.id}/look/samples/${s.n}?look=${encodeURIComponent(chosen)}&strength=${strength}`)}
+                  src={api.url(
+                    `/api/projects/${project.id}/look/samples/${s.n}?${new URLSearchParams(chosen === NONE ? { strength: String(strength) } : { look: chosen, strength: String(strength) })}`,
+                  )}
                   alt={chosen === NONE ? `${s.source_name}, as shot` : `${s.source_name}, with the look`}
                   className="w-full rounded-surface bg-muted"
                 />

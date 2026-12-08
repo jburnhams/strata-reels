@@ -14,6 +14,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `tests/unit/test_looks.py`, `tests/integration/test_looks_ffmpeg.py` (real ffmpeg), `web/tests/integration/LookPanel.test.tsx` (new).
 - Visual baselines: `screens-project--look-tab` (new, both themes); every Project screen baseline changed by about 170 pixels because the tab bar has a third tab, "Look". Written with Chromium 158 here; CI uses 159.
 - `docs/overview.md` §6b (new).
+- Review fixes: `renders.snapshot` reads the look once so the key a render is checked with and the look it is made with are the same, before the database is released; `PUT /look` refuses unknown keys (a misspelt one cleared the look); the sample route reads an empty `look=` as none and the page leaves it out; the mock catalogue uses the server's ids and returns no samples for an empty project; tests for the empty state, a refused look and the no-look URL.
 - Not done: the per-shot fix, download-on-demand packs, grain on the preview.
 
 ## 2026-12-07
