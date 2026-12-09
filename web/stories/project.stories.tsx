@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { addFails, mock, projectEmpty, projectError, projectLoading } from '../src/mocks/handlers'
 import { tapeId } from '../src/mocks/tape'
-import { exampleTimeline } from '../src/mocks/timeline'
+import { exampleTimeline, timelineRenderOf } from '../src/mocks/timeline'
 import { AppAt } from './app-at'
 
 // A project's Sources tab: the Library, which holds the fixtures' five tapes.
@@ -36,5 +36,18 @@ export const TimelineEdited: Story = {
   render: () => <AppAt route="/projects/1?tab=timeline" />,
   beforeEach: () => {
     mock.timelines[1] = exampleTimeline(tapeId)
+  },
+}
+/** The same timeline with a preview made (the colour fix and the look left out, in words) and a full render still running. */
+export const TimelineRendered: Story = {
+  render: () => <AppAt route="/projects/1?tab=timeline" />,
+  beforeEach: () => {
+    const steps = exampleTimeline(tapeId)
+    mock.timelines[1] = steps
+    const revision = steps.at(-1)?.id ?? 1
+    mock.timelineRenders[1] = [
+      timelineRenderOf(2, 1, revision, { profile: 'full' }, 'running'),
+      timelineRenderOf(1, 1, revision, { profile: 'preview' }, 'done'),
+    ]
   },
 }

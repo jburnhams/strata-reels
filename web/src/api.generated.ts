@@ -379,6 +379,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/timeline/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Timeline Render */
+        post: operations["post_timeline_render_api_projects__project_id__timeline_render_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/renders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Timeline Renders */
+        get: operations["get_timeline_renders_api_projects__project_id__timeline_renders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/renders/{render_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Timeline Render */
+        get: operations["get_timeline_render_api_projects__project_id__timeline_renders__render_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/renders/{render_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Timeline Render File */
+        get: operations["get_timeline_render_file_api_projects__project_id__timeline_renders__render_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/timeline/revisions": {
         parameters: {
             query?: never;
@@ -3361,6 +3429,89 @@ export interface components {
             revision: number | null;
         };
         /**
+         * TimelineRenderIn
+         * @description What to render of the timeline: how (`profile`, the steps `skip`ped in place of its own) and which part (a window).
+         */
+        TimelineRenderIn: {
+            /** End */
+            end?: string | null;
+            /**
+             * Profile
+             * @default preview
+             * @enum {string}
+             */
+            profile: "full" | "preview";
+            /** Skip */
+            skip?: ("colour" | "look" | "effects" | "stems")[] | null;
+            /** Start */
+            start?: string | null;
+        };
+        /**
+         * TimelineRenderOut
+         * @description A render of the timeline: its job's state while it is made, then its file. `url` plays or downloads it once `done`.
+         */
+        TimelineRenderOut: {
+            /** Bytes */
+            bytes: number | null;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Duration Seconds */
+            duration_seconds: number | null;
+            /** End */
+            end: string | null;
+            /**
+             * Error
+             * @description why the job failed, in its words
+             */
+            error: string | null;
+            /** Finished */
+            finished: string | null;
+            /** Id */
+            id: number;
+            /** Job Id */
+            job_id: number | null;
+            /** Manifest */
+            manifest: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Origin Seconds
+             * @description where on the timeline the file begins (its first shot)
+             */
+            origin_seconds: number | null;
+            /** Profile */
+            profile: string;
+            /** Project Id */
+            project_id: number;
+            /** Revision Id */
+            revision_id: number;
+            /** Sha256 */
+            sha256: string | null;
+            /**
+             * Skip
+             * @description the steps this render leaves out
+             */
+            skip: string[];
+            /**
+             * Start
+             * @description exact seconds on the timeline where the window begins; None for the beginning
+             */
+            start: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "done" | "failed" | "cancelled";
+            /**
+             * Url
+             * @description the file, relative to the app's base; None until it is made
+             */
+            url: string | null;
+        };
+        /**
          * TitleIn
          * @description The person's title for a chapter; None goes back to the name the namer gave it.
          */
@@ -4228,6 +4379,134 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TimelineOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_timeline_render_api_projects__project_id__timeline_render_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimelineRenderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineRenderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_renders_api_projects__project_id__timeline_renders_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineRenderOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_render_api_projects__project_id__timeline_renders__render_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                render_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineRenderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_render_file_api_projects__project_id__timeline_renders__render_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                render_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

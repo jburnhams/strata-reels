@@ -9,6 +9,7 @@
 //   one of them again as the newest.
 // - Adding copies the chapter's, scene's or shot's exact range, so later regrouping of the tape does not move what is cut.
 // - The preview is strata-react's EditListPlayer over the shots in timeline order; a gap between shots is skipped, not played.
+//   Below the timeline, Preview and render make the same edit as a file by the server's pipeline (`TimelineRenders`).
 // - A group moves, selects and deletes as one (Timeline `groups`); Alt on a member acts on that shot alone. Grouping and
 //   ungrouping act on the selection.
 // - Layout is plain panes in a grid, not a Workspace: v1 has one editing view and no pane the person would resize or fold yet.
@@ -45,6 +46,7 @@ import {
 import { api, keys, type ProjectDetail, type Scenes, type Step, type TimelineEdit, type TimelineState } from '../api'
 import { aspectNumber } from './ReelScreen'
 import { chapterName, frameRate } from './TapeScreen'
+import { TimelineRenders, windowOf } from './TimelineRenders'
 import {
   type DocShot,
   type DocStem,
@@ -228,6 +230,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape.</EmptyState>}
         />
       </section>
+      <TimelineRenders tl={tl} span={windowOf(doc.shots, selected)} empty={doc.shots.length === 0} />
       {one && (
         <Sound
           key={`${one.id}@${String(tl.revision)}`}

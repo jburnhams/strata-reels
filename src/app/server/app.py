@@ -26,6 +26,12 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
     POST /api/projects/{id}/timeline/edit {base, op, ...}   group, ungroup, move, trim, delete, audio or restore; and filter_add, filter_move,
                                       filter_trim, filter_set, filter_attach or filter_delete (effects on the timeline); saved as a new revision
                                       (409 when `base` is no longer the newest)
+    POST /api/projects/{id}/timeline/render {profile: full|preview, skip?: [colour|look|effects|stems], start?, end?}   render the
+                                      timeline's newest revision (or the window [start, end) of it, seconds on the timeline) by the one
+                                      pipeline: `full` at the output's size with every step, `preview` small and fast without the colour
+                                      fix and the look; `skip` names the steps to leave out in place of the profile's own. 201; the same
+                                      render is found, not made again. GET .../timeline/renders lists them, GET .../renders/{id} one with
+                                      its manifest, GET .../renders/{id}/file the video
     GET /api/sources/{id}             one source (404 when there is none)
     GET /api/sources/{id}/scenes      its scenes with their pictures, speech, descriptions and faces, as far as the
                                       jobs have got (`browse.Scenes`; `waiting` says what for while there are none)
@@ -145,6 +151,7 @@ from app import (
     speech,
     stems,
     system,
+    timeline_render,
     timelines,
     uploads,
 )
@@ -256,6 +263,16 @@ class TimelineAddIn(BaseModel):
     kind: Literal["chapter", "scene", "shot"]
     index: int
     at: str | None = None
+
+
+class TimelineRenderIn(BaseModel):
+    """What to render of the timeline: how (`profile`, the steps `skip`ped in place of its own) and which part (a window)."""
+
+    model_config = ConfigDict(extra="forbid")
+    profile: Literal["full", "preview"] = "preview"
+    skip: list[Literal["colour", "look", "effects", "stems"]] | None = None
+    start: str | None = None  # exact seconds on the timeline (mediatime text); None for the beginning
+    end: str | None = None  # None for the end
 
 
 class TimelineEditIn(BaseModel):
@@ -907,6 +924,36 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             renders.file_of(s, reel, render_id),
             media_type="video/mp4",
             filename=f"{reel.name}.mp4",
+            headers={"Cache-Control": IMMUTABLE},
+        )
+
+    # The timeline rendered (`timeline_render`): full, or a quick preview of a window, by the one pipeline.
+    @app.post("/api/projects/{project_id}/timeline/render", status_code=201)
+    def post_timeline_render(project_id: int, b: TimelineRenderIn, s: DbSession) -> timeline_render.TimelineRenderOut:
+        q = jobs.queue(records.engine())
+        row = timeline_render.request(
+            s, q, projects.get(s, project_id), profile=b.profile, skip=b.skip, start=b.start, end=b.end
+        )
+        return timeline_render.out(s, q, row)
+
+    @app.get("/api/projects/{project_id}/timeline/renders")
+    def get_timeline_renders(project_id: int, s: DbSession) -> list[timeline_render.TimelineRenderOut]:
+        q = jobs.queue(records.engine())
+        return [timeline_render.out(s, q, r) for r in timeline_render.of_project(s, projects.get(s, project_id))]
+
+    @app.get("/api/projects/{project_id}/timeline/renders/{render_id}")
+    def get_timeline_render(project_id: int, render_id: int, s: DbSession) -> timeline_render.TimelineRenderOut:
+        q = jobs.queue(records.engine())
+        return timeline_render.out(s, q, timeline_render.get(s, projects.get(s, project_id), render_id))
+
+    @app.get("/api/projects/{project_id}/timeline/renders/{render_id}/file", response_class=FileResponse)
+    def get_timeline_render_file(project_id: int, render_id: int, s: DbSession) -> FileResponse:
+        project = projects.get(s, project_id)
+        # A render's file never changes (a new one is a new render), so the browser may keep it.
+        return FileResponse(
+            timeline_render.file_of(s, project, render_id),
+            media_type="video/mp4",
+            filename=f"{project.name}.mp4",
             headers={"Cache-Control": IMMUTABLE},
         )
 

@@ -423,6 +423,13 @@ def render_reel(job: Job) -> dict[str, Any]:
     return renders.run(job)
 
 
+def render_timeline(job: Job) -> dict[str, Any]:
+    """The `timeline-render` job (`timeline_render.run`): imported here when it runs, like the reel's."""
+    from app import timeline_render
+
+    return timeline_render.run(job)
+
+
 COMPARE = "speakers"  # the job that asks the other candidate models who speaks when, for the speakers screen
 
 
@@ -545,6 +552,7 @@ def extracting_speakers(q: Queue, source: Source | int) -> bool:
 HANDLERS: dict[str, Handler] = {
     TAPE.kind: advance_tape,
     "render": render_reel,
+    "timeline-render": render_timeline,
     COMPARE: compare_speakers,
     AUDIO_STEMS: separate_audio_stems,
     SPEAKER_STEMS: extract_speaker_stems,

@@ -242,6 +242,30 @@ class Render(Base):
     finished: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
 
+class TimelineRender(Base):
+    """The project's timeline rendered to a file (`timeline_renders`, overview §6d): the full render or a quicker preview of a
+    window, both made by the same pipeline. `profile` and `skip` say how (size, speed, steps left out), `start`/`end` the window of the
+    timeline (None for all of it), `key` the hash of everything the file depends on, so the same edit is rendered once."""
+
+    __tablename__ = "timeline_renders"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    revision_id: Mapped[int] = mapped_column(ForeignKey("timeline_revisions.id"), index=True)
+    profile: Mapped[str] = mapped_column(String(20))
+    skip: Mapped[list[str]] = mapped_column(JSON)
+    start: Mapped[str | None] = mapped_column(String(40))  # exact seconds on the timeline; None for the beginning
+    end: Mapped[str | None] = mapped_column(String(40))  # None for the end
+    key: Mapped[str] = mapped_column(String(64), index=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"), default=None)
+    file: Mapped[str | None] = mapped_column(String(200), default=None)  # relative to the app's home
+    sha256: Mapped[str | None] = mapped_column(String(64), default=None)
+    bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    manifest: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
+    finished: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
 class Timeline(Base):
     """A project's one timeline (`timelines`, overview §6d): the handle its revisions hang from, made when it is first edited."""
 

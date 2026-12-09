@@ -80,6 +80,9 @@ export type ReferencePackSlot = Schema<'ReferencePackSlot'>
 /** A project's one timeline as the editor loads it, one saved state of it, and one edit of it (src/app/timelines.py). */
 export type TimelineState = Schema<'TimelineOut'>
 export type Step = Schema<'StepOut'>
+/** The timeline rendered to a file, in full or as a quick preview of a window (src/app/timeline_render.py). */
+export type TimelineRender = Schema<'TimelineRenderOut'>
+export type TimelineRenderIn = Schema<'TimelineRenderIn'>
 export type TimelineEdit = Omit<Schema<'TimelineEditIn'>, 'base' | 'name' | 'shots'> & { name?: string; shots?: string[] }
 
 export const api = createTypedApi<paths>()
@@ -117,6 +120,7 @@ export const keys = {
   lookSamples: (id: number) => ['projects', id, 'look-samples'] as const,
   timeline: (id: number) => ['projects', id, 'timeline'] as const,
   timelineSteps: (id: number) => ['projects', id, 'timeline', 'steps'] as const,
+  timelineRenders: (id: number) => ['projects', id, 'timeline', 'renders'] as const,
   reels: ['reels'],
   projectReels: (id: number) => ['reels', 'project', id] as const,
   reel: (id: number) => ['reels', id] as const,
