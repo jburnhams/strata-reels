@@ -2,12 +2,13 @@
 // to answer like the server for what the screens do (add, move, trim, group, ungroup, delete, go back, and a refusal when the
 // edit names an older state), with plain numbers where the server keeps exact fractions.
 import type { Step, TimelineRender, TimelineRenderIn, TimelineState } from '../api'
+import { type FilterBody, filterEdit } from './filters'
 import { tapeScenes } from './tape'
 
 type Stem = { stem: string; gain_db: number; mute: boolean }
 type Shot = { id: string; source_id: number; start: string; end: string; at: string; gain_db: number; stems: Stem[] }
 type Group = { id: string; name: string; how: string; members: string[] }
-type Doc = { version: 1; seq: number; shots: Shot[]; groups: Group[] }
+type Doc = { version: 1; seq: number; shots: Shot[]; groups: Group[]; filters?: Record<string, unknown>[] }
 type State = { id: number; label: string; created: string; doc: Doc }
 export type TimelineSteps = State[]
 type Refusal = { detail: string; status: number }
@@ -81,7 +82,7 @@ export function addTo(steps: TimelineSteps | undefined, b: AddBody): TimelineSte
   return save(steps, doc, `Added ${b.kind} ${b.index + 1}`)
 }
 
-type EditBody = {
+type EditBody = FilterBody & {
   base: number | null
   op: string
   shots?: string[]
@@ -148,7 +149,12 @@ export function editTo(steps: TimelineSteps | undefined, b: EditBody): TimelineS
   } else if (b.op === 'ungroup') {
     doc.groups = doc.groups.filter(g => g.id !== b.group)
     label = 'Ungrouped'
-  } else return { detail: `The mock does not do ${b.op}.`, status: 400 }
+  } else {
+    const done = filterEdit(doc as never, b)
+    if (!done) return { detail: `The mock does not do ${b.op}.`, status: 400 }
+    if ('detail' in done) return done
+    label = done.label
+  }
   doc.shots.sort((a, c) => num(a.at) - num(c.at))
   if (overlaps(doc)) return { detail: 'shots would play at the same moment', status: 400 }
   return save(steps, doc, label)

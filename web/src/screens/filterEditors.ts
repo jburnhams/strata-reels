@@ -1,0 +1,33 @@
+// The hook for a filter kind that has settings no generic form can draw (the camera's waypoints, a region on the picture): a screen
+// registers an editor for the kind, and the filter panel draws it in place of, or beside, the generic form. An editor is handed the
+// filter, the kind's settings and the values now in force, and reports a change as `onChange(patch)`: the keys of `params` it
+// sets, which the panel merges and saves as one `filter_set`. `replaces` says whether the generic form is also drawn (for the
+// settings an editor does not cover: `false` hides it, so an editor that draws every setting does not repeat them).
+import type { ComponentType } from 'react'
+import type { DocFilter, Setting } from './filterDoc'
+
+export type FilterEditorProps = {
+  filter: DocFilter
+  settings: readonly Setting[]
+  /** The settings now in force: what the filter has set, over the kind's defaults. */
+  values: Record<string, unknown>
+  /** Set some of the filter's params; the rest stay as they are. */
+  onChange: (patch: Record<string, unknown>) => void
+  disabled?: boolean
+}
+
+export type FilterEditor = { Editor: ComponentType<FilterEditorProps>; replaces?: boolean }
+
+const editors = new Map<string, FilterEditor>()
+
+/** Register the editor for a filter kind (call it at module load, from the screen that owns the editor). */
+export function registerFilterEditor(kind: string, editor: FilterEditor): void {
+  editors.set(kind, editor)
+}
+
+export const filterEditorFor = (kind: string): FilterEditor | undefined => editors.get(kind)
+
+/** For tests: take an editor away again. */
+export function unregisterFilterEditor(kind: string): void {
+  editors.delete(kind)
+}

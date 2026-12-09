@@ -85,6 +85,9 @@ export type TimelineRender = Schema<'TimelineRenderOut'>
 export type TimelineRenderIn = Schema<'TimelineRenderIn'>
 export type TimelineEdit = Omit<Schema<'TimelineEditIn'>, 'base' | 'name' | 'shots'> & { name?: string; shots?: string[] }
 
+/** What a timeline can hold as filters: each kind with its domain and settings, and the presets (GET /api/filter-kinds). */
+export type FilterKinds = Schema<'FilterKindsOut'>
+
 export const api = createTypedApi<paths>()
 
 /** Whether a query key is a project's People tab (`keys.projectPeople`), for the writes that change who is named. */
@@ -119,6 +122,7 @@ export const keys = {
   looks: ['looks'],
   lookSamples: (id: number) => ['projects', id, 'look-samples'] as const,
   timeline: (id: number) => ['projects', id, 'timeline'] as const,
+  filterKinds: ['filter-kinds'] as const,
   timelineSteps: (id: number) => ['projects', id, 'timeline', 'steps'] as const,
   timelineRenders: (id: number) => ['projects', id, 'timeline', 'renders'] as const,
   reels: ['reels'],

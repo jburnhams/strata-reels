@@ -25,6 +25,7 @@ import type {
   WorkflowRun,
 } from '../api'
 import { ACCEPT } from '../upload'
+import { filterKinds } from './filters'
 import { initialSources, systemModelsDown as modelsDown, systemNearlyFull as nearlyFull, pal, readSource, systemStatus } from './fixtures'
 import { clipsOf, initialReels, initialRenders, listed, renderOf, revisionOf } from './reels'
 import { shown, speakersWaiting, tapeSpeakersDraft, tapeSpeakersMarked, tapeSpeakersOne } from './speakers'
@@ -219,6 +220,7 @@ export const paths = {
   projectUploads: '/api/projects/:id/uploads',
   projectPeople: '/api/projects/:id/people',
   projectSongs: '/api/projects/:id/songs',
+  filterKinds: '/api/filter-kinds',
   timeline: '/api/projects/:id/timeline',
   timelineAdd: '/api/projects/:id/timeline/add',
   timelineEdit: '/api/projects/:id/timeline/edit',
@@ -424,6 +426,8 @@ export const handlers = [
     const p = projectOf(params.id)
     return p ? HttpResponse.json(projectOut(p)) : noProject(params.id)
   }),
+  // src/app/filter_kinds.py: what a timeline can hold as filters, each with its settings, and the presets.
+  http.get(at(paths.filterKinds), () => HttpResponse.json(filterKinds)),
   // src/app/timelines.py: a project's one timeline, saved as a revision per edit; an edit on an older revision is a 409.
   http.get(at(paths.timeline), ({ params }) => {
     const p = projectOf(params.id)
