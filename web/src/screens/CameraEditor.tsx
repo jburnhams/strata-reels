@@ -38,11 +38,14 @@ const WATCH_MS = 3000
 const toneOf = (i: number, n: number): EditableRegion['tone'] => (i === 0 ? 'success' : i === n - 1 ? 'danger' : 'info')
 const nameOf = (i: number, n: number): string => (i === 0 ? 'Start' : i === n - 1 ? 'End' : `Point ${String(i + 1)}`)
 
-type MotionTrack = { rate: number; dx: number[] }
+type MotionTrack = { rate: number; dx: number[]; dy: number[]; zoom: number[]; roll: number[] }
+
+const nums = (v: unknown): number[] => (Array.isArray(v) ? (v as number[]) : [])
 
 function readMotion(v: unknown): MotionTrack | null {
   const o = v as Partial<MotionTrack> | null | undefined
-  return o && typeof o.rate === 'number' && Array.isArray(o.dx) ? { rate: o.rate, dx: o.dx } : null
+  if (!o || typeof o.rate !== 'number' || !Array.isArray(o.dx)) return null
+  return { rate: o.rate, dx: o.dx, dy: nums(o.dy), zoom: nums(o.zoom), roll: nums(o.roll) }
 }
 
 function WatchPreview({
@@ -85,9 +88,18 @@ function WatchPreview({
   )
 }
 
+const sameNums = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((v, i) => v === b[i])
+
 function sameTrack(a: MotionTrack, b: Record<string, unknown>): boolean {
   const parsed = readMotion(b)
-  return parsed !== null && parsed.rate === a.rate && parsed.dx.length === a.dx.length && parsed.dx.every((v, i) => v === a.dx[i])
+  return (
+    parsed !== null &&
+    parsed.rate === a.rate &&
+    sameNums(parsed.dx, a.dx) &&
+    sameNums(parsed.dy, a.dy) &&
+    sameNums(parsed.zoom, a.zoom) &&
+    sameNums(parsed.roll, a.roll)
+  )
 }
 
 function MotionPicker({
@@ -108,13 +120,17 @@ function MotionPicker({
     queryKey: keys.projectMotion(projectId),
     queryFn: () => api.get('/api/projects/{project_id}/motion', { path: { project_id: projectId } }),
   })
-  const [picked, setPicked] = useState<string | null>(null)
+  const [pendingSourceId, setPendingSourceId] = useState<string | null>(null)
+  useEffect(() => {
+    if (motion) setPendingSourceId(null)
+  }, [motion])
   const measure = useAsyncAction(async (sourceId: number) => {
     const res = await api.post('/api/sources/{source_id}/motion', {
       path: { source_id: sourceId },
       json: { start: 0, seconds: 30, highpass: 1 },
     })
     await queryClient.invalidateQueries({ queryKey: keys.projectMotion(projectId) })
+    setPendingSourceId(null)
     onChangeRef.current({ motion: res.track })
   })
 
@@ -127,7 +143,7 @@ function MotionPicker({
     >
       {items => {
         const inferred = motion ? (items.find(x => x.motion && sameTrack(motion, x.motion.track))?.source_id ?? null) : null
-        const value = picked ?? (inferred !== null ? String(inferred) : '')
+        const value = pendingSourceId ?? (inferred !== null ? String(inferred) : motion ? '__custom__' : '')
         const selected = items.find(x => String(x.source_id) === value) ?? null
         return (
           <div className="grid gap-2">
@@ -137,16 +153,27 @@ function MotionPicker({
                 disabled={disabled}
                 onChange={e => {
                   const val = e.target.value
-                  setPicked(val)
                   if (!val) {
+                    setPendingSourceId(null)
                     onChangeRef.current({ motion: null })
                     return
                   }
                   const found = items.find(x => String(x.source_id) === val)
-                  onChangeRef.current({ motion: found?.motion ? found.motion.track : null })
+                  if (found?.motion) {
+                    setPendingSourceId(null)
+                    onChangeRef.current({ motion: found.motion.track })
+                  } else {
+                    setPendingSourceId(val)
+                    onChangeRef.current({ motion: null })
+                  }
                 }}
               >
                 <option value="">None</option>
+                {value === '__custom__' && (
+                  <option value="__custom__" disabled>
+                    Current clip motion
+                  </option>
+                )}
                 {items.map(s => (
                   <option key={s.source_id} value={String(s.source_id)}>
                     {s.name} ({s.motion ? `${format.decimal(s.motion.seconds)} s` : 'not measured'})

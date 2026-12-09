@@ -2,10 +2,11 @@
 `camera-motion` role and stored as an append-only `Result` on the tape (`kind = "motion"`), so a `camera`
 filter on any project's timeline can replay that clip's shake on a still or another shot.
 
-Why on the tape: the motion belongs to the footage itself, not to any project; measuring once caches it by
-the tape's SHA-256, strata-models' settings hash, and `(start, seconds, highpass)`. The stored track is
-validated against `strata_python.effects.camera.MotionTrack` so the timeline editor can pass it straight
-into `camera`'s `motion` param."""
+Why on the tape: the motion belongs to the footage itself, not to any project; each tape keeps its latest
+measured track, reused without re-running the model when the tape's SHA-256, strata-models' settings hash,
+and `(start, seconds, highpass)` match. The stored track is validated against
+`strata_python.effects.camera.MotionTrack` so the timeline editor can pass it straight into `camera`'s
+`motion` param."""
 
 from __future__ import annotations
 

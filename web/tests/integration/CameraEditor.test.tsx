@@ -208,7 +208,7 @@ describe('The camera path editor', () => {
     await user.selectOptions(select, '')
     expect(patches.at(-1)).toEqual({ motion: null })
 
-    // Re-mounting with an unmatched motion track opens on None while showing the active track caption
+    // Re-mounting with an unmatched motion track shows Current clip motion rather than None
     unmount()
     const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const r2 = renderWithStrata(
@@ -223,7 +223,7 @@ describe('The camera path editor', () => {
       </QueryClientProvider>,
     )
     const fresh = (await screen.findByRole('combobox', { name: 'Motion of a clip' })) as HTMLSelectElement
-    expect(fresh.value).toBe('')
+    expect(fresh.value).toBe('__custom__')
     r2.unmount()
 
     // Re-mounting with no active motion opens on None
