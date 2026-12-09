@@ -2,7 +2,7 @@
 
 - **One pipeline, two settings.** Both are the same function (`plan` reads the timeline into cuts, gaps and effects; `make` hands
   them to `strata_python.render`). A *profile* only says how: the full render is the output's own size and quality with every
-  step; the preview is a small, fast encode (360 px, a fast preset, a high CRF) that leaves out the steps that cost most and show
+  step; the preview is a small, fast encode (360 px, a fast preset, a high CRF, and the platform's hardware encoder where there is one: VideoToolbox on a Mac, NVENC on Windows, as strata-360 does; the full render stays on x264 so its bytes are the same everywhere) that leaves out the steps that cost most and show
   least while editing. The steps are named (`STEPS`): `colour` (each shot's neutralising fix), `look` (the project's LUT), `effects`
   (the timeline's filters) and `stems` (a shot's separated stems mixed in place of its own sound). A preview skips `colour` and
   `look` by default; a person can skip or keep any step on either profile, so "preview with effects" and "full without the look"
@@ -54,12 +54,14 @@ class Profile:
     crf: int
     preset: str
     skip: tuple[str, ...]
+    encoder: str = "software"  # "auto": the platform's hardware H.264 encoder where there is one (strata_python.hwenc)
+    bitrate: str = "6M"  # what a hardware encoder is asked for; x264 uses the CRF
 
 
 FULL = Profile("full", renders.OUTPUT.height, renders.OUTPUT.crf, renders.OUTPUT.preset, ())
 # 360 px and a fast preset: a window of a minute in well under it on an ordinary machine. The colour fix and the look are what a
 # person judges in the full render, not while placing shots; the filters stay, since previewing them is a reason to preview.
-PREVIEW = Profile("preview", 360, 30, "veryfast", ("colour", "look"))
+PREVIEW = Profile("preview", 360, 30, "veryfast", ("colour", "look"), encoder="auto", bitrate="2M")
 PROFILES = {"full": FULL, "preview": PREVIEW}
 
 
@@ -178,7 +180,15 @@ def _effects(doc: dict[str, Any], prof: Profile, origin: Fraction, total: Fracti
 def output_of(db: Session, project: Project, prof: Profile, p: Plan) -> render.Output:
     """The output for `p`: the profile's size and quality, the project's look unless left out, the plan's effects."""
     look = None if "look" in prof.skip else looks.resolve(project.look, project.look_strength)
-    return render.Output(height=prof.height, crf=prof.crf, preset=prof.preset, look=look, effects=tuple(p.effects))
+    return render.Output(
+        height=prof.height,
+        crf=prof.crf,
+        preset=prof.preset,
+        look=look,
+        effects=tuple(p.effects),
+        encoder=prof.encoder,
+        bitrate=prof.bitrate,
+    )
 
 
 def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render.Output) -> str:

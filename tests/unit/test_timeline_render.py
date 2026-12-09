@@ -174,6 +174,10 @@ def test_a_step_left_out_is_not_in_the_plan_or_the_output_or_the_key(engine, tmp
         )
         small = timeline_render.output_of(s, project, timeline_render.PREVIEW, p_full)
         assert (small.height, small.crf, small.preset) == (360, 30, "veryfast")
+        assert (small.encoder, timeline_render.output_of(s, project, full, p_full).encoder) == (
+            "auto",
+            "software",
+        )  # the render stays x264
 
 
 def test_a_render_is_queued_made_by_its_job_and_found_again(engine, tmp_path, tape_models, made):
