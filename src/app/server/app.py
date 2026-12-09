@@ -26,6 +26,8 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
     POST /api/projects/{id}/timeline/edit {base, op, ...}   group, ungroup, move, trim, delete, audio or restore; and filter_add, filter_move,
                                       filter_trim, filter_set, filter_attach or filter_delete (effects on the timeline); saved as a new revision
                                       (409 when `base` is no longer the newest)
+    PUT /api/projects/{id}/sources/{source_id}/look {look, strength}   this source's own look in this project (None clears it): laid on its
+                                      cuts after the shot's colour fix, before the project's look; another project keeps its own
     POST /api/projects/{id}/timeline/render {profile: full|preview, skip?: [colour|look|effects|stems], start?, end?}   render the
                                       timeline's newest revision (or the window [start, end) of it, seconds on the timeline) by the one
                                       pipeline: `full` at the output's size with every step, `preview` small and fast without the colour
@@ -185,6 +187,13 @@ class LookIn(BaseModel):
     look: str | None = None  # the id of a look from /api/looks, None for none
     strength: float = 1.0
     neutralise: bool | None = None  # whether renders get each shot's colour fix; None leaves it as it is
+
+
+class SourceLookIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a misspelt key must not read as "no look" and clear the source's look
+
+    look: str | None = None  # the id of a look from /api/looks, None clears this source's look in the project
+    strength: float = 1.0
 
 
 class ProjectSourceIn(BaseModel):
@@ -445,6 +454,13 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.put("/api/projects/{project_id}/look")
     def put_project_look(project_id: int, b: LookIn, s: DbSession) -> projects.ProjectDetail:
         project = projects.set_look(s, projects.get(s, project_id), b.look, b.strength, b.neutralise)
+        s.commit()
+        return projects.detail(s, project)
+
+    @app.put("/api/projects/{project_id}/sources/{source_id}/look")
+    def put_source_look(project_id: int, source_id: int, b: SourceLookIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.get(s, project_id)
+        projects.set_source_look(s, project, one(s, source_id), b.look, b.strength)
         s.commit()
         return projects.detail(s, project)
 
