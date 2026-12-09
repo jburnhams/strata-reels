@@ -435,6 +435,28 @@ def test_focus_filters_meeting_at_a_cut_go_on_the_pieces_either_side():
     assert [(f.params["side"], f.start, f.end) for f in c.fx] == [("in", 0, None)]
 
 
+def test_a_focus_pair_at_a_cut_inside_a_camera_keeps_both_halves_and_the_camera_on_both_pieces():
+    items = (_piece("a", 4), _piece("b", 3))
+    paired, rest = timeline_render._focus_pairs(
+        items, (_camera("2", "6"), _focus("out", "2", "4"), _focus("in", "4", "6"))
+    )  # pyright: ignore[reportPrivateUsage]
+    placed, rest = timeline_render._cameras(paired, rest)  # pyright: ignore[reportPrivateUsage]
+    assert rest == ()
+    _, a, b, _ = placed  # the camera splits both shots where it starts and ends
+    assert isinstance(a, timeline_render.Piece) and isinstance(b, timeline_render.Piece)  # noqa: PT018
+    assert [(f.effect, f.start, f.end) for f in a.fx] == [("focus", 0, None), ("camera", 0, None)]
+    assert [(f.effect, f.start, f.end) for f in b.fx] == [("focus", 0, 2), ("camera", 0, None)]
+
+
+def test_a_camera_edge_inside_a_focus_breath_is_refused_not_shortened():
+    items = (_piece("a", 4), _piece("b", 3))
+    paired, rest = timeline_render._focus_pairs(
+        items, (_camera("3", "5"), _focus("out", "2", "4"), _focus("in", "4", "6"))
+    )  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(ValueError, match="middle of a focus transition"):
+        timeline_render._cameras(paired, rest)  # pyright: ignore[reportPrivateUsage]
+
+
 def test_a_focus_filter_with_no_partner_across_the_cut_stays_on_the_whole_edit():
     for items, filters in (
         ((_piece("a", 4), _piece("b", 3)), (_focus("out", "2", "4"),)),
@@ -475,6 +497,95 @@ def test_a_blended_pair_is_in_the_plan_the_key_and_what_is_rendered(engine, tmp_
         bare = timeline_render.profile_of("full", ["colour", "effects"])
         q = timeline_render.plan(s, project, doc, bare)
         assert key != timeline_render.key_of(s, project, bare, q, timeline_render.output_of(s, project, bare, q))
+
+
+def _camera(start: str, end: str, **params) -> effects.Applied:
+    return effects.Applied(
+        "camera",
+        {"waypoints": [{"t": 0, "zoom": 1}, {"t": 1, "cx": 0.7, "zoom": 2.0}], **params},
+        5,
+        Fraction(start),
+        Fraction(end),
+    )
+
+
+def _camera_fx(piece: timeline_render.Piece) -> effects.Applied:
+    (fx,) = [f for f in piece.fx if f.effect == "camera"]
+    return fx
+
+
+def test_a_camera_over_two_shots_is_a_slice_on_each_and_the_shots_around_it_are_untouched():
+    from strata_python import mediatime
+
+    items = (_piece("a", 4), _piece("b", 3))
+    placed, rest = timeline_render._cameras(items, (_camera("2", "6"),))  # pyright: ignore[reportPrivateUsage]
+    assert rest == ()
+    kinds = [(p.shot, p.start, p.end, bool(p.fx)) for p in placed if isinstance(p, timeline_render.Piece)]
+    assert kinds == [("a", 0, 2, False), ("a", 2, 4, True), ("b", 0, 2, True), ("b", 2, 3, False)]
+    first, second = (_camera_fx(p) for p in placed if isinstance(p, timeline_render.Piece) and p.fx)
+    assert (first.start, first.end, second.start, second.end) == (0, None, 0, None)  # each is the whole of its piece
+    assert (first.params["slice_from"], first.params["slice_to"], first.params["slice_offset"]) == (0.0, 0.5, 0.0)
+    assert (second.params["slice_from"], second.params["slice_to"], second.params["slice_offset"]) == (0.5, 1.0, 2.0)
+    # together the two pieces are the one move, frame for frame
+    r = mediatime.Rate.parse(25)
+    whole = effects.make_schedule(effects.Applied("camera", _camera("2", "6").params, 5), Fraction(4), r)
+    one = effects.make_schedule(effects.Applied("camera", first.params, 5), Fraction(2), r)
+    two = effects.make_schedule(effects.Applied("camera", second.params, 5), Fraction(2), r)
+    joined = one.curves["zoom"] + two.curves["zoom"]
+    assert len(joined) == len(whole.curves["zoom"]) == 100
+    assert max(abs(a - b) for a, b in zip(joined, whole.curves["zoom"], strict=True)) < 2e-4
+
+
+def test_other_filters_are_left_and_a_camera_in_a_gap_or_on_nothing_changes_nothing():
+    vhs = effects.Applied("vhs", {}, 0, Fraction(1), Fraction(3))
+    items = (_piece("a", 4), Fraction(2), _piece("b", 3))
+    placed, rest = timeline_render._cameras(items, (vhs, _camera("4", "6")))  # pyright: ignore[reportPrivateUsage]
+    assert placed == items  # the camera is over the gap only
+    assert rest == (vhs,)
+
+
+def test_two_cameras_that_overlap_are_refused_and_two_that_touch_are_fine():
+    items = (_piece("a", 4), _piece("b", 3))
+    with pytest.raises(ValueError, match="two camera filters overlap"):
+        timeline_render._cameras(items, (_camera("1", "4"), _camera("3", "5")))  # pyright: ignore[reportPrivateUsage]
+    placed, _ = timeline_render._cameras(items, (_camera("1", "4"), _camera("4", "7")))  # pyright: ignore[reportPrivateUsage]
+    assert [bool(p.fx) for p in placed if isinstance(p, timeline_render.Piece)] == [False, True, True]
+
+
+def test_a_window_that_takes_part_of_a_camera_takes_that_part_of_its_move(engine, tmp_path, tape_models):
+    pid, _sid = timeline(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        one = timelines.get(s, project)
+        first = one.doc["shots"][0]
+        length = Fraction(first["end"]) - Fraction(first["start"])
+        timelines.edit(
+            s,
+            project,
+            one.revision,
+            {
+                "op": "filter_add",
+                "kind": "camera",
+                "at": "0",
+                "length": str(length),
+                "shots": [first["id"]],
+                "params": {"waypoints": [{"t": 0, "zoom": 1}, {"t": 1, "zoom": 2}]},
+                "seed": 1,
+            },
+            author="a",
+        )
+        doc = timelines.get(s, project).doc
+        whole = timeline_render.plan(s, project, doc, timeline_render.FULL)
+        part = timeline_render.plan(s, project, doc, timeline_render.PREVIEW, length / 2, length)
+        (piece,) = [i for i in part.items if isinstance(i, timeline_render.Piece) and i.fx]
+        fx = _camera_fx(piece)
+        assert (fx.params["slice_from"], fx.params["slice_to"]) == (
+            0.5,
+            1.0,
+        )  # the second half of the move, not a short whole one
+        assert fx.params["slice_offset"] == float(length) / 2  # the move continues from its middle, not from its start
+        assert sum(1 for i in whole.items if isinstance(i, timeline_render.Piece) and i.fx) >= 1
+        assert all(f.effect != "camera" for f in whole.effects)  # a camera is on its pieces, not on the whole edit
 
 
 def test_a_sources_own_look_is_in_the_pieces_the_key_and_the_manifest_but_not_in_another_project(

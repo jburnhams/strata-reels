@@ -13,7 +13,7 @@ which two shots share a moment; gaps are allowed (the renderer will fill them, s
 
 Filters (picture and sound effects: VHS damage, a focus pull, later the look, grain and enhancement) are items on the same timeline, in
 `filters`: a `kind` (an effect of strata-python's `effects`), the `lane` it sits on, where it starts (`at`) and how long it lasts
-(`length`), its `params` and `seed`. Unlike shots they may overlap freely: nothing excludes anything, and where one should not apply
+(`length`), its `params` and `seed`. Unlike shots they may overlap freely: nothing excludes anything (but two cameras, since a picture has one window at a time), and where one should not apply
 the person leaves it out of that stretch. A filter may be *attached* to a shot (`attach`: the shot and the filter's `offset` from the
 shot's start): it then moves with the shot and goes when the shot does, while a free filter stays at its own time. A trim of a shot's
 start moves its `at`, and its attached filters with it. The document keeps `params` as the person set them (`timelines.py` checks them
@@ -107,6 +107,12 @@ def check(doc: dict[str, Any]) -> None:
             raise ValueError(
                 f"filter {f['id']} is attached to shot {f['attach']['shot']}, which is not on the timeline"
             )
+    cams = sorted(
+        (_t(f["at"]), _t(f["at"]) + _t(f["length"]), f["id"]) for f in doc.get("filters", []) if f["kind"] == "camera"
+    )
+    for (_, e1, i1), (a2, _, i2) in itertools.pairwise(cams):
+        if a2 < e1:  # a picture has one window at a time, so a render would refuse it: refuse it where it is made
+            raise ValueError(f"cameras {i1} and {i2} would move the picture at the same moment")
     for f in doc.get("filters", []):
         for i in f.get("link", []):
             if i not in seen_filters or f["id"] not in next(x for x in doc["filters"] if x["id"] == i).get("link", []):
