@@ -284,3 +284,69 @@ def test_songs_command_refuses_what_it_cannot_do_without_a_traceback(cli: Cli, t
     asked = cli("songs", "1", "--identify", check=False)
     assert (asked.code, "Traceback" in asked.stderr) == (1, False)
     assert "content hash" in asked.stderr or "separate audio" in asked.stderr
+
+
+def test_the_timeline_renders_with_a_gap_and_a_preview_is_a_smaller_window_of_it(cli: Cli, tmp_path):
+    """The timeline render end to end with the real ffmpeg: two 1 s shots of a tape whose frames carry their number, with 0.4 s
+    left between them, rendered in full (the gap is black and the second shot is on time) and as a preview of the window that
+    holds the gap (360 px at most, a small file, the same pipeline and its manifest saying which steps it left out)."""
+    import subprocess
+
+    from sqlalchemy import select
+
+    from app import db, jobs, timeline_doc, timeline_render
+    from app.models import Project, Timeline, TimelineRender, TimelineRevision
+
+    tape = tmp_path / "tape.mkv"
+    subprocess.run(
+        [
+            *("ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:size=640x480:rate=25:d=4"),
+            *("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=4"),
+            *("-vf", "geq=lum='16+2*N':cb=128:cr=128", "-c:v", "ffv1", "-c:a", "pcm_s16le", str(tape)),
+        ],
+        check=True,
+    )
+    cli("add", str(tape))
+    cli("work")  # the hash
+    doc = timeline_doc.empty()
+    doc["shots"] = [
+        {"id": "s1", "source_id": 1, "start": "0", "end": "1", "at": "0", "gain_db": 0.0, "stems": []},
+        {"id": "s2", "source_id": 1, "start": "2", "end": "3", "at": "7/5", "gain_db": 0.0, "stems": []},
+    ]
+    with db.session() as s:
+        project = s.scalars(select(Project)).first()
+        assert project is not None
+        tl = Timeline(project_id=project.id)
+        s.add(tl)
+        s.flush()
+        s.add(
+            TimelineRevision(
+                timeline_id=tl.id, base_id=None, author="test", label="two shots", doc=doc, duration="12/5"
+            )
+        )
+        s.commit()
+        q = jobs.queue(jobs.records())
+        full = timeline_render.request(s, q, project, profile="full").id
+        preview = timeline_render.request(s, q, project, profile="preview", start="4/5", end="2").id
+    jobs.work(q)
+    with db.session() as s:
+        shown = {r: timeline_render.out(s, q, s.get(TimelineRender, r)) for r in (full, preview)}  # type: ignore[arg-type]
+    big, small = shown[full], shown[preview]
+    assert (big.state, small.state) == ("done", "done")
+    assert big.duration_seconds == 2.4  # 1 s + the 0.4 s gap + 1 s: the file's time is the timeline's
+    assert small.manifest is not None
+    assert small.manifest["file"]["height"] <= 360
+    assert (small.manifest["app"]["skip"], small.manifest["app"]["window"]) == (["colour", "look"], ["4/5", "2"])
+    assert small.duration_seconds == 1.2  # 0.2 s of the first shot, the gap, 0.6 s of the second
+    home = settings.SETTINGS.home()
+    assert big.bytes is not None
+    assert small.bytes is not None
+    assert small.bytes < big.bytes
+    path = os.path.join(home, "timeline-renders", big.manifest["app"]["key"] if big.manifest else "", "timeline.mp4")
+    stats = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", path, "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+         "-f", "null", "-"],
+        check=True, capture_output=True, text=True,
+    ).stdout  # fmt: skip
+    numbers = [round((float(x.split("=")[1]) - 16) / 2) for x in stats.splitlines() if "YAVG" in x]
+    assert numbers == [*range(25), *([0] * 10), *range(50, 75)]  # black is 16: frame "0"

@@ -20,6 +20,8 @@ import type {
   Source,
   Speakers,
   Stems,
+  TimelineRender,
+  TimelineRenderIn,
   WorkflowRun,
 } from '../api'
 import { ACCEPT } from '../upload'
@@ -51,7 +53,7 @@ import {
   thumbnailSvg,
   waitingScenes,
 } from './tape'
-import { addTo, editTo, stateOf, stepsOf, type TimelineSteps } from './timeline'
+import { addTo, editTo, stateOf, stepsOf, type TimelineSteps, timelineRenderOf } from './timeline'
 
 /** What the mock server holds. Writes change it, so a test can add a source and see it listed. */
 export const mock = {
@@ -82,6 +84,8 @@ export const mock = {
   stemsExtracting: new Set<number>(),
   /** Each project's timeline, once it has an edit: its saved states, oldest first (src/mocks/timeline.ts). */
   timelines: {} as Record<number, TimelineSteps>,
+  /** Each project's renders of its timeline, newest first (src/mocks/timeline.ts `timelineRenderOf`). */
+  timelineRenders: {} as Record<number, TimelineRender[]>,
 }
 
 type MockProject = {
@@ -123,6 +127,7 @@ export function resetMock() {
   mock.songs = {}
   mock.stemsExtracting = new Set()
   mock.timelines = {}
+  mock.timelineRenders = {}
 }
 
 /** A reel's numbers again after a change, as `reels.detail` counts them. */
@@ -218,6 +223,9 @@ export const paths = {
   timelineAdd: '/api/projects/:id/timeline/add',
   timelineEdit: '/api/projects/:id/timeline/edit',
   timelineSteps: '/api/projects/:id/timeline/revisions',
+  timelineRender: '/api/projects/:id/timeline/render',
+  timelineRenders: '/api/projects/:id/timeline/renders',
+  timelineRenderFile: '/api/projects/:id/timeline/renders/:render/file',
   looks: '/api/looks',
   projectLook: '/api/projects/:id/look',
   lookSamples: '/api/projects/:id/look/samples',
@@ -425,6 +433,30 @@ export const handlers = [
     const p = projectOf(params.id)
     return p ? HttpResponse.json(stepsOf(mock.timelines[p.id])) : noProject(params.id)
   }),
+  // src/app/timeline_render.py: the timeline rendered in full or as a preview of a window; the same render is found, not made again.
+  http.post(at(paths.timelineRender), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const head = mock.timelines[p.id]?.at(-1)
+    if (!head) return HttpResponse.json({ detail: 'the timeline is empty: there is nothing to render' }, { status: 400 })
+    const body = (await request.json()) as TimelineRenderIn
+    const rows = mock.timelineRenders[p.id] ?? []
+    const same = (r: TimelineRender) =>
+      r.profile === body.profile &&
+      r.start === (body.start ?? null) &&
+      r.end === (body.end ?? null) &&
+      JSON.stringify(r.skip) === JSON.stringify(body.skip ?? r.skip)
+    const made = rows.find(same) // the server finds a render of the same edit; a failed one is asked for again, which the mock leaves out
+    if (made) return HttpResponse.json(made, { status: 201 })
+    const row = timelineRenderOf(Math.max(0, ...rows.map(r => r.id)) + 1, p.id, head.id, body, 'queued')
+    mock.timelineRenders[p.id] = [row, ...rows]
+    return HttpResponse.json(row, { status: 201 })
+  }),
+  http.get(at(paths.timelineRenders), ({ params }) => {
+    const p = projectOf(params.id)
+    return p ? HttpResponse.json(mock.timelineRenders[p.id] ?? []) : noProject(params.id)
+  }),
+  http.get(at(paths.timelineRenderFile), () => new HttpResponse(proxyWebm, { headers: { 'Content-Type': 'video/mp4' } })),
   http.post(at(paths.timelineAdd), async ({ params, request }) => {
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)

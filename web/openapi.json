@@ -5014,6 +5014,259 @@
     "title": "TimelineOut",
     "type": "object"
    },
+   "TimelineRenderIn": {
+    "additionalProperties": false,
+    "description": "What to render of the timeline: how (`profile`, the steps `skip`ped in place of its own) and which part (a window).",
+    "properties": {
+     "end": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "End"
+     },
+     "profile": {
+      "default": "preview",
+      "enum": [
+       "full",
+       "preview"
+      ],
+      "title": "Profile",
+      "type": "string"
+     },
+     "skip": {
+      "anyOf": [
+       {
+        "items": {
+         "enum": [
+          "colour",
+          "look",
+          "effects",
+          "stems"
+         ],
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Skip"
+     },
+     "start": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Start"
+     }
+    },
+    "title": "TimelineRenderIn",
+    "type": "object"
+   },
+   "TimelineRenderOut": {
+    "description": "A render of the timeline: its job's state while it is made, then its file. `url` plays or downloads it once `done`.",
+    "properties": {
+     "bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bytes"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "duration_seconds": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration Seconds"
+     },
+     "end": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "End"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "why the job failed, in its words",
+      "title": "Error"
+     },
+     "finished": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "job_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Job Id"
+     },
+     "manifest": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Manifest"
+     },
+     "origin_seconds": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "where on the timeline the file begins (its first shot)",
+      "title": "Origin Seconds"
+     },
+     "profile": {
+      "title": "Profile",
+      "type": "string"
+     },
+     "project_id": {
+      "title": "Project Id",
+      "type": "integer"
+     },
+     "revision_id": {
+      "title": "Revision Id",
+      "type": "integer"
+     },
+     "sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sha256"
+     },
+     "skip": {
+      "description": "the steps this render leaves out",
+      "items": {
+       "type": "string"
+      },
+      "title": "Skip",
+      "type": "array"
+     },
+     "start": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "exact seconds on the timeline where the window begins; None for the beginning",
+      "title": "Start"
+     },
+     "state": {
+      "enum": [
+       "queued",
+       "running",
+       "done",
+       "failed",
+       "cancelled"
+      ],
+      "title": "State",
+      "type": "string"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the file, relative to the app's base; None until it is made",
+      "title": "Url"
+     }
+    },
+    "required": [
+     "id",
+     "project_id",
+     "revision_id",
+     "profile",
+     "skip",
+     "start",
+     "end",
+     "job_id",
+     "state",
+     "error",
+     "created",
+     "finished",
+     "url",
+     "sha256",
+     "bytes",
+     "duration_seconds",
+     "origin_seconds",
+     "manifest"
+    ],
+    "title": "TimelineRenderOut",
+    "type": "object"
+   },
    "TitleIn": {
     "description": "The person's title for a chapter; None goes back to the name the namer gave it.",
     "properties": {
@@ -6541,6 +6794,187 @@
      }
     },
     "summary": "Post Timeline Edit"
+   }
+  },
+  "/api/projects/{project_id}/timeline/render": {
+   "post": {
+    "operationId": "post_timeline_render_api_projects__project_id__timeline_render_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TimelineRenderIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TimelineRenderOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Timeline Render"
+   }
+  },
+  "/api/projects/{project_id}/timeline/renders": {
+   "get": {
+    "operationId": "get_timeline_renders_api_projects__project_id__timeline_renders_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/TimelineRenderOut"
+         },
+         "title": "Response Get Timeline Renders Api Projects  Project Id  Timeline Renders Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Timeline Renders"
+   }
+  },
+  "/api/projects/{project_id}/timeline/renders/{render_id}": {
+   "get": {
+    "operationId": "get_timeline_render_api_projects__project_id__timeline_renders__render_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "render_id",
+      "required": true,
+      "schema": {
+       "title": "Render Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TimelineRenderOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Timeline Render"
+   }
+  },
+  "/api/projects/{project_id}/timeline/renders/{render_id}/file": {
+   "get": {
+    "operationId": "get_timeline_render_file_api_projects__project_id__timeline_renders__render_id__file_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "render_id",
+      "required": true,
+      "schema": {
+       "title": "Render Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Timeline Render File"
    }
   },
   "/api/projects/{project_id}/timeline/revisions": {

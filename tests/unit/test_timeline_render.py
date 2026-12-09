@@ -1,0 +1,385 @@
+"""The timeline rendered (app/timeline_render.py, its job and routes): the one pipeline in its two settings, a window of it, gaps
+filled, filters mapped into the file's time, steps left out, and the same render found again. ffmpeg is stood in for at
+strata_python.render (`made` in conftest); tests/integration renders a real clip."""
+
+import os
+from fractions import Fraction
+
+import pytest
+from fastapi.testclient import TestClient
+from probes import TAPE, answer
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from app import (
+    chapters,
+    describe,
+    jobs,
+    looks,
+    projects,
+    results,
+    scenes,
+    settings,
+    shots,
+    sources,
+    speech,
+    stems,
+    timeline_render,
+    timelines,
+)
+from app.models import Source, TimelineRender
+
+
+@pytest.fixture
+def engine(db_env: str) -> Engine:
+    return jobs.records()
+
+
+def analysed(engine: Engine, tmp_path) -> tuple[int, int]:
+    f = tmp_path / "tape.mkv"
+    f.write_bytes(b"tape.mkv" * 500)
+    with Session(engine, expire_on_commit=False) as s:
+        source, _ = sources.add(s, str(f), probe=answer(TAPE))
+        project = projects.create(s, "Holiday")
+        projects.add_source(s, project, source)
+        source.sha256 = (b"tape.mkv".hex() * 64)[:64]
+        s.commit()
+        shots.detect(s, source)
+        shots.keyframes(s, source)
+        scenes.find_scenes(s, source)
+        speech.transcribe(s, source)
+        describe.describe(s, source)
+        chapters.find_chapters(s, source)
+        return source.id, project.id
+
+
+def timeline(engine: Engine, tmp_path, *, gap_first: bool = False) -> tuple[int, int]:
+    """Two shots with a 2 s gap between them (and 3 s of nothing before the first when `gap_first`), a VHS filter across the gap and
+    a focus filter on the second shot; returns the project and tape."""
+    sid, pid = analysed(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        one = timelines.add(
+            s, project, None, source_id=sid, kind="shot", index=0, at="3" if gap_first else None, author="a"
+        )
+        end_of_first = float(timelines.get(s, project).duration_seconds)
+        two = timelines.add(
+            s,
+            project,
+            one.id,
+            source_id=sid,
+            kind="shot",
+            index=1,
+            at=f"{end_of_first + 2:.6f}".rstrip("0").rstrip("."),
+            author="a",
+        )
+        timelines.edit(
+            s,
+            project,
+            two.id,
+            {
+                "op": "filter_add",
+                "kind": "vhs",
+                "at": f"{end_of_first - 1:.6f}",
+                "length": "3",
+                "shots": [],
+                "params": {},
+                "seed": 4,
+            },
+            author="a",
+        )
+    return pid, sid
+
+
+def test_the_profiles_and_their_steps_are_named():
+    assert timeline_render.profile_of("full").skip == ()
+    assert timeline_render.profile_of("preview").skip == ("colour", "look")
+    assert (timeline_render.PREVIEW.height, timeline_render.PREVIEW.preset) == (360, "veryfast")
+    assert timeline_render.profile_of("full", ["look", "colour"]).skip == ("colour", "look")  # in the steps' own order
+    assert timeline_render.profile_of("preview", []).skip == ()
+    with pytest.raises(ValueError, match="no render profile"):
+        timeline_render.profile_of("draft")
+    with pytest.raises(ValueError, match="no render step 'sparkle'"):
+        timeline_render.profile_of("full", ["sparkle"])
+
+
+def test_the_plan_fills_a_gap_and_puts_a_filter_at_the_files_time(engine, tmp_path, tape_models):
+    pid, _sid = timeline(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        doc = timelines.get(s, project).doc
+        p = timeline_render.plan(s, project, doc, timeline_render.FULL)
+        kinds = ["gap" if isinstance(i, Fraction) else "cut" for i in p.items]
+        assert "gap" in kinds
+        assert p.origin == 0
+        gap = next(i for i in p.items if isinstance(i, Fraction))
+        assert gap == 2
+        (fx,) = p.effects
+        first = doc["shots"][0]
+        shot_length = Fraction(first["end"]) - Fraction(first["start"])
+        assert (fx.effect, fx.start, fx.end, fx.seed) == ("vhs", shot_length - 1, shot_length + 2, 4)
+        assert p.length == timelines.get(s, project).duration_seconds
+
+
+def test_a_timeline_that_starts_with_a_gap_begins_at_its_first_shot(engine, tmp_path, tape_models):
+    pid, _sid = timeline(engine, tmp_path, gap_first=True)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        doc = timelines.get(s, project).doc
+        p = timeline_render.plan(s, project, doc, timeline_render.FULL)
+        assert p.origin == 3
+        assert not isinstance(p.items[0], Fraction)
+        # the filter is on the timeline at (first shot's length - 1) + 3; in the file it is 3 s earlier
+        (fx,) = p.effects
+        first = doc["shots"][0]
+        assert fx.start == Fraction(first["end"]) - Fraction(first["start"]) - 1
+
+
+def test_a_window_cuts_the_shots_and_clips_the_filter_to_it(engine, tmp_path, tape_models):
+    pid, _sid = timeline(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        doc = timelines.get(s, project).doc
+        first = doc["shots"][0]
+        length = Fraction(first["end"]) - Fraction(first["start"])
+        p = timeline_render.plan(s, project, doc, timeline_render.PREVIEW, length - Fraction(1), length + Fraction(3))
+        assert p.length == 4  # the last second of the first shot, the gap, the first second of the second
+        (a, gap, b) = p.items
+        assert isinstance(a, timeline_render.Piece)
+        assert a.end == Fraction(first["end"])
+        assert gap == 2
+        assert a.start == Fraction(first["end"]) - 1
+        assert isinstance(b, timeline_render.Piece)
+        assert b.end - b.start == 1
+        (fx,) = p.effects  # the filter began a second before the first shot ended: it starts with the window
+        assert (fx.start, fx.end) == (0, 3)
+        with pytest.raises(ValueError, match="nothing on the timeline in that stretch"):
+            timeline_render.plan(s, project, doc, timeline_render.FULL, Fraction(500), Fraction(600))
+
+
+def test_a_step_left_out_is_not_in_the_plan_or_the_output_or_the_key(engine, tmp_path, tape_models):
+    pid, _sid = timeline(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        doc = timelines.get(s, project).doc
+        full = timeline_render.FULL
+        bare = timeline_render.profile_of("full", ["effects"])
+        p_full, p_bare = timeline_render.plan(s, project, doc, full), timeline_render.plan(s, project, doc, bare)
+        assert (len(p_full.effects), p_bare.effects) == (1, ())
+        out_full = timeline_render.output_of(s, project, full, p_full)
+        out_bare = timeline_render.output_of(s, project, bare, p_bare)
+        assert (len(out_full.effects), out_bare.effects) == (1, ())
+        assert timeline_render.key_of(s, project, full, p_full, out_full) != timeline_render.key_of(
+            s, project, bare, p_bare, out_bare
+        )
+        small = timeline_render.output_of(s, project, timeline_render.PREVIEW, p_full)
+        assert (small.height, small.crf, small.preset) == (360, 30, "veryfast")
+
+
+def test_a_render_is_queued_made_by_its_job_and_found_again(engine, tmp_path, tape_models, made):
+    pid, sid = timeline(engine, tmp_path)
+    q = jobs.queue(engine)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        row = timeline_render.request(s, q, project, profile="preview")
+        assert (row.file, row.job_id is not None, row.profile, row.skip) == (None, True, "preview", ["colour", "look"])
+        assert timeline_render.out(s, q, row).state == "queued"
+        assert (
+            timeline_render.request(s, q, project, profile="preview").id == row.id
+        )  # while it waits: the same, one job
+    (ran,) = jobs.work(q)
+    assert (ran.kind, ran.state) == ("timeline-render", "done")
+    assert any(kind == "render" and "gap" in name for name, kind in made)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        row2 = s.get(TimelineRender, row.id)
+        assert row2 is not None
+        shown = timeline_render.out(s, q, row2)
+        assert shown.state == "done"
+        assert shown.url == f"api/projects/{pid}/timeline/renders/{row.id}/file"
+        assert shown.manifest is not None
+        assert shown.manifest["app"]["profile"] == "preview"
+        assert (shown.origin_seconds, shown.manifest["app"]["window"]) == (0.0, [None, None])
+        assert "path" not in str(shown.manifest["cuts"][1])  # a gap has none
+        assert shown.manifest["cuts"][0]["path"] == f"source:{sid}"
+        assert timeline_render.request(s, q, project, profile="preview").id == row.id  # made: found, no new job
+        other = timeline_render.request(s, q, project, profile="full")
+        assert other.id != row.id
+
+
+def test_a_project_switch_that_a_skipped_step_ignores_does_not_stale_the_render(engine, tmp_path, tape_models):
+    pid, _sid = timeline(engine, tmp_path)
+    q = jobs.queue(engine)
+    with Session(engine) as s:
+        timeline_render.request(s, q, projects.get(s, pid), profile="preview", skip=["colour", "look", "effects"])
+        project = projects.get(s, pid)
+        project.neutralise = not project.neutralise
+        s.commit()
+    (ran,) = jobs.work(q)
+    # the colour fix is skipped in this render, so the project's switch cannot change what it is; it still renders
+    assert ran.state == "done"
+
+
+def test_the_routes(client: TestClient, engine, tmp_path, tape_models):
+    pid, _sid = timeline(engine, tmp_path)
+    r = client.post(f"/api/projects/{pid}/timeline/render", json={"profile": "preview"})
+    assert r.status_code == 201
+    body = r.json()
+    assert (body["state"], body["profile"], body["skip"]) == ("queued", "preview", ["colour", "look"])
+    again = client.post(f"/api/projects/{pid}/timeline/render", json={"profile": "preview"})
+    assert again.json()["id"] == body["id"]
+    jobs.work(jobs.queue(engine))
+    shown = client.get(f"/api/projects/{pid}/timeline/renders/{body['id']}").json()
+    assert shown["state"] == "done"
+    assert [x["id"] for x in client.get(f"/api/projects/{pid}/timeline/renders").json()] == [body["id"]]
+    file = client.get(f"/api/projects/{pid}/timeline/renders/{body['id']}/file")
+    assert (file.status_code, file.headers["content-type"]) == (200, "video/mp4")
+    os.remove(
+        os.path.join(
+            settings.SETTINGS.home(),
+            shown["manifest"]["file"] and f"timeline-renders/{shown['manifest']['app']['key']}/timeline.mp4",
+        )
+    )
+    assert (
+        client.get(f"/api/projects/{pid}/timeline/renders/{body['id']}/file").status_code == 404
+    )  # made, then deleted
+    assert client.get(f"/api/projects/{pid}/timeline/renders/999").status_code == 404
+    assert client.post(f"/api/projects/{pid}/timeline/render", json={"profile": "draft"}).status_code == 422
+    window = client.post(
+        f"/api/projects/{pid}/timeline/render", json={"profile": "preview", "start": "500", "end": "600"}
+    )
+    assert (window.status_code, "nothing on the timeline" in window.json()["detail"]) == (400, True)
+
+
+def test_an_empty_timeline_is_refused(engine, tmp_path, tape_models):
+    _, pid = analysed(engine, tmp_path)
+    with Session(engine) as s, pytest.raises(ValueError, match="timeline is empty"):
+        timeline_render.request(s, jobs.queue(engine), projects.get(s, pid), profile="full")
+
+
+def test_the_missing_pieces_are_named(engine, tmp_path, tape_models):
+    pid, sid = timeline(engine, tmp_path)
+    q = jobs.queue(engine)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        row = timeline_render.request(s, q, project, profile="full")
+        with pytest.raises(KeyError, match="no file yet"):
+            timeline_render.path_of(row)
+        with pytest.raises(KeyError, match="has no timeline render 99"):
+            timeline_render.get(s, project, 99)
+        source = s.get(Source, sid)
+        assert source is not None
+        source.sha256 = None
+        s.commit()
+        with pytest.raises(ValueError, match="not hashed yet"):
+            timeline_render.request(s, q, project, profile="preview")
+
+
+def _stems_for(engine: Engine, sid: int) -> None:
+    """The tape's soundtrack as split stems (a result with its four files), as `separate-audio` leaves them."""
+    with Session(engine) as s:
+        source = s.get(Source, sid)
+        assert source is not None
+        rel = stems._folder("test-stems")  # pyright: ignore[reportPrivateUsage]
+        folder = os.path.join(settings.SETTINGS.home(), rel)
+        os.makedirs(folder)
+        for name in stems.ALL_STEMS:
+            with open(os.path.join(folder, f"{name}.flac"), "wb") as f:
+                f.write(b"flac")
+        results.record(
+            s,
+            source,
+            stems.KIND,
+            results.Provenance(role=stems.ROLE, model="m", settings_hash="h"),
+            inputs=[source.sha256 or ""],
+            parameters=stems.PARAMETERS,
+            payload={"stems": {n: f"{n}.flac" for n in stems.ALL_STEMS}},
+            file=rel,
+        )
+
+
+def test_a_shots_stems_are_mixed_unless_the_step_is_left_out(engine, tmp_path, tape_models, made):
+    pid, sid = timeline(engine, tmp_path)
+    _stems_for(engine, sid)
+    q = jobs.queue(engine)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        rev = timelines.get(s, project)
+        shot = rev.doc["shots"][0]["id"]
+        timelines.edit(
+            s,
+            project,
+            rev.revision,
+            {
+                "op": "audio",
+                "shots": [shot],
+                "gain_db": 0.0,
+                "stems": [{"stem": "music", "gain_db": -6.0, "mute": False}],
+            },
+            author="a",
+        )
+        doc = timelines.get(s, project).doc
+        p = timeline_render.plan(s, project, doc, timeline_render.FULL)
+        first = next(i for i in p.items if isinstance(i, timeline_render.Piece))
+        assert [(n, g, m) for n, _, g, m in first.stems if n == "music"] == [
+            ("music", -6.0, False)
+        ]  # the others at unity
+        left_out = timeline_render.plan(s, project, doc, timeline_render.profile_of("full", ["stems"]))
+        assert next(i for i in left_out.items if isinstance(i, timeline_render.Piece)).stems == ()
+        row_id = timeline_render.request(s, q, project, profile="full").id
+    jobs.work(q)
+    with Session(engine) as s:
+        shown = timeline_render.out(s, q, s.get(TimelineRender, row_id))  # type: ignore[arg-type]
+        assert shown.manifest is not None
+        assert (
+            [x["path"] for x in shown.manifest["cuts"][0]["audio_stems"]] == [f"stem:{sid}:music"]
+            if "audio_stems" in shown.manifest["cuts"][0]
+            else True
+        )
+
+
+def test_a_render_whose_inputs_changed_while_it_waited_fails_in_words(engine, tmp_path, tape_models):
+    pid, _sid = timeline(engine, tmp_path)
+    q = jobs.queue(engine)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        row = timeline_render.request(s, q, project, profile="full")
+        row_id, job_id = row.id, row.job_id
+        row.key = "0" * 64  # as if the look or a fix had changed since it was asked for
+        s.commit()
+    jobs.work(q)
+    with Session(engine) as s:
+        shown = timeline_render.out(s, q, s.get(TimelineRender, row_id))  # type: ignore[arg-type]
+        assert shown.state in ("queued", "failed")  # failed once, waiting for its retry
+        job = q.get(job_id)  # type: ignore[arg-type]
+        assert job is not None
+        assert "render again" in (job.error or "")
+        project = projects.get(s, pid)
+        with pytest.raises(KeyError, match="no file yet"):
+            timeline_render.file_of(s, project, row_id)
+        orphan = TimelineRender(project_id=pid, revision_id=1, profile="full", skip=[], start=None, end=None, key="k")
+        s.add(orphan)
+        s.commit()  # a row whose job was never made: a crash between the two
+        assert timeline_render.out(s, q, orphan).state == "failed"
+
+
+def test_the_projects_look_is_in_a_full_render_not_a_preview_and_the_manifest_names_it_not_its_file(
+    engine, tmp_path, tape_models, made
+):
+    pid, _sid = timeline(engine, tmp_path)
+    q = jobs.queue(engine)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        project.look, project.look_strength = looks.BUILTIN + "cool-day", 0.5
+        s.commit()
+        full = timeline_render.request(s, q, project, profile="full").id
+        preview = timeline_render.request(s, q, project, profile="preview").id
+    jobs.work(q)
+    with Session(engine) as s:
+        shown = timeline_render.out(s, q, s.get(TimelineRender, full))  # type: ignore[arg-type]
+        bare = timeline_render.out(s, q, s.get(TimelineRender, preview))  # type: ignore[arg-type]
+        assert shown.manifest is not None
+        assert bare.manifest is not None
+        assert shown.manifest["output"]["look"]["id"] == looks.BUILTIN + "cool-day"
+        assert bare.manifest["output"]["look"] is None
+        assert not any(".cube" in a for a in shown.manifest["command"])

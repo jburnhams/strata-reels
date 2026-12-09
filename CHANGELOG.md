@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-09
+
+**Timeline render and preview: one pipeline, two settings (branch `claude/timeline-render`).** Jonathan: render and preview should both use the full modular pipeline, the preview with quicker settings and lower resolution, skipping some steps entirely. strata-python's `render.Gap` (black and silence between cuts, PR #165) lets the file's time be the timeline's.
+- `src/app/timeline_render.py` **new**: `Profile` (`FULL`, `PREVIEW`), the named steps (`colour`, `look`, `effects`, `stems`), `plan` (the newest revision, or a window of it, into pieces, gaps and effects in the file's time), `output_of`, `key_of`, `request` (finds a finished or queued render of the same key), `make` and the `timeline-render` job, with the manifest recording the profile, skipped steps, window and origin.
+- `src/app/models.py`, `src/app/migrations/20261208_c5a7e1f39b64_timeline_renders.py` **new**: table `timeline_renders`.
+- `src/app/jobs.py`: handler for `timeline-render`. `src/app/server/app.py`: `POST /api/projects/{id}/timeline/render`, `GET .../timeline/renders`, `.../renders/{id}`, `.../renders/{id}/file`; `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `tests/unit/test_timeline_render.py` **new** and the `made` stand-in in `tests/unit/conftest.py` (knows `Gap`); `tests/integration/test_cli.py`: the real ffmpeg renders two shots with a gap in full and a window of it as a preview, frame exact.
+- `docs/overview.md` §6d: the pipeline, profiles, steps, window and limits.
+
 ## 2026-12-08, evening
 
 **Timeline: CodeRabbit's findings on #67.** Fixed: a trim past the end of its tape is refused (`timelines._within_source`, 400, test); deleting a selection that holds a group and lone shots is one action, so a refusal stops the rest and shows its sentence; a restore clears the chosen shots; the Sound panel lists a stem the shot plays that the tape no longer has, so it can be taken off; the mock server answers the project it was asked about, keeps a 404 for a missing shot and expands a scene or chapter into its shots as the server does. Not done (said in `docs/overview.md` §6d): linking the playhead and the preview, measuring the width for Fit to view.

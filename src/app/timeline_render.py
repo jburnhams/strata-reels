@@ -1,0 +1,461 @@
+"""The project's timeline rendered to a file (overview §6d): the full render, or a quick preview of a window, by one pipeline.
+
+- **One pipeline, two settings.** Both are the same function (`plan` reads the timeline into cuts, gaps and effects; `make` hands
+  them to `strata_python.render`). A *profile* only says how: the full render is the output's own size and quality with every
+  step; the preview is a small, fast encode (360 px, a fast preset, a high CRF) that leaves out the steps that cost most and show
+  least while editing. The steps are named (`STEPS`): `colour` (each shot's neutralising fix), `look` (the project's LUT), `effects`
+  (the timeline's filters) and `stems` (a shot's separated stems mixed in place of its own sound). A preview skips `colour` and
+  `look` by default; a person can skip or keep any step on either profile, so "preview with effects" and "full without the look"
+  are the same call with a different list.
+- **A window.** `start`/`end` (timeline seconds) render only that stretch: shots are cut to it, filters are clipped and moved to
+  it, so a short real render shows a filter at work without rendering the project. A filter that is only partly inside the window
+  runs over the part that is, so it is a close look, not a bit-exact slice of the full render.
+- **The file's time is the timeline's.** A gap between shots is black and silence (`render.Gap`), so a filter placed at 12 s on the
+  timeline is at 12 s in the file. The render begins at its first shot (the render needs picture to take its size from): a timeline
+  that starts with a gap, or a window that does, is shifted by that much, and the manifest says by how much (`origin`).
+- **Never changes the tape or the document.** A render is a row (`models.TimelineRender`) with the revision it is of, a key (the
+  hash of everything the file depends on: each cut's tape SHA-256, stems, fixes, look, effects, recipe, output) and its file under
+  the app's home, `timeline-renders/<key>/timeline.mp4`, with `manifest.json` beside it. The same key is rendered once.
+- It runs on the job queue (kind `timeline-render`, one job, deduped, holding `disk`), so a long render holds no request."""
+
+import dataclasses
+import datetime
+import hashlib
+import json
+import os
+import re
+from collections.abc import Sequence
+from fractions import Fraction
+from typing import Any
+
+from pydantic import Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from strata_python import effects, files, mediatime, render
+from strata_python.contracts import ApiModel
+from strata_python.grade import Grade
+from strata_python.tasks import report_progress
+from strata_python.tasks.queue import Job, Queue
+
+from app import colour, looks, renders, results, settings, timeline_doc, timelines
+from app.models import Project, Source, TimelineRender, TimelineRevision
+
+KIND = "timeline-render"
+STEPS: tuple[str, ...] = ("colour", "look", "effects", "stems")
+State = renders.State
+
+
+@dataclasses.dataclass(frozen=True)
+class Profile:
+    """How a timeline is rendered: the output's size and speed, and which steps run."""
+
+    name: str
+    height: int | None
+    crf: int
+    preset: str
+    skip: tuple[str, ...]
+
+
+FULL = Profile("full", renders.OUTPUT.height, renders.OUTPUT.crf, renders.OUTPUT.preset, ())
+# 360 px and a fast preset: a window of a minute in well under it on an ordinary machine. The colour fix and the look are what a
+# person judges in the full render, not while placing shots; the filters stay, since previewing them is a reason to preview.
+PREVIEW = Profile("preview", 360, 30, "veryfast", ("colour", "look"))
+PROFILES = {"full": FULL, "preview": PREVIEW}
+
+
+def profile_of(name: str, skip: Sequence[str] | None = None) -> Profile:
+    """The named profile, with `skip` in place of its own list of left-out steps when one is given. ValueError for an unknown
+    profile or step."""
+    base = PROFILES.get(name)
+    if base is None:
+        raise ValueError(f"there is no render profile {name!r}; the profiles are {', '.join(PROFILES)}")
+    if skip is None:
+        return base
+    unknown = sorted(set(skip) - set(STEPS))
+    if unknown:
+        raise ValueError(f"there is no render step {unknown[0]!r}; the steps are {', '.join(STEPS)}")
+    return dataclasses.replace(base, skip=tuple(s for s in STEPS if s in skip))
+
+
+@dataclasses.dataclass(frozen=True)
+class Piece:
+    """One cut of a tape: a stretch of one source with the fix to apply and the stems to mix (none: its own sound)."""
+
+    shot: str
+    source_id: int
+    start: Fraction
+    end: Fraction
+    gain_db: float
+    grade: Grade | None
+    stems: tuple[tuple[str, str, float, bool], ...] = ()  # (name, path, gain_db, mute) as resolved; part of the key
+
+
+@dataclasses.dataclass(frozen=True)
+class Plan:
+    """What the render is made of, in order: pieces and gaps (a gap is its length in seconds), the effects on the whole edit in
+    the edit's own time, and where the edit starts on the timeline."""
+
+    items: tuple[Piece | Fraction, ...]
+    effects: tuple[effects.Applied, ...]
+    origin: Fraction
+    length: Fraction
+
+
+def _window(doc: dict[str, Any], start: Fraction | None, end: Fraction | None) -> tuple[Fraction, Fraction]:
+    lo = max(start or Fraction(0), Fraction(0))
+    hi = timeline_doc.end_of(doc) if end is None else min(end, timeline_doc.end_of(doc))
+    if hi <= lo:
+        raise ValueError("there is nothing on the timeline in that stretch to render")
+    return lo, hi
+
+
+def plan(
+    db: Session,
+    project: Project,
+    doc: dict[str, Any],
+    prof: Profile,
+    start: Fraction | None = None,
+    end: Fraction | None = None,
+) -> Plan:
+    """Read `doc` (a timeline document) into the render's items for the window `[start, end)` of the timeline. The colour fix
+    applies when the project has it on and the profile does not skip it. ValueError when the window holds nothing, or a shot's
+    tape has no stems yet where its stems are asked for."""
+    from app import stems as stems_mod
+
+    lo, hi = _window(doc, start, end)
+    fix = project.neutralise and "colour" not in prof.skip
+    items: list[Piece | Fraction] = []
+    cursor = lo
+    origin: Fraction | None = None
+    for shot in sorted(doc["shots"], key=lambda s: (mediatime.rational(s["at"]), s["id"])):
+        a = mediatime.rational(shot["at"])
+        b = a + mediatime.rational(shot["end"]) - mediatime.rational(shot["start"])
+        if b <= lo or a >= hi:
+            continue
+        cut_a, cut_b = max(a, lo), min(b, hi)
+        src_start = mediatime.rational(shot["start"]) + (cut_a - a)
+        src_end = src_start + (cut_b - cut_a)
+        if origin is None:
+            origin, cursor = cut_a, cut_a  # the render begins with picture
+        elif cut_a > cursor:
+            items.append(cut_a - cursor)
+        source = db.get(Source, int(shot["source_id"]))
+        if source is None:
+            raise KeyError(f"source {shot['source_id']} is gone")
+        mix = {
+            s["stem"]: {"gain_db": s.get("gain_db", 0.0), "mute": bool(s.get("mute"))} for s in shot.get("stems") or ()
+        }
+        resolved: tuple[tuple[str, str, float, bool], ...] = ()
+        if mix and "stems" not in prof.skip:
+            _, found = stems_mod.resolve_clip_stems(db, source, mix)
+            resolved = tuple((s["name"], s["path"], float(s["gain_db"]), bool(s["mute"])) for s in found)
+        for p in colour.spans(db, source, src_start, src_end, fix=fix):
+            items.append(
+                Piece(shot["id"], source.id, p.start, p.end, float(shot.get("gain_db", 0.0)), p.grade, resolved)
+            )
+        cursor = cut_b
+    if origin is None:
+        raise ValueError("there is nothing on the timeline in that stretch to render")
+    total = cursor - origin
+    return Plan(tuple(items), _effects(doc, prof, origin, total), origin, total)
+
+
+def _effects(doc: dict[str, Any], prof: Profile, origin: Fraction, total: Fraction) -> tuple[effects.Applied, ...]:
+    """The timeline's filters in the edit's time: moved by `origin`, clipped to the render, those outside it left out."""
+    if "effects" in prof.skip:
+        return ()
+    out: list[effects.Applied] = []
+    for f in sorted(doc.get("filters") or (), key=lambda f: (mediatime.rational(f["at"]), f["id"])):
+        a = mediatime.rational(f["at"]) - origin
+        b = a + mediatime.rational(f["length"])
+        a, b = max(a, Fraction(0)), min(b, total)
+        if b <= a:
+            continue
+        out.append(effects.Applied(f["kind"], f.get("params") or {}, int(f.get("seed") or 0), a, b))
+    return tuple(out)
+
+
+def output_of(db: Session, project: Project, prof: Profile, p: Plan) -> render.Output:
+    """The output for `p`: the profile's size and quality, the project's look unless left out, the plan's effects."""
+    look = None if "look" in prof.skip else looks.resolve(project.look, project.look_strength)
+    return render.Output(height=prof.height, crf=prof.crf, preset=prof.preset, look=look, effects=tuple(p.effects))
+
+
+def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render.Output) -> str:
+    """hash(every cut and gap with its tape's SHA-256, stems, fixes, the look, the effects, the recipe, the output)."""
+    shas: dict[str, str] = {}
+    body: list[Any] = []
+    for it in p.items:
+        if isinstance(it, Fraction):
+            body.append(["gap", mediatime.text(it)])
+            continue
+        source = db.get(Source, it.source_id)
+        if source is None or source.sha256 is None:
+            raise ValueError(f"a shot's tape (source {it.source_id}) is not hashed yet: render it after the hash step")
+        shas[str(source.id)] = source.sha256
+        body.append(
+            [
+                it.source_id,
+                mediatime.text(it.start),
+                mediatime.text(it.end),
+                it.gain_db,
+                None if it.grade is None else it.grade.to_json(),
+                [[n, g, m] for n, _, g, m in it.stems],
+            ]
+        )
+    out = dataclasses.replace(output, look=None).to_json()
+    look = renders._look_key(output, project)  # pyright: ignore[reportPrivateUsage]
+    data = {"items": body, "sources": shas, "recipe": render.RECIPE, "output": out, "look": look}
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+# --- rows ------------------------------------------------------------------------------------------------------------------------
+
+
+class TimelineRenderOut(ApiModel):
+    """A render of the timeline: its job's state while it is made, then its file. `url` plays or downloads it once `done`."""
+
+    id: int
+    project_id: int
+    revision_id: int
+    profile: str
+    skip: list[str] = Field(description="the steps this render leaves out")
+    start: str | None = Field(
+        description="exact seconds on the timeline where the window begins; None for the beginning"
+    )
+    end: str | None
+    job_id: int | None
+    state: State
+    error: str | None = Field(description="why the job failed, in its words")
+    created: datetime.datetime
+    finished: datetime.datetime | None
+    url: str | None = Field(description="the file, relative to the app's base; None until it is made")
+    sha256: str | None
+    bytes: int | None
+    duration_seconds: float | None
+    origin_seconds: float | None = Field(description="where on the timeline the file begins (its first shot)")
+    manifest: dict[str, Any] | None
+
+
+def folder(key: str) -> str:
+    return os.path.join("timeline-renders", key)
+
+
+def path_of(r: TimelineRender) -> str:
+    """The rendered file's absolute path. KeyError before it is made."""
+    if r.file is None:
+        raise KeyError(f"render {r.id} has no file yet")
+    return os.path.join(settings.SETTINGS.home(), r.file)
+
+
+def _rational(text: str | None) -> Fraction | None:
+    return None if text is None else mediatime.rational(text)
+
+
+def request(
+    db: Session,
+    q: Queue,
+    project: Project,
+    *,
+    profile: str,
+    skip: Sequence[str] | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> TimelineRender:
+    """The render of the timeline's newest revision in `profile`: the one already made (its file still there) or being made, else
+    a new row and its queued job. ValueError for an empty window, an unknown profile or step, or a tape not hashed yet."""
+    rev = timelines.head(db, project)
+    if rev is None or not rev.doc["shots"]:
+        raise ValueError("the timeline is empty: there is nothing to render")
+    prof = profile_of(profile, skip)
+    lo, hi = _rational(start), _rational(end)
+    p = plan(db, project, rev.doc, prof, lo, hi)
+    key = key_of(db, project, prof, p, output_of(db, project, prof, p))
+    for r in db.scalars(
+        select(TimelineRender)
+        .where(TimelineRender.project_id == project.id, TimelineRender.key == key)
+        .order_by(TimelineRender.id.desc())
+    ):
+        if r.file is not None and os.path.isfile(path_of(r)):
+            return r
+        if r.file is None and r.job_id is not None:
+            job = q.get(r.job_id)
+            if job is not None and job.state in ("queued", "running"):
+                return r
+    row = TimelineRender(
+        project_id=project.id,
+        revision_id=rev.id,
+        profile=prof.name,
+        skip=list(prof.skip),
+        start=None if lo is None else mediatime.text(lo),
+        end=None if hi is None else mediatime.text(hi),
+        key=key,
+    )
+    # The row first, then its job: the queue writes on its own connection, which must not wait on this session's.
+    db.add(row)
+    db.commit()
+    row.job_id = q.enqueue(
+        KIND, {"render": row.id}, domain=f"timeline-render:{row.id}", resources=["disk"], dedupe=True
+    )
+    db.commit()
+    return row
+
+
+def of_project(db: Session, project: Project) -> list[TimelineRender]:
+    return list(
+        db.scalars(
+            select(TimelineRender).where(TimelineRender.project_id == project.id).order_by(TimelineRender.id.desc())
+        )
+    )
+
+
+def get(db: Session, project: Project, render_id: int) -> TimelineRender:
+    r = db.get(TimelineRender, render_id)
+    if r is None or r.project_id != project.id:
+        raise KeyError(f"project {project.id} has no timeline render {render_id}")
+    return r
+
+
+def file_of(db: Session, project: Project, render_id: int) -> str:
+    """The rendered file's path; KeyError before it is made or once it is gone."""
+    path = path_of(get(db, project, render_id))
+    if not os.path.isfile(path):
+        raise KeyError(f"timeline render {render_id}'s file is gone: render the timeline again")
+    return path
+
+
+def out(db: Session, q: Queue, r: TimelineRender) -> TimelineRenderOut:
+    job = None if r.job_id is None else q.get(r.job_id)
+    state: State
+    if r.file is not None:
+        state = "done"
+    elif job is None:
+        state = "failed"
+    else:
+        state = job.state if job.state in ("queued", "running", "cancelled") else "failed"  # type: ignore[assignment]
+    m = r.manifest
+    return TimelineRenderOut(
+        id=r.id,
+        project_id=r.project_id,
+        revision_id=r.revision_id,
+        profile=r.profile,
+        skip=list(r.skip),
+        start=r.start,
+        end=r.end,
+        job_id=r.job_id,
+        state=state,
+        error=None if job is None or state != "failed" else (job.error or "The render stopped."),
+        created=renders._utc(r.created),  # pyright: ignore[reportPrivateUsage]
+        finished=None if r.finished is None else renders._utc(r.finished),  # pyright: ignore[reportPrivateUsage]
+        url=None if r.file is None else f"api/projects/{r.project_id}/timeline/renders/{r.id}/file",
+        sha256=r.sha256,
+        bytes=r.bytes,
+        duration_seconds=None if m is None else float(mediatime.rational(m["file"]["duration"])),
+        origin_seconds=None if m is None else float(mediatime.rational(m["app"]["origin"])),
+        manifest=m,
+    )
+
+
+# --- the job ---------------------------------------------------------------------------------------------------------------------
+
+
+def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> TimelineRender:
+    """Render `r` into its folder and stamp the row with the file and its manifest."""
+    from app import jobs
+
+    rev = db.get(TimelineRevision, r.revision_id)
+    project = db.get(Project, r.project_id)
+    if rev is None or project is None:
+        raise KeyError(f"timeline render {r.id}'s timeline is gone")
+    prof = profile_of(r.profile, list(r.skip))
+    p = plan(db, project, rev.doc, prof, _rational(r.start), _rational(r.end))
+    output = output_of(db, project, prof, p)
+    if (
+        key_of(db, project, prof, p, output) != r.key
+    ):  # a tape's stems, the look or a colour fix changed while it waited
+        raise ValueError(
+            f"timeline render {r.id}'s stems, look or colour fix changed since it was queued; render again"
+        )
+    sources: dict[int, Source] = {}
+    cuts: list[render.Cut | render.Gap] = []
+    stem_labels: dict[str, str] = {}
+    for it in p.items:
+        if isinstance(it, Fraction):
+            cuts.append(render.Gap(it))
+            continue
+        if it.source_id not in sources:
+            s = db.get(Source, it.source_id)
+            if s is None:
+                raise KeyError(f"source {it.source_id} is gone")
+            jobs.same_footage(s.path, s.fingerprint)
+            sources[it.source_id] = s
+        src = sources[it.source_id]
+        audio = tuple(render.AudioStem(path, gain_db=g, mute=m) for _, path, g, m in it.stems)
+        for name, path, _, _ in it.stems:
+            stem_labels[path] = f"stem:{src.id}:{name}"
+        cuts.append(
+            render.Cut(
+                src.path, mediatime.Span.of(it.start, it.end), gain_db=it.gain_db, audio_stems=audio, grade=it.grade
+            )
+        )
+    total = float(p.length)
+    rel = os.path.join(folder(r.key), "timeline.mp4")
+    home = settings.SETTINGS.home()
+    target = os.path.join(home, rel)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    results.release(db)  # the render takes as long as the timeline and more: nothing in it reads the database
+    made = render.render(
+        cuts,
+        target,
+        output=output,
+        progress=lambda s: report_progress(int(s), int(total) or None, f"render: {int(s)} s of {int(total)} s"),
+    )
+    manifest: dict[str, Any] = {
+        "app": {
+            "project": r.project_id,
+            "timeline_revision": rev.id,
+            "key": r.key,
+            "job": job_id,
+            "profile": prof.name,
+            "skip": list(prof.skip),
+            "window": [r.start, r.end],
+            "origin": mediatime.text(p.origin),
+            "sources": [
+                {"id": s.id, "name": s.name, "sha256": s.sha256, "fingerprint": s.fingerprint} for s in sources.values()
+            ],
+        },
+        **made.manifest(),
+    }
+    manifest["command"] = [renders._shown(a, sources, target, stem_labels) for a in manifest["command"]]  # pyright: ignore[reportPrivateUsage]
+    if output.look is not None:
+        look_key = renders._look_key(output, project)  # pyright: ignore[reportPrivateUsage]
+        if look_key is not None:
+            manifest["output"]["look"] = look_key
+            shown = f"look:{look_key['id']}"
+            manifest["command"] = [
+                re.sub(r"file='[^']*'", f"file='{shown}'", a.replace(output.look.path, shown))
+                for a in manifest["command"]
+            ]
+    for cut in manifest["cuts"]:
+        if "path" in cut:
+            cut["path"] = renders._shown(cut["path"], sources, target, stem_labels)  # pyright: ignore[reportPrivateUsage]
+        for st in cut.get("audio_stems") or ():
+            st["path"] = renders._shown(st["path"], sources, target, stem_labels)  # pyright: ignore[reportPrivateUsage]
+    files.write_json_atomic(os.path.join(home, folder(r.key), "manifest.json"), manifest)
+    r.file, r.sha256, r.bytes, r.manifest = rel, made.sha256, made.bytes, manifest
+    r.finished = datetime.datetime.now(datetime.UTC)
+    db.commit()
+    return r
+
+
+def run(job: Job) -> dict[str, Any]:
+    """The `timeline-render` job: make the render its options name."""
+    from app import jobs
+
+    with Session(jobs.records()) as db:
+        r = db.get(TimelineRender, int(job.options["render"]))
+        if r is None:
+            raise KeyError(f"there is no timeline render {job.options['render']}")
+        if r.file is None:
+            make(db, r, job_id=job.id)
+        return {"render": r.id, "file": r.file, "sha256": r.sha256}

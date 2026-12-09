@@ -1,7 +1,7 @@
 // A stand-in for src/app/timelines.py: one timeline per project as a list of saved states, each edit saving a new one. Written
 // to answer like the server for what the screens do (add, move, trim, group, ungroup, delete, go back, and a refusal when the
 // edit names an older state), with plain numbers where the server keeps exact fractions.
-import type { Step, TimelineState } from '../api'
+import type { Step, TimelineRender, TimelineRenderIn, TimelineState } from '../api'
 import { tapeScenes } from './tape'
 
 type Stem = { stem: string; gain_db: number; mute: boolean }
@@ -178,4 +178,36 @@ export function exampleTimeline(source: number): TimelineSteps {
   })
   if ('detail' in made) throw new Error(made.detail)
   return made
+}
+
+/** A render of the timeline as the routes answer it (src/app/timeline_render.py): queued, running, done or failed. */
+export function timelineRenderOf(
+  id: number,
+  project: number,
+  revision: number,
+  body: TimelineRenderIn,
+  state: TimelineRender['state'],
+): TimelineRender {
+  const done = state === 'done'
+  const skip = body.skip ?? (body.profile === 'preview' ? ['colour', 'look'] : [])
+  return {
+    id,
+    project_id: project,
+    revision_id: revision,
+    profile: body.profile ?? 'preview',
+    skip,
+    start: body.start ?? null,
+    end: body.end ?? null,
+    job_id: 60 + id,
+    state,
+    error: state === 'failed' ? 'christmas-1996.mkv has changed since it was added: add it again' : null,
+    created: '2026-12-09T09:00:00Z',
+    finished: done ? '2026-12-09T09:00:20Z' : null,
+    url: done ? `api/projects/${project}/timeline/renders/${id}/file` : null,
+    sha256: done ? 'c3a1'.repeat(16) : null,
+    bytes: done ? (body.profile === 'full' ? 182_400_000 : 4_100_000) : null,
+    duration_seconds: done ? 12 : null,
+    origin_seconds: done ? 0 : null,
+    manifest: done ? { app: { skip }, file: { duration: '12' } } : null,
+  }
 }
