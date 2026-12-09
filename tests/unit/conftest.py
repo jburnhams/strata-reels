@@ -109,7 +109,13 @@ def made(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
             cuts=[
                 {"gap": True, "length": str(c.length)}
                 if isinstance(c, render.Gap)
-                else {"path": c.path, "span": c.span.to_json()}
+                else {
+                    "path": c.path,
+                    "span": c.span.to_json(),
+                    **(
+                        {"look": c.look.to_json()} if c.look is not None and c.look.strength > 0 else {}
+                    ),  # as the real one
+                }
                 for c in cuts
             ],
             output=(output or render.Output()).to_json(),

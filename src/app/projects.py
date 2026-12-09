@@ -31,10 +31,19 @@ class ProjectOut(ApiModel):
     neutralise: bool = Field(description="whether renders get each shot's colour fix (`colour`)")
 
 
+class SourceLookOut(ApiModel):
+    """The look a source has in a project (none for the sources with none)."""
+
+    source_id: int
+    look: str = Field(description="the id of the look laid on this source's cuts in this project (`looks`)")
+    look_strength: float = Field(description="how much of it, 0 to 1")
+
+
 class ProjectDetail(ProjectOut):
     """A project with its sources, in the order it plays them."""
 
     members: list[sources.Described]
+    source_looks: list[SourceLookOut] = Field(description="the sources that have a look of their own in this project")
 
 
 def _utc(t: datetime.datetime) -> datetime.datetime:
@@ -101,6 +110,33 @@ def set_look(
         project.neutralise = neutralise
     db.flush()
     return project
+
+
+def _link(db: Session, project: Project, source: Source) -> ProjectSource:
+    link = db.get(ProjectSource, (project.id, source.id))
+    if link is None:
+        raise KeyError(f"{source.name} is not in the project {project.name}")
+    return link
+
+
+def set_source_look(db: Session, project: Project, source: Source, look: str | None, strength: float) -> None:
+    """Give `source` a look in `project` (None clears it): laid on each of its cuts in this project's renders, after the shot's
+    colour fix, before the project's own look. Another project keeps its own. KeyError for a source not in the project or an id
+    that is not a look, ValueError for a strength outside 0 to 1. Renders made already keep the look they had."""
+    if not 0.0 <= strength <= 1.0:
+        raise ValueError("a look's strength is 0 to 1")
+    link = _link(db, project, source)
+    link.look = None if look is None else looks.check(look)
+    link.look_strength = strength
+    db.flush()
+
+
+def source_looks(db: Session, project: Project) -> dict[int, tuple[str, float]]:
+    """Each source's own look in `project`: source id -> (look id, strength), only those that have one."""
+    rows = db.scalars(
+        select(ProjectSource).where(ProjectSource.project_id == project.id, ProjectSource.look.is_not(None))
+    )
+    return {r.source_id: (r.look, r.look_strength) for r in rows if r.look is not None}
 
 
 def _lock(db: Session, project: Project) -> None:
@@ -186,4 +222,8 @@ def out(db: Session, project: Project) -> ProjectOut:
 
 def detail(db: Session, project: Project) -> ProjectDetail:
     base: dict[str, Any] = out(db, project).model_dump()
-    return ProjectDetail(**base, members=[sources.Described.of(s) for s in members(db, project)])
+    own = [
+        SourceLookOut(source_id=i, look=lk, look_strength=st)
+        for i, (lk, st) in sorted(source_looks(db, project).items())
+    ]
+    return ProjectDetail(**base, members=[sources.Described.of(s) for s in members(db, project)], source_looks=own)

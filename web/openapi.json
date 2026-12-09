@@ -2513,6 +2513,14 @@
       "title": "Reels",
       "type": "integer"
      },
+     "source_looks": {
+      "description": "the sources that have a look of their own in this project",
+      "items": {
+       "$ref": "#/components/schemas/SourceLookOut"
+      },
+      "title": "Source Looks",
+      "type": "array"
+     },
      "sources": {
       "title": "Sources",
       "type": "integer"
@@ -2527,7 +2535,8 @@
      "look",
      "look_strength",
      "neutralise",
-     "members"
+     "members",
+     "source_looks"
     ],
     "title": "ProjectDetail",
     "type": "object"
@@ -4005,6 +4014,55 @@
      "path"
     ],
     "title": "SourceIn",
+    "type": "object"
+   },
+   "SourceLookIn": {
+    "additionalProperties": false,
+    "properties": {
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Look"
+     },
+     "strength": {
+      "default": 1.0,
+      "title": "Strength",
+      "type": "number"
+     }
+    },
+    "title": "SourceLookIn",
+    "type": "object"
+   },
+   "SourceLookOut": {
+    "description": "The look a source has in a project (none for the sources with none).",
+    "properties": {
+     "look": {
+      "description": "the id of the look laid on this source's cuts in this project (`looks`)",
+      "title": "Look",
+      "type": "string"
+     },
+     "look_strength": {
+      "description": "how much of it, 0 to 1",
+      "title": "Look Strength",
+      "type": "number"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "source_id",
+     "look",
+     "look_strength"
+    ],
+    "title": "SourceLookOut",
     "type": "object"
    },
    "SpeakerIdentityOut": {
@@ -6807,6 +6865,64 @@
      }
     },
     "summary": "Delete Project Source"
+   }
+  },
+  "/api/projects/{project_id}/sources/{source_id}/look": {
+   "put": {
+    "operationId": "put_source_look_api_projects__project_id__sources__source_id__look_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SourceLookIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Source Look"
    }
   },
   "/api/projects/{project_id}/timeline": {
