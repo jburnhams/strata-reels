@@ -156,6 +156,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/looks/video-previews/{key}.mp4": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Look Video Preview */
+        get: operations["get_look_video_preview_api_looks_video_previews__key__mp4_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/people": {
         parameters: {
             query?: never;
@@ -322,6 +339,23 @@ export interface paths {
         put?: never;
         /** Post Colour Studio Match Set */
         post: operations["post_colour_studio_match_set_api_projects__project_id__colour_studio_match_set_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio/{source_id}/preview-video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Colour Studio Preview Video */
+        post: operations["post_colour_studio_preview_video_api_projects__project_id__colour_studio__source_id__preview_video_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2905,6 +2939,43 @@ export interface components {
             /** Start */
             start: number;
         };
+        /** PreviewVideoIn */
+        PreviewVideoIn: {
+            /** Fix */
+            fix?: boolean | null;
+            /** Look */
+            look?: string | null;
+            /**
+             * Seconds
+             * @default 5
+             */
+            seconds: number;
+            /**
+             * Strength
+             * @default 1
+             */
+            strength: number;
+        };
+        /**
+         * PreviewVideoOut
+         * @description A short preview clip rendered with the chosen colour fix and look.
+         */
+        PreviewVideoOut: {
+            /**
+             * Duration
+             * @description length of the preview clip in seconds
+             */
+            duration: number;
+            /** Key */
+            key: string;
+            /**
+             * Start
+             * @description start second in the source tape
+             */
+            start: number;
+            /** Url */
+            url: string;
+        };
         /**
          * Progress
          * @description How far a task has got. `total` None means not known yet; `text` is the line a person reads ("Page 3 of 40").
@@ -4490,6 +4561,35 @@ export interface operations {
             };
         };
     };
+    get_look_video_preview_api_looks_video_previews__key__mp4_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_known_api_people_get: {
         parameters: {
             query?: {
@@ -4716,6 +4816,7 @@ export interface operations {
             query?: {
                 look?: string | null;
                 strength?: number;
+                fix?: boolean | null;
             };
             header?: never;
             path: {
@@ -4885,11 +4986,48 @@ export interface operations {
             };
         };
     };
+    post_colour_studio_preview_video_api_projects__project_id__colour_studio__source_id__preview_video_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewVideoIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewVideoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_colour_studio_picture_api_projects__project_id__colour_studio__source_id___way__get: {
         parameters: {
             query?: {
                 look?: string | null;
                 strength?: number;
+                fix?: boolean | null;
             };
             header?: never;
             path: {

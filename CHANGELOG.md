@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Unified Colour & Look tab with click-to-compare and clip preview video (branch `colour-studio-unified`).** Jonathan: merge the Look and Colour screens into one, let images be clicked to view large and compare in different ways with `strata-react`, and add a button to generate a preview video of a clip with the chosen look.
+- `web/src/screens/ProjectScreen.tsx`, `web/src/screens/ColourStudio.tsx`: merged the separate `Look` tab (`LookPanel.tsx` removed) into the single `Colour` tab, bringing the project-wide "Fix each shot's colour first" switch and "Apply to project" action alongside per-source tagging, set matching, reference fitting, and `.cube` export.
+- `web/src/screens/ColourStudio.tsx`: clicking any source picture opens a full-size `Dialog` with `strata-react`'s `Compare` component (side-by-side, swipe, fade, blink, difference) and pair selector; video sources offer a "Preview video" button that renders and plays a short MP4 slice with the active fix and look.
+- `src/app/looks.py`, `src/app/colourstudio.py`, `src/app/server/app.py`: added live `fix` query override on `GET /api/projects/{id}/colour-studio` and picture endpoints, cached clip preview rendering (`looks.preview_video`, `colourstudio.preview_video`), `POST /api/projects/{id}/colour-studio/{source_id}/preview-video`, and `GET /api/looks/video-previews/{key}.mp4`.
+- `tests/unit/test_colourstudio.py`, `web/tests/integration/ColourStudio.test.tsx`, `web/stories/project.stories.tsx`, and Colour tab visual baselines updated.
+
 **Flagship built-in looks: well-preserved 1990s family film (A/B/C) and consistent modern documentary (N1/N2) (branch `built-in-film-modern-looks`).** Jonathan: support the two main looks from the 2026-12-09 colour design briefs as built-in looks.
 - `src/app/film_looks.py` **new**: pure-Python OKLab / OKLCh transforms with Fritsch–Carlson monotonic cubic (PCHIP) luminance curves, hue-preserving gamut bisection, extreme-tone chroma roll-off, selective foliage/blue hue shaping, and selective red/blue density with skin and neutral protection.
 - `src/app/looks.py`: registered five flagship looks at the top of `_BUILTINS` under `"Family film"` (`builtin:family-film-cinema`, `builtin:family-film-reversal`, `builtin:family-film-print`) and `"Modern"` (`builtin:modern-documentary`, `builtin:modern-bright-family`).

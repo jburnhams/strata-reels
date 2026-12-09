@@ -244,6 +244,7 @@ export const paths = {
   colourStudioApplySet: '/api/projects/:id/colour-studio/apply-set',
   colourStudioFitReference: '/api/projects/:id/colour-studio/fit-reference',
   colourStudioMatchSet: '/api/projects/:id/colour-studio/match-set',
+  colourStudioPreviewVideo: '/api/projects/:id/colour-studio/:source/preview-video',
   colourStudioPicture: '/api/projects/:id/colour-studio/:source/:way',
   projectSource: '/api/projects/:id/sources/:source',
   source: '/api/sources/:id',
@@ -541,6 +542,21 @@ export const handlers = [
       else delete p.sourceLooks[it.source_id]
     }
     return HttpResponse.json(projectOut(p))
+  }),
+  http.post(at(paths.colourStudioPreviewVideo), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const sid = Number(params.source)
+    const s = sourceOf(sid)
+    if (!s || !p.sourceIds.includes(sid)) return notFound(`source ${String(params.source)} is not in the project ${p.name}`)
+    const body = (await request.json()) as { seconds?: number }
+    const key = String(sid).padStart(32, '0')
+    return HttpResponse.json({
+      key,
+      url: `/api/looks/video-previews/${key}.mp4`,
+      start: 12.5,
+      duration: body.seconds ?? 5,
+    })
   }),
   http.get(at(paths.lookSamples), ({ params }) =>
     projectOf(params.id)

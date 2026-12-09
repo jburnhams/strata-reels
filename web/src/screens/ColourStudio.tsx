@@ -1,63 +1,138 @@
-// The Colour tab's question: "Do these sources look like they came from one camera?" The studio (src/app/colourstudio.py,
-// docs/overview.md §6e) lays one look over several of the project's clips and stills at once and says how far apart they are.
+// The Colour tab's question: "How should this project's footage look, and do its sources match?" It merges the project-wide
+// look settings (src/app/looks.py) with the colour studio (src/app/colourstudio.py, docs/overview.md §6e):
 //
-// - each source is shown three ways in a row, through the render's own graph: as shot, with its colour fix, and with the fix and
-//   the chosen look; the readout under it is the source's distance from the set's median colour in each (CIE Lab, one frame per
-//   source), and the header gives the set's mean, so "closer" is a number that fell rather than an impression;
-// - the look and its strength are a draft that rides on the requests; nothing is kept until "Tag", which writes the look onto the
-//   ticked sources in this project (their links, so another project keeps its own: §6d), and every render of the project then
-//   lays it on those sources' cuts automatically, before any filter and under the project's own look;
-// - tagging with no look chosen takes the look off the ticked sources; one filled button, named with its count;
-// - a source with no picture yet is listed and can be ticked, but has no readout until its thumbnails or its colour step exist.
+// - project-wide controls set the project's default look, strength, and whether each shot's colour fix runs first ("Apply to
+//   project"), while the studio previews every source three ways (as shot, colour fixed, with the look) through the render's
+//   own graph and reports each source's Lab distance from the set's median;
+// - clicking any picture opens a full-size strata-react `Compare` dialog (side-by-side, swipe, fade, blink, difference) to
+//   inspect any pair of the three stages up close;
+// - video clips offer a "Preview video" button that renders and plays a short MP4 slice with the active fix and look;
+// - per-source tagging ("Tag N sources") writes the chosen (or set-matched) look onto the ticked sources in this project.
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
   AsyncButton,
+  Button,
   ButtonLink,
   Checkbox,
   ChoiceGroup,
+  Compare,
+  type CompareMode,
   DataView,
+  Dialog,
   EmptyState,
   Field,
   format,
   NativeSelect,
   Slider,
+  Switch,
   useAsyncAction,
   useLoad,
 } from 'strata-react'
 import { api, keys, type ProjectDetail } from '../api'
 
 const NONE = ''
-const WAYS = [
+type Way = 'shot' | 'fixed' | 'look'
+const WAYS: readonly (readonly [Way, string])[] = [
   ['shot', 'As shot'],
   ['fixed', 'Colour fixed'],
   ['look', 'With the look'],
-] as const
+]
+const WAY_LABEL: Record<Way, string> = { shot: 'As shot', fixed: 'Colour fixed', look: 'With the look' }
+const COMPARE_PAIRS: readonly (readonly [Way, Way, string])[] = [
+  ['shot', 'look', 'As shot vs With the look'],
+  ['fixed', 'look', 'Colour fixed vs With the look'],
+  ['shot', 'fixed', 'As shot vs Colour fixed'],
+]
 
 type FittedLook = { id: string; label: string; detail: string }
 type MatchedSet = {
   bySource: Map<number, { look_id: string; stops: number; distance: number | null }>
   spread: number | null
 }
+type CompareTarget = { sourceId: number; name: string; picLook: string; picStrength: number; a: Way; b: Way }
+type PreviewClip = { url: string; start: number; duration: number }
 
 function lookLabel(id: string, names: Map<string, string>): string {
   return names.get(id) ?? (id.startsWith('ref:') ? `Reference look (${id.slice(4, 10)})` : id)
 }
 
+function picUrl(projectId: number, sourceId: number, way: Way, look: string, strength: number, fix: boolean): string {
+  return api.url(
+    `/api/projects/${projectId}/colour-studio/${sourceId}/${way}?${new URLSearchParams({
+      ...(look === NONE ? {} : { look }),
+      strength: String(strength),
+      fix: String(fix),
+    })}`,
+  )
+}
+
+function ClipPreviewButton({
+  projectId,
+  sourceId,
+  name,
+  look,
+  strength,
+  fix,
+}: {
+  projectId: number
+  sourceId: number
+  name: string
+  look: string
+  strength: number
+  fix: boolean
+}) {
+  const [clip, setClip] = useState<PreviewClip | null>(null)
+  const make = useAsyncAction(async () => {
+    const res = await api.post('/api/projects/{project_id}/colour-studio/{source_id}/preview-video', {
+      path: { project_id: projectId, source_id: sourceId },
+      json: { look: look === NONE ? null : look, strength, fix, seconds: 5 },
+    })
+    setClip({ url: res.url, start: res.start, duration: res.duration })
+  })
+  return (
+    <>
+      <AsyncButton
+        variant="outline"
+        size="sm"
+        phase={make.phase}
+        error={make.error}
+        labels={{ idle: 'Preview video', pending: 'Rendering…', done: 'Ready' }}
+        onPress={() => void make.run()}
+      />
+      <Dialog title={`Preview: ${name}`} size="lg" open={clip !== null} onOpenChange={() => setClip(null)}>
+        {clip && (
+          <div className="grid gap-2">
+            {/* biome-ignore lint/a11y/useMediaCaption: preview clip of the user's own source footage */}
+            <video controls autoPlay playsInline src={api.url(clip.url)} className="w-full rounded-surface bg-black" />
+            <p className="type-caption text-muted-foreground">
+              {format.decimal(clip.start)} s – {format.decimal(clip.start + clip.duration)} s ({format.decimal(clip.duration)} s clip)
+            </p>
+          </div>
+        )}
+      </Dialog>
+    </>
+  )
+}
+
 export function ColourStudio({ project }: { project: ProjectDetail }) {
   const queryClient = useQueryClient()
   const looks = useLoad({ queryKey: keys.looks, queryFn: () => api.get('/api/looks') })
-  const [chosen, setChosen] = useState(NONE)
-  const [strength, setStrength] = useState(1)
+  const [chosen, setChosen] = useState<string>(project.look ?? NONE)
+  const [strength, setStrength] = useState(project.look_strength)
+  const [fix, setFix] = useState(project.neutralise)
   const [ticked, setTicked] = useState<ReadonlySet<number> | null>(null) // null: every source, until the person ticks one
   const [refId, setRefId] = useState('')
   const [fitted, setFitted] = useState<FittedLook | null>(null)
   const [exposure, setExposure] = useState(0.7)
   const [matchStrength, setMatchStrength] = useState(0)
   const [matched, setMatched] = useState<MatchedSet | null>(null)
-  const query = { ...(chosen === NONE ? {} : { look: chosen }), strength }
+  const [comparing, setComparing] = useState<CompareTarget | null>(null)
+  const [compareMode, setCompareMode] = useState<CompareMode>('swipe')
+
+  const query = { ...(chosen === NONE ? {} : { look: chosen }), strength, fix }
   const studio = useLoad({
-    queryKey: keys.colourStudio(project.id, chosen, strength),
+    queryKey: keys.colourStudio(project.id, chosen, strength, fix),
     queryFn: () => api.get('/api/projects/{project_id}/colour-studio', { path: { project_id: project.id }, query }),
   })
   const names = new Map((looks.status === 'ready' ? looks.data : []).map(l => [l.id, l.name]))
@@ -71,6 +146,10 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
     setStrength(next)
     setMatched(null)
   }
+  const pickFix = (next: boolean) => {
+    setFix(next)
+    setMatched(null)
+  }
   const pickExposure = (next: number) => {
     setExposure(next)
     setMatched(null)
@@ -79,6 +158,19 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
     setMatchStrength(next)
     setMatched(null)
   }
+
+  const projectChanged =
+    chosen !== (project.look ?? NONE) || (chosen !== NONE && strength !== project.look_strength) || fix !== project.neutralise
+
+  const saveProjectLook = useAsyncAction(async () => {
+    await api.put('/api/projects/{project_id}/look', {
+      path: { project_id: project.id },
+      json: { look: chosen === NONE ? null : chosen, strength, neutralise: fix },
+    })
+    await queryClient.invalidateQueries({ queryKey: keys.project(project.id) })
+    await queryClient.invalidateQueries({ queryKey: keys.projects })
+    await queryClient.invalidateQueries({ queryKey: ['projects', project.id, 'colour-studio'] })
+  })
 
   const apply = useAsyncAction(async (ids: number[]) => {
     if (matched) {
@@ -146,6 +238,11 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
     })
   })
 
+  const openCompare = (sourceId: number, name: string, picLook: string, picStrength: number, clicked: Way) => {
+    const a: Way = clicked === 'fixed' ? 'fixed' : clicked === 'look' && fix ? 'fixed' : 'shot'
+    setComparing({ sourceId, name, picLook, picStrength, a, b: 'look' })
+  }
+
   const withPic = studio.status === 'ready' ? studio.data.members.filter(m => m.has_picture) : []
   const activeRef = withPic.find(m => String(m.source_id) === refId) ?? withPic[0] ?? null
   const allMembers = studio.status === 'ready' ? studio.data.members.map(m => m.source_id) : []
@@ -163,7 +260,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
         >
           {list => (
             <ChoiceGroup
-              legend="Look to try"
+              legend="Look"
               name="studio-look"
               value={chosen}
               onChange={pickLook}
@@ -171,19 +268,33 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
                 {
                   value: NONE,
                   label: 'No look',
-                  detail: `${project.neutralise ? 'Only the colour fixed' : 'The footage as shot, the project does not fix colour'}. Tagging with this takes a look off.`,
+                  detail: `${fix ? 'Only the colour fixed' : 'The footage as shot, colour fix off'}. Tagging with this takes a look off.`,
                 },
                 ...(fitted ? [{ value: fitted.id, label: fitted.label, detail: fitted.detail }] : []),
-                ...list.map(l => ({ value: l.id, label: l.name, detail: l.about })),
+                ...list.map(l => ({ value: l.id, label: l.name, detail: l.licence ? `${l.about} ${l.licence}.` : l.about })),
               ]}
             />
           )}
         </DataView>
+        <Switch
+          label="Fix each shot's colour first"
+          detail="Brings back faded blacks and whites, a colour cast and lost colour for each shot before the look."
+          on={fix}
+          onChange={pickFix}
+        />
         <Field label="Strength">
           <Slider value={strength} onChange={pickStrength} min={0} max={1} step={0.05} places={2} disabled={chosen === NONE} />
         </Field>
-        {chosen !== NONE && (
-          <div>
+        <div className="flex flex-wrap gap-2">
+          <AsyncButton
+            variant="outline"
+            phase={saveProjectLook.phase}
+            error={saveProjectLook.error}
+            disabled={!projectChanged}
+            labels={{ idle: 'Apply to project', pending: 'Applying…', done: 'Applied' }}
+            onPress={() => void saveProjectLook.run()}
+          />
+          {chosen !== NONE && (
             <ButtonLink
               href={api.url(`/api/looks/export?${new URLSearchParams({ look: chosen, strength: String(strength) })}`)}
               download
@@ -191,8 +302,8 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
             >
               Export .cube
             </ButtonLink>
-          </div>
-        )}
+          )}
+        </div>
         {activeRef && (
           <div className="grid gap-2">
             <Field label="Reference source">
@@ -250,7 +361,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
           return (
             <div className="grid gap-4">
               <p className="type-body-sm text-muted-foreground">
-                How far the sources are from the set's middle colour (lower is closer):{' '}
+                How far the sources are from the set's middle colour (lower is closer). Click any picture to compare up close:{' '}
                 {WAYS.map(([way, label], i) => {
                   const fullMatch = matched !== null && withPic.every(m => matched.bySource.has(m.source_id))
                   const shownSpread = way === 'look' && fullMatch && matched.spread != null ? matched.spread : spread[way]
@@ -269,20 +380,36 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
                   const picStrength = ownMatch ? 1 : strength
                   return (
                     <li key={m.source_id} className="grid gap-2">
-                      <Checkbox label={m.name} checked={picked.includes(m.source_id)} onCheckedChange={on => toggle(m.source_id, on)} />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Checkbox label={m.name} checked={picked.includes(m.source_id)} onCheckedChange={on => toggle(m.source_id, on)} />
+                        {m.kind === 'video' && (
+                          <ClipPreviewButton
+                            projectId={project.id}
+                            sourceId={m.source_id}
+                            name={m.name}
+                            look={picLook}
+                            strength={picStrength}
+                            fix={fix}
+                          />
+                        )}
+                      </div>
                       {m.has_picture ? (
                         <div className="grid grid-cols-3 gap-2">
                           {WAYS.map(([way, label]) => {
                             const shownDistance = way === 'look' && ownMatch ? ownMatch.distance : m.distance[way]
                             return (
                               <figure key={way} className="grid gap-1">
-                                <img
-                                  src={api.url(
-                                    `/api/projects/${project.id}/colour-studio/${m.source_id}/${way}?${new URLSearchParams({ ...(picLook === NONE ? {} : { look: picLook }), strength: String(picStrength) })}`,
-                                  )}
-                                  alt={`${m.name}, ${label.toLowerCase()}`}
-                                  className="w-full rounded-surface bg-muted"
-                                />
+                                <button
+                                  type="button"
+                                  onClick={() => openCompare(m.source_id, m.name, picLook, picStrength, way)}
+                                  className="block w-full cursor-zoom-in overflow-hidden rounded-surface bg-muted text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                >
+                                  <img
+                                    src={picUrl(project.id, m.source_id, way, picLook, picStrength, fix)}
+                                    alt={`${m.name}, ${label.toLowerCase()}`}
+                                    className="w-full rounded-surface bg-muted"
+                                  />
+                                </button>
                                 <figcaption className="type-caption text-muted-foreground">
                                   {label}: {shownDistance == null ? format.missing : format.decimal(shownDistance)}
                                 </figcaption>
@@ -324,6 +451,54 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
           )
         }}
       </DataView>
+      <Dialog
+        title={comparing ? `Compare: ${comparing.name}` : 'Compare'}
+        size="full"
+        open={comparing !== null}
+        onOpenChange={() => setComparing(null)}
+      >
+        {comparing && (
+          <div className="grid gap-3">
+            <div className="flex flex-wrap gap-2">
+              {COMPARE_PAIRS.map(([a, b, label]) => (
+                <Button
+                  key={label}
+                  size="sm"
+                  variant={comparing.a === a && comparing.b === b ? 'default' : 'outline'}
+                  onPress={() => setComparing({ ...comparing, a, b })}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+            <Compare
+              label={`Compare ${comparing.name}`}
+              blind={false}
+              missing="Picture could not be loaded."
+              mode={compareMode}
+              onModeChange={setCompareMode}
+              a={{
+                id: comparing.a,
+                label: WAY_LABEL[comparing.a],
+                media: {
+                  kind: 'image',
+                  src: picUrl(project.id, comparing.sourceId, comparing.a, comparing.picLook, comparing.picStrength, fix),
+                  alt: `${comparing.name}, ${WAY_LABEL[comparing.a].toLowerCase()}`,
+                },
+              }}
+              b={{
+                id: comparing.b,
+                label: WAY_LABEL[comparing.b],
+                media: {
+                  kind: 'image',
+                  src: picUrl(project.id, comparing.sourceId, comparing.b, comparing.picLook, comparing.picStrength, fix),
+                  alt: `${comparing.name}, ${WAY_LABEL[comparing.b].toLowerCase()}`,
+                },
+              }}
+            />
+          </div>
+        )}
+      </Dialog>
     </div>
   )
 }

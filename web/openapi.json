@@ -2898,6 +2898,76 @@
     "title": "PlayOut",
     "type": "object"
    },
+   "PreviewVideoIn": {
+    "additionalProperties": false,
+    "properties": {
+     "fix": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fix"
+     },
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Look"
+     },
+     "seconds": {
+      "default": 5.0,
+      "title": "Seconds",
+      "type": "number"
+     },
+     "strength": {
+      "default": 1.0,
+      "title": "Strength",
+      "type": "number"
+     }
+    },
+    "title": "PreviewVideoIn",
+    "type": "object"
+   },
+   "PreviewVideoOut": {
+    "description": "A short preview clip rendered with the chosen colour fix and look.",
+    "properties": {
+     "duration": {
+      "description": "length of the preview clip in seconds",
+      "title": "Duration",
+      "type": "number"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "start": {
+      "description": "start second in the source tape",
+      "title": "Start",
+      "type": "number"
+     },
+     "url": {
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "key",
+     "url",
+     "start",
+     "duration"
+    ],
+    "title": "PreviewVideoOut",
+    "type": "object"
+   },
    "Progress": {
     "description": "How far a task has got. `total` None means not known yet; `text` is the line a person reads (\"Page 3 of 40\").",
     "properties": {
@@ -6872,6 +6942,38 @@
     "summary": "Get Look Export"
    }
   },
+  "/api/looks/video-previews/{key}.mp4": {
+   "get": {
+    "operationId": "get_look_video_preview_api_looks_video_previews__key__mp4_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Look Video Preview"
+   }
+  },
   "/api/people": {
    "get": {
     "operationId": "get_known_api_people_get",
@@ -7227,6 +7329,22 @@
        "title": "Strength",
        "type": "number"
       }
+     },
+     {
+      "in": "query",
+      "name": "fix",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Fix"
+      }
      }
     ],
     "responses": {
@@ -7450,6 +7568,64 @@
     "summary": "Post Colour Studio Match Set"
    }
   },
+  "/api/projects/{project_id}/colour-studio/{source_id}/preview-video": {
+   "post": {
+    "operationId": "post_colour_studio_preview_video_api_projects__project_id__colour_studio__source_id__preview_video_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PreviewVideoIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PreviewVideoOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Colour Studio Preview Video"
+   }
+  },
   "/api/projects/{project_id}/colour-studio/{source_id}/{way}": {
    "get": {
     "operationId": "get_colour_studio_picture_api_projects__project_id__colour_studio__source_id___way__get",
@@ -7505,6 +7681,22 @@
        "default": 1.0,
        "title": "Strength",
        "type": "number"
+      }
+     },
+     {
+      "in": "query",
+      "name": "fix",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Fix"
       }
      }
     ],

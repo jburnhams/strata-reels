@@ -120,8 +120,8 @@ export const keys = {
   run: (id: number) => ['sources', id, 'run'] as const,
   runs: ['sources', 'runs'],
   looks: ['looks'],
-  lookSamples: (id: number) => ['projects', id, 'look-samples'] as const,
-  colourStudio: (id: number, look: string, strength: number) => ['projects', id, 'colour-studio', look, strength] as const,
+  colourStudio: (id: number, look: string, strength: number, fix: boolean) =>
+    ['projects', id, 'colour-studio', look, strength, fix] as const,
   projectMotion: (id: number) => ['projects', id, 'motion'] as const,
   timeline: (id: number) => ['projects', id, 'timeline'] as const,
   filterKinds: ['filter-kinds'] as const,

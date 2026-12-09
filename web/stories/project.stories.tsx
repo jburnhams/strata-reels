@@ -27,9 +27,7 @@ export const ServerError: Story = { beforeEach: ({ msw }) => msw.use(projectErro
 /** Adding fails; enter a path and press Add to see it. */
 export const AddingFails: Story = { beforeEach: ({ msw }) => msw.use(addFails), tags: ['no-visual'] }
 export const Phone: Story = { tags: ['visual-phone'] }
-/** The Look tab: the project's footage with no look, to choose one on. */
-export const LookTab: Story = { render: () => <AppAt route="/projects/1?tab=look" /> }
-/** The Colour tab: the project's sources three ways, to choose a look and tag the ticked ones. */
+/** The Colour tab: project look settings, per-source triptychs, click-to-compare, and clip preview video. */
 export const ColourTab: Story = { render: () => <AppAt route="/projects/1?tab=colour" /> }
 /** The Timeline tab with nothing on it yet: the tapes to add from, an empty preview and timeline, no history. */
 export const TimelineTab: Story = { render: () => <AppAt route="/projects/1?tab=timeline" /> }
