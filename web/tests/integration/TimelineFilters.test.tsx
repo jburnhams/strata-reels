@@ -24,7 +24,16 @@ async function withScene() {
 
 const doc = () =>
   mock.timelines[1]?.at(-1)?.doc as unknown as {
-    filters: { id: string; kind: string; lane: number; link: string[]; params: Record<string, unknown>; label: string; attach: unknown }[]
+    filters: {
+      id: string
+      kind: string
+      lane: number
+      at: string
+      link: string[]
+      params: Record<string, unknown>
+      label: string
+      attach: unknown
+    }[]
   }
 const addFilter = async (user: ReturnType<typeof openApp>['user']) => {
   await user.click(await screen.findByRole('button', { name: 'Add filter' }))
@@ -69,7 +78,9 @@ describe('Filters on the timeline', { timeout: 20_000 }, () => {
     await user.click(await screen.findByRole('button', { name: 'Add filter' }))
     await waitFor(() => expect(doc().filters).toHaveLength(1))
     expect(doc().filters[0]).toMatchObject({ kind: 'vhs', lane: 0 })
-    expect(doc().filters[0]?.attach).not.toBeNull()
+    const shotsOnTimeline = (mock.timelines[1]?.at(-1)?.doc.shots ?? []) as { id: string; at: string }[]
+    const lone = shotsOnTimeline.at(-1)
+    expect(doc().filters[0]?.attach).toEqual({ shot: lone?.id, offset: String(Number(doc().filters[0]?.at) - Number(lone?.at)) })
   })
 
   it('draws the settings of a chosen filter from the server, and saves a change as one edit that keeps only what differs', async () => {
@@ -149,7 +160,7 @@ describe('Filters on the timeline', { timeout: 20_000 }, () => {
   it('refuses a drag of a sound filter onto the picture filters, in words', async () => {
     const { user } = await withScene()
     await addFilter(user)
-    const sound = await screen.findByRole('button', { name: /Mute below/ })
+    const sound = await screen.findByRole('button', { name: /Mute under the pause/ })
     sound.focus()
     await user.keyboard('{Control>}{ArrowUp}{/Control}')
     expect(await screen.findByText(/A sound filter stays among the sound filters/)).toBeInTheDocument()
@@ -264,27 +275,16 @@ describe('Edge cases of the filter panel', { timeout: 20_000 }, () => {
     expect((doc().filters[0] as unknown as { length: string }).length).toBe('3')
   })
 
-  it('shows a filter of a kind the server no longer knows by its name, with no settings', async () => {
+  it('shows a filter saved before links, domains and settings existed, of a kind the server no longer knows, with no settings', async () => {
     const { user } = await withScene()
     const last = mock.timelines[1]?.at(-1)
-    const ghost = {
-      id: 'f9',
-      kind: 'ghost',
-      domain: 'picture',
-      lane: 0,
-      at: '1',
-      length: '2',
-      params: {},
-      seed: 0,
-      label: 'Old effect',
-      attach: null,
-      link: [],
-    }
+    // The server accepts this shape (`check` and `_links` fill in what is missing), so the editor must too.
+    const ghost = { id: 'f9', kind: 'ghost', lane: 0, at: '1', length: '2' }
     ;(last?.doc as unknown as { filters: unknown[] }).filters = [ghost]
     await user.click(await screen.findByRole('radio', { name: 'Shots' }))
     await user.click((await screen.findAllByRole('button', { name: /^Add shot/ }))[0] as HTMLElement)
-    await user.click(await screen.findByRole('button', { name: /^Old effect/ }))
-    expect(await screen.findByRole('region', { name: 'Settings of Old effect' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /^ghost/ }))
+    expect(await screen.findByRole('region', { name: 'Settings of ghost' })).toBeInTheDocument()
   })
 
   it('sends a number setting back to its default when its field is cleared', async () => {

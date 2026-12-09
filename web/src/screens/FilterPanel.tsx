@@ -76,13 +76,13 @@ export function FilterPanel({
   )
 }
 
-/** The lowest lane of a domain with nothing in it over `[at, at + length)`: a new filter lands beside nothing, so it is seen. */
-export function freeLane(filters: readonly DocFilter[], domain: FilterDomain, at: number, length: number): number {
+/** The lowest lane of a domain with nothing in it over `[at, at + length)`: a new filter lands beside nothing, so it is seen; a run of `count` lanes for items that go on consecutive ones. */
+export function freeLane(filters: readonly DocFilter[], domain: FilterDomain, at: number, length: number, count = 1): number {
   const busy = new Set(
     filters.filter(f => f.domain === domain && seconds(f.at) < at + length && at < seconds(f.at) + seconds(f.length)).map(f => f.lane),
   )
   let lane = 0
-  while (busy.has(lane)) lane += 1
+  while (Array.from({ length: count }, (_, i) => lane + i).some(l => busy.has(l))) lane += 1
   return lane
 }
 
@@ -123,7 +123,7 @@ function AddFilter({
         preset: preset.name,
         ...common,
         lane: freeLane(filters, 'picture', start, span),
-        audio_lane: freeLane(filters, 'audio', start, span),
+        audio_lane: freeLane(filters, 'audio', start, span, preset.companions.length),
       })
     } else {
       onEdit({ op: 'filter_add', kind: pick, ...common, lane: freeLane(filters, domain, start, span) })

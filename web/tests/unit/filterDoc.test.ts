@@ -62,6 +62,18 @@ describe('filter items on the Timeline', () => {
     expect(filterItems([f('a', { label: 'Glitch' })])[0]?.label).toBe('Glitch')
   })
 
+  it('fills out a filter saved before links, domains and settings existed, as the server does', () => {
+    const [old, old2] = readFilters({
+      filters: [
+        { id: 'a', kind: 'vhs', at: '1', length: '2' },
+        { id: 'b', kind: 'hiss', at: '3', length: '1' },
+      ],
+    })
+    expect(old).toMatchObject({ domain: 'picture', lane: 0, params: {}, seed: 0, label: '', attach: null, link: [] })
+    expect(old2?.domain).toBe('audio')
+    expect(filterItems([old as DocFilter])[0]?.label).toBe('vhs')
+  })
+
   it('reads filters in time order and tolerates a document with none', () => {
     expect(readFilters({})).toEqual([])
     expect(readFilters({ filters: [f('b', { at: '5' }), f('a', { at: '1' })] }).map(x => x.id)).toEqual(['a', 'b'])
@@ -107,5 +119,9 @@ describe('where a new filter goes', () => {
     expect(freeLane(busy, 'picture', 3, 2)).toBe(2)
     expect(freeLane(busy, 'picture', 10, 2)).toBe(0)
     expect(freeLane(busy, 'audio', 3, 2)).toBe(1)
+    // a preset's sound takes consecutive lanes: lane 0 is free but lane 1 is not, so the run starts above
+    const hiss = [f('h', { domain: 'audio', lane: 1 })]
+    expect(freeLane(hiss, 'audio', 3, 2)).toBe(0)
+    expect(freeLane(hiss, 'audio', 3, 2, 2)).toBe(2)
   })
 })

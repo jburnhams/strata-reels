@@ -49,9 +49,22 @@ export const filterKinds: FilterKinds = {
     {
       kind: 'gain',
       domain: 'audio',
-      settings: [s('db', 'Level', 'float', 0, { min: -60, max: 12, step: 1, unit: 'dB' }), s('mute', 'Mute', 'bool', false)],
+      settings: [
+        s('mute', 'Mute', 'bool', false, { group: 'Level' }),
+        s('gain_db', 'Level change', 'float', -24, { min: -60, max: 12, step: 1, unit: 'dB', group: 'Level' }),
+        s('fade', 'Fade', 'float', 0.05, { min: 0, max: 5, step: 0.05, unit: 's', group: 'Level' }),
+      ],
     },
-    { kind: 'hiss', domain: 'audio', settings: [s('level_db', 'Level', 'float', -24, { min: -60, max: 0, step: 1, unit: 'dB' })] },
+    {
+      kind: 'hiss',
+      domain: 'audio',
+      settings: [
+        s('level_db', 'Level', 'float', -18, { min: -60, max: 6, step: 1, unit: 'dB', group: 'Hiss' }),
+        s('amount', 'Amount', 'float', 0.5, { min: 0, max: 1, step: 0.05, group: 'Hiss' }),
+        s('bright', 'Brightness', 'float', 0.6, { min: 0, max: 1, step: 0.05, group: 'Hiss' }),
+        s('fade', 'Fade', 'float', 0.05, { min: 0, max: 5, step: 0.05, unit: 's', group: 'Hiss' }),
+      ],
+    },
   ],
   presets: [{ name: 'pause', label: 'Paused VHS', kind: 'pause', companions: ['gain', 'hiss'] }],
 }
@@ -150,6 +163,11 @@ export function filterEdit(doc: FDoc, b: FilterBody): { doc: FDoc; label: string
     walk(f)
     return list.filter(x => seen.has(x.id))
   }
+  const shotId = b.shots?.[0]
+  if (shotId && !doc.shots.some(s => s.id === shotId)) return bad(`there is no shot ${shotId} on the timeline`, 404)
+  const reoffset = (x: Filter) => {
+    if (x.attach) x.attach.offset = String(num(x.at) - num(doc.shots.find(s => s.id === x.attach?.shot)?.at ?? '0'))
+  }
   if (b.op === 'filter_add') {
     if (!b.kind || !kinds().some(k => k.kind === b.kind)) return bad(`There is no filter kind ${String(b.kind)}.`)
     add(b.kind, b.at ?? '0', b.length ?? '1', b.lane ?? 0, b.params ?? {}, b.label ?? '', b.shots?.[0], b.link ?? [])
@@ -163,7 +181,7 @@ export function filterEdit(doc: FDoc, b: FilterBody): { doc: FDoc; label: string
       b.at ?? '0',
       b.length ?? '1',
       b.lane ?? 0,
-      { audio_mode: 'keep', ...(b.params ?? {}) },
+      { audio_mode: 'keep', hiss: 0, thump: false, ...(b.params ?? {}) },
       preset.label,
       b.shots?.[0],
     )
@@ -173,8 +191,8 @@ export function filterEdit(doc: FDoc, b: FilterBody): { doc: FDoc; label: string
         b.at ?? '0',
         b.length ?? '1',
         (b.audio_lane ?? 0) + n,
-        c === 'gain' ? { mute: true } : { level_db: -18 },
-        c === 'gain' ? 'Mute below' : 'Tape hiss',
+        c === 'gain' ? { mute: true, fade: 0.02 } : { level_db: -18, amount: 0.5 },
+        c === 'gain' ? 'Mute under the pause' : 'Tape hiss',
         b.shots?.[0],
         [head.id],
       )
@@ -203,8 +221,13 @@ export function filterEdit(doc: FDoc, b: FilterBody): { doc: FDoc; label: string
   }
   if (b.op === 'filter_move') {
     if (b.at != null) {
-      const by = num(b.at) - num(f.at)
-      for (const x of carried(f)) x.at = String(Math.max(0, num(x.at) + by))
+      const group = carried(f)
+      // One clamp for the group, as the server does, so none passes 0 and the spacing holds.
+      const by = Math.max(num(b.at) - num(f.at), -Math.min(...group.map(x => num(x.at))))
+      for (const x of group) {
+        x.at = String(num(x.at) + by)
+        reoffset(x)
+      }
     }
     if (b.lane != null) f.lane = b.lane
     return { doc, label: 'Moved a filter' }
@@ -216,6 +239,7 @@ export function filterEdit(doc: FDoc, b: FilterBody): { doc: FDoc; label: string
       if (b.length == null) f.length = String(end - num(b.at))
     }
     if (b.length != null) f.length = b.length
+    reoffset(f)
     return { doc, label: 'Trimmed a filter' }
   }
   if (b.op === 'filter_attach') {

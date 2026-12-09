@@ -44,8 +44,26 @@ export const filterOfItem = (id: string): string => id.slice(FILTER_PREFIX.lengt
 const laneId = (f: DocFilter): string => `fx-${f.domain === 'audio' ? 'a' : 'p'}:${String(f.lane)}`
 const laneOfId = (id: string): number => Number(id.slice(id.indexOf(':') + 1))
 
+/** The kinds that are sound only, as the server decides a legacy filter's domain (`timeline_doc.domain_of`). */
+const AUDIO_KINDS = new Set(['gain', 'hiss'])
+
+/** The filters of a document, each filled out: one saved before `link`, `domain`, `params`, `label` or `seed` existed is still valid
+ *  to the server (`check` and `_links` supply them), so the editor supplies them the same way instead of failing on it. */
 export function readFilters(doc: Record<string, unknown>): DocFilter[] {
-  return ((doc.filters as DocFilter[] | undefined) ?? []).slice().sort((a, b) => seconds(a.at) - seconds(b.at) || a.lane - b.lane)
+  const stored = (doc.filters as Partial<DocFilter>[] | undefined) ?? []
+  return stored
+    .map(f => ({
+      ...f,
+      domain: f.domain ?? (AUDIO_KINDS.has(f.kind as string) ? 'audio' : 'picture'),
+      lane: f.lane ?? 0,
+      params: f.params ?? {},
+      seed: f.seed ?? 0,
+      label: f.label ?? '',
+      attach: f.attach ?? null,
+      link: f.link ?? [],
+    }))
+    .map(f => f as DocFilter)
+    .sort((a, b) => seconds(a.at) - seconds(b.at) || a.lane - b.lane)
 }
 
 /** The Timeline's lanes with the filters' lanes in: picture filter lanes (highest, the last applied, at the top), then the video

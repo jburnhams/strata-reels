@@ -1,8 +1,8 @@
 // The hook for a filter kind that has settings no generic form can draw (the camera's waypoints, a region on the picture): a screen
 // registers an editor for the kind, and the filter panel draws it in place of, or beside, the generic form. An editor is handed the
 // filter, the kind's settings and the values now in force, and reports a change as `onChange(patch)`: the keys of `params` it
-// sets, which the panel merges and saves as one `filter_set`. `replaces` says whether the generic form is also drawn (for the
-// settings an editor does not cover: `false` hides it, so an editor that draws every setting does not repeat them).
+// sets, which the panel merges and saves as one `filter_set`. `replaces: true` hides the generic form (the editor draws every
+// setting itself, so none is repeated); by default the form is drawn too, for the settings an editor does not cover.
 import type { ComponentType } from 'react'
 import type { DocFilter, Setting } from './filterDoc'
 
