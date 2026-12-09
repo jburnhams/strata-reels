@@ -233,6 +233,9 @@ def _still_colour(ctx: Context) -> dict[str, Any]:
         source = _source(s, ctx)
         if sources.kind(source) != "image":
             return {"result": None, "skipped": f"a {sources.kind(source)}, not a still picture"}
+        _same_footage(
+            source.path, source.fingerprint
+        )  # the file itself goes to strata-models, stored under the hash it was read as
         r, new = colour.find_still(s, source, job_id=ctx.app.job_id)
         return _found(ctx, r, new)
 
@@ -359,6 +362,7 @@ RECHECKED = (
     "shots",
     "transcript",
     "speakers",
+    "still_colour",  # a still has no shots to reach it through; added again, it asks whether strata-models' estimator changed
     "cast",
 )  # cast: a person renamed elsewhere
 

@@ -6,7 +6,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 **Colour studio stage 2: the light of each shot, and a colour stage for stills (branch `claude/project-thread-qsqk8k`).** Jonathan: pictures from different cameras and lights should be told apart so a look can be matched to them; plan `colour/colour-studio-plan.md`, stage 2. Needs strata-models #298 for `light` (without it the field is none and everything else works).
 - `src/app/colour.py`: `LightOut`, `ShotColour.light`; each shot's result stores the light strata-models read (`_light`); `find_still` / `still_of` (result kind `colour-still`, the file itself as the one frame; an unreadable picture keeps the identity grade); `shots_of` lists a still as one entry at frame 0; `VERSION` 2 so stored tape grades are asked again for their light.
-- `src/app/jobs.py`: new stage `still_colour` (after `hash`; skips a video the way video-only stages skip a still).
+- `src/app/jobs.py`: new stage `still_colour` (after `hash`; skips a video the way video-only stages skip a still); it checks the file is still the one hashed before sending it (`_same_footage`, as every stage that hands a model the file does) and is one of the `RECHECKED` stages, so a still added again asks strata-models' settings again (found in review).
 - `tests/utils/probes.py` (the stand-in `COLOUR` answers a light and a still's own file), `tests/unit/test_colour.py`, `tests/unit/test_jobs.py` (a still now asks strata-models once, for its colour).
 - `web/openapi.json`, `web/src/api.generated.ts`, `docs/overview.md` §6b (the light and stills).
 - Not done: the studio screen, exposure matching, anything that groups by light; stills in a render (the timeline cannot place one yet).

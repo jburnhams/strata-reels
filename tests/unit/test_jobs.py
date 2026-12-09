@@ -358,3 +358,30 @@ def test_a_still_is_hashed_and_nothing_else_runs_on_it(engine: Engine, tmp_path,
     assert [j["role"] for j in tape_models.jobs] == [
         "colour-estimate"
     ]  # asked once: the still's colour, from the file itself
+
+
+def test_a_still_added_again_asks_for_its_colour_again_and_finds_it_stored(engine: Engine, tmp_path, tape_models):
+    source = add_kind(engine, tmp_path, "photo.png", STILL)
+    q = jobs.queue(engine)
+    jobs.ingest_later(q, source)
+    jobs.work(q)
+    assert made(source)["still_colour"] is True
+    jobs.ingest_later(q, source, again=True, by="ada")  # added again: each step looks, the colour one among them
+    (job,) = jobs.work(q)
+    assert job.state == "done"
+    assert made(source)["still_colour"] is False  # it ran again and found the same request stored
+    assert [j["role"] for j in tape_models.jobs] == ["colour-estimate"]  # strata-models was not asked a second time
+
+
+def test_a_still_replaced_after_it_was_hashed_is_not_graded_as_the_old_one(engine: Engine, tmp_path, tape_models):
+    source = add_kind(engine, tmp_path, "photo.png", STILL)
+    q = jobs.queue(engine)
+    jobs.ingest_later(q, source)
+    jobs.work(q)
+    (tmp_path / "photo.png").write_bytes(b"another picture entirely" * 1000)
+    jobs.TAPE.clear(jobs.store(), jobs.subject_of(source), "still_colour", by="person")
+    jobs.ingest_later(q, source)
+    (job,) = jobs.work(q)
+    assert job.state == "queued"  # an outside failure: tried again later
+    assert "photo.png has changed since it was added" in (job.error or "")
+    assert [j["role"] for j in tape_models.jobs] == ["colour-estimate"]  # the new bytes never went to strata-models
