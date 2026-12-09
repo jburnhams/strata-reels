@@ -30,7 +30,7 @@ function Probe({ shots, enabled = true }: { shots: DocShot[]; enabled?: boolean 
 describe('The picture under a filter', () => {
   it('is a keyframe URL with a size, read once the shot is known', async () => {
     renderWithStrata(<Probe shots={[shot]} />)
-    await waitFor(() => expect(screen.getByText(/^\d+x\d+ .*thumbnails/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(/^720x576 .*thumbnails/)).toBeInTheDocument())
   })
 
   it('is none when nothing is under the filter or the editor does not ask', () => {
