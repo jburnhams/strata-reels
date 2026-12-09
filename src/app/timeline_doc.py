@@ -17,7 +17,14 @@ Filters (picture and sound effects: VHS damage, a focus pull, later the look, gr
 the person leaves it out of that stretch. A filter may be *attached* to a shot (`attach`: the shot and the filter's `offset` from the
 shot's start): it then moves with the shot and goes when the shot does, while a free filter stays at its own time. A trim of a shot's
 start moves its `at`, and its attached filters with it. The document keeps `params` as the person set them (`timelines.py` checks them
-against the effect); times are on the timeline, so a render maps them to the edit."""
+against the effect); times are on the timeline, so a render maps them to the edit.
+
+A filter is a *picture* or an *audio* filter (`domain`, from its kind: `gain` and `hiss` are sound, every other kind is picture), and
+the two have lanes of their own (picture lanes sit above the video, audio lanes by the sound). Lane order is stack order: where items
+overlap, a higher lane is applied after a lower one, so reordering is moving an item to another lane. A picture filter can come with
+audio filters (the pause with a mute and a hiss), kept as separate items so each can be tuned, moved or removed alone; `link`
+ties such items together (a list of the other items' ids, both ways), and a *move* of one carries the items linked to it by the same
+amount, while a trim, a setting change or a delete touches only that item (a deleted item just leaves the links of the others)."""
 
 import copy
 import itertools
@@ -28,6 +35,9 @@ from typing import Any, Literal
 from strata_python import mediatime
 
 VERSION = 1
+#: The effects (strata-python `effects`) that act on sound only; every other kind is a picture filter.
+AUDIO_KINDS: tuple[str, ...] = ("gain", "hiss")
+Domain = Literal["picture", "audio"]
 How = Literal["chapter", "scene", "shot", "manual"]
 HOWS: tuple[str, ...] = ("chapter", "scene", "shot", "manual")
 STEMS = ("speech", "music", "sfx", "residual")  # and `speaker:<id>` for a voice
@@ -91,10 +101,18 @@ def check(doc: dict[str, Any]) -> None:
             raise ValueError(f"filter {f['id']} starts before the timeline does")
         if not isinstance(f["lane"], int) or isinstance(f["lane"], bool) or f["lane"] < 0:
             raise ValueError(f"filter {f['id']} is on lane {f['lane']!r}: a lane is a whole number from 0")
+        if f.get("domain", "picture") != domain_of(f["kind"]):
+            raise ValueError(f"filter {f['id']} is a {f['kind']}, which is not a {f.get('domain')} filter")
         if f.get("attach") is not None and f["attach"]["shot"] not in ids:
             raise ValueError(
                 f"filter {f['id']} is attached to shot {f['attach']['shot']}, which is not on the timeline"
             )
+    for f in doc.get("filters", []):
+        for i in f.get("link", []):
+            if i not in seen_filters or f["id"] not in next(x for x in doc["filters"] if x["id"] == i).get("link", []):
+                raise ValueError(
+                    f"filter {f['id']} is linked to {i}, which is not on the timeline or does not link back"
+                )
     seen: set[str] = set()
     for g in doc["groups"]:
         for m in g["members"]:
@@ -320,6 +338,27 @@ def _filter(doc: dict[str, Any], filter_id: str) -> dict[str, Any]:
     raise KeyError(f"there is no filter {filter_id} on the timeline")
 
 
+def domain_of(kind: str) -> Domain:
+    """Whether a filter of this kind acts on the picture or on the sound."""
+    return "audio" if kind in AUDIO_KINDS else "picture"
+
+
+def _links(f: dict[str, Any]) -> list[str]:
+    """The ids a filter is linked to (a filter saved before links existed has none)."""
+    return f.setdefault("link", [])
+
+
+def _linked(doc: dict[str, Any], f: dict[str, Any]) -> list[dict[str, Any]]:
+    """`f` and every filter linked to it, directly or through others."""
+    seen, todo = {f["id"]}, [f]
+    for item in todo:
+        for i in _links(item):
+            if i not in seen:
+                seen.add(i)
+                todo.append(_filter(doc, i))
+    return todo
+
+
 def _attachment(doc: dict[str, Any], shot: str | None, at: Fraction) -> dict[str, str] | None:
     if shot is None:
         return None
@@ -337,10 +376,12 @@ def add_filter(
     lane: int = 0,
     shot: str | None = None,
     label: str = "",
+    link: Iterable[str] = (),
 ) -> tuple[dict[str, Any], str]:
     """Put a filter (an effect of `kind`) on the timeline from `at` for `length` seconds, on `lane`. With `shot` it is attached to that
-    shot and moves with it. Overlap with other filters, and with shots, is allowed. Returns the new document and the filter's id.
-    ValueError for no length or a start before 0; KeyError for a shot that is not there."""
+    shot and moves with it. Overlap with other filters, and with shots, is allowed. `link` names filters it is linked to (see the module
+    text). Returns the new document and the filter's id. ValueError for no length or a start before 0; KeyError for a shot or a
+    filter that is not there."""
     out = copy.deepcopy(doc)
     start, span = _t(at), _t(length)
     if span <= 0:
@@ -359,8 +400,12 @@ def add_filter(
             "seed": int(seed),
             "label": label,
             "attach": _attachment(out, shot, start),
+            "domain": domain_of(kind),
+            "link": [],
         }
     )
+    for other in link:
+        out = link_filters(out, fid, other)
     check(out)
     return out, fid
 
@@ -372,11 +417,13 @@ def move_filter(
     out = copy.deepcopy(doc)
     f = _filter(out, filter_id)
     if at is not None:
-        f["at"] = mediatime.text(_t(at))
-        if f.get("attach") is not None:
-            f["attach"]["offset"] = mediatime.text(_t(at) - _t(by_id(out, f["attach"]["shot"])["at"]))
+        delta = _t(at) - _t(f["at"])
+        for item in _linked(out, f):  # items linked to it, however far round, keep their place relative to it
+            item["at"] = mediatime.text(max(Fraction(0), _t(item["at"]) + delta))
+            if item.get("attach") is not None:
+                item["attach"]["offset"] = mediatime.text(_t(item["at"]) - _t(by_id(out, item["attach"]["shot"])["at"]))
     if lane is not None:
-        f["lane"] = lane
+        f["lane"] = lane  # a lane is the item's own: its place in the stack
     check(out)
     return out
 
@@ -436,4 +483,29 @@ def delete_filters(doc: dict[str, Any], filter_ids: Iterable[str]) -> dict[str, 
     for i in gone:
         _filter(out, i)
     out["filters"] = [f for f in _filters(out) if f["id"] not in gone]
+    for f in out["filters"]:
+        f["link"] = [i for i in _links(f) if i not in gone]  # a deleted item just leaves the others' links
+    return out
+
+
+def link_filters(doc: dict[str, Any], filter_id: str, other: str) -> dict[str, Any]:
+    """Link two filters, both ways, so that moving either carries the other. ValueError for a filter linked to itself."""
+    if filter_id == other:
+        raise ValueError("a filter cannot be linked to itself")
+    out = copy.deepcopy(doc)
+    a, b = _filter(out, filter_id), _filter(out, other)
+    for x, y in ((a, b), (b, a)):
+        if y["id"] not in _links(x):
+            _links(x).append(y["id"])
+    return out
+
+
+def unlink_filter(doc: dict[str, Any], filter_id: str) -> dict[str, Any]:
+    """Cut a filter loose from every filter it is linked to."""
+    out = copy.deepcopy(doc)
+    f = _filter(out, filter_id)
+    for i in _links(f):
+        other = _filter(out, i)
+        other["link"] = [x for x in _links(other) if x != filter_id]
+    f["link"] = []
     return out

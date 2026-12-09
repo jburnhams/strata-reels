@@ -228,3 +228,40 @@ def test_the_routes_add_move_set_and_delete_filters_and_refuse_bad_settings(
     assert attached["doc"]["filters"][0]["attach"]["shot"] == shot
     gone = client.post(f"{base}/edit", json={"base": attached["revision"], "op": "filter_delete", "filter": fid}).json()
     assert gone["doc"]["filters"] == []
+
+
+def test_a_preset_adds_the_picture_filter_with_its_sound_as_linked_items(
+    client: TestClient, engine, tmp_path, tape_models
+):
+    sid, pid = analysed(engine, tmp_path)
+    base = f"/api/projects/{pid}/timeline"
+    first = client.post(f"{base}/add", json={"base": None, "source_id": sid, "kind": "scene", "index": 0}).json()
+    got = client.post(
+        f"{base}/edit",
+        json={"base": first["revision"], "op": "filter_preset", "preset": "pause", "at": "1", "length": "3"},
+    )
+    assert got.status_code == 200, got.text
+    items = got.json()["doc"]["filters"]
+    assert [(f["kind"], f["domain"]) for f in items] == [("pause", "picture"), ("gain", "audio"), ("hiss", "audio")]
+    assert items[0]["params"]["audio_mode"] == "keep" and items[0]["params"]["hiss"] == 0  # noqa: PT018 (the sound is theirs)
+    assert items[1]["params"]["mute"] is True and items[0]["link"] == [items[1]["id"], items[2]["id"]]  # noqa: PT018
+    unknown = client.post(
+        f"{base}/edit",
+        json={"base": got.json()["revision"], "op": "filter_preset", "preset": "nope", "at": "0", "length": "1"},
+    )
+    assert unknown.status_code == 400 and "pause" in unknown.json()["detail"]  # noqa: PT018
+    unlinked = client.post(
+        f"{base}/edit", json={"base": got.json()["revision"], "op": "filter_unlink", "filter": items[0]["id"]}
+    ).json()
+    assert unlinked["doc"]["filters"][0]["link"] == []
+
+
+def test_the_filter_kinds_list_each_with_its_domain_settings_and_the_presets(client: TestClient):
+    body = client.get("/api/filter-kinds").json()
+    kinds = {k["kind"]: k for k in body["kinds"]}
+    assert {"vhs", "focus", "pause", "gain", "hiss"} <= set(kinds)
+    assert kinds["gain"]["domain"] == "audio" and kinds["pause"]["domain"] == "picture"  # noqa: PT018
+    assert {f["name"] for f in kinds["gain"]["settings"]} == {"mute", "gain_db", "fade"}
+    assert body["presets"] == [
+        {"name": "pause", "label": "Paused VHS", "kind": "pause", "companions": ["gain", "hiss"]}
+    ]
