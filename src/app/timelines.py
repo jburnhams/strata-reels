@@ -291,8 +291,15 @@ def _edit_filter(doc: dict[str, Any], op: str, change: dict[str, Any]) -> tuple[
         new, _ = timeline_doc.add_filter(
             doc, kind, at=_need(change, "at"), length=_need(change, "length"), params=params, seed=int(change.get("seed") or 0),
             lane=int(change.get("lane") or 0), shot=one, label=change.get("label") or "",
+            link=change.get("link") or (),
         )  # fmt: skip
         return new, f"Added a {kind} filter"
+    if op == "filter_preset":
+        return _add_preset(doc, change)
+    if op == "filter_link":
+        return timeline_doc.link_filters(doc, _need(change, "filter"), _need(change, "other")), "Linked two filters"
+    if op == "filter_unlink":
+        return timeline_doc.unlink_filter(doc, _need(change, "filter")), "Unlinked a filter"
     if op == "filter_delete":
         ids = list(change.get("filters") or ([fid] if fid else []))
         if not ids:
@@ -315,6 +322,31 @@ def _edit_filter(doc: dict[str, Any], op: str, change: dict[str, Any]) -> tuple[
     return timeline_doc.set_filter(
         doc, fid, params=params, seed=change.get("seed"), label=change.get("label")
     ), "Changed a filter"
+
+
+def _add_preset(doc: dict[str, Any], change: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """`filter_preset`: the picture filter of a preset and its sound companions, added together and linked. The picture filter takes
+    `lane` and the companions the audio lanes from `audio_lane` (0 by default) upward, in the preset's order, so the hiss stacks over the mute; `params` overrides the picture filter's settings."""
+    from . import filter_presets
+
+    preset = filter_presets.get(_need(change, "preset"))
+    at, length = _need(change, "at"), _need(change, "length")
+    seed = int(change.get("seed") or 0)
+    one = change["shots"][0] if change["shots"] else None
+    kind = preset["kind"]
+    params = _check_effect(kind, {**preset["params"], **(change.get("params") or {})}, seed)
+    new, head_id = timeline_doc.add_filter(
+        doc, kind, at=at, length=length, params=params, seed=seed, lane=int(change.get("lane") or 0), shot=one,
+        label=preset["label"],
+    )  # fmt: skip
+    for n, (companion, settings, label) in enumerate(
+        preset["companions"]
+    ):  # each a lane higher: the mute, then the hiss over it
+        new, _ = timeline_doc.add_filter(
+            new, companion, at=at, length=length, params=_check_effect(companion, settings, seed), seed=seed,
+            lane=int(change.get("audio_lane") or 0) + n, shot=one, label=label, link=[head_id],
+        )  # fmt: skip
+    return new, f"Added a {preset['label']} filter with its sound"
 
 
 def _need(change: dict[str, Any], field: str) -> str:

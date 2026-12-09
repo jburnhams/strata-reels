@@ -180,7 +180,9 @@ def _effects(doc: dict[str, Any], prof: Profile, origin: Fraction, total: Fracti
     if "effects" in prof.skip:
         return ()
     out: list[effects.Applied] = []
-    for f in sorted(doc.get("filters") or (), key=lambda f: (mediatime.rational(f["at"]), f["id"])):
+    for f in sorted(
+        doc.get("filters") or (), key=lambda f: (int(f.get("lane") or 0), mediatime.rational(f["at"]), f["id"])
+    ):
         a = mediatime.rational(f["at"]) - origin
         b = a + mediatime.rational(f["length"])
         a, b = max(a, Fraction(0)), min(b, total)

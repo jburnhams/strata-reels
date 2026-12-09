@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Audio filter items, linked filters and the paused-VHS preset (branch `claude/project-thread-fr6lyd`).** Jonathan: a paused-VHS filter whose sound (a mute of the tracks below and a hiss) is its own item, so audio filters are items like picture ones and a picture filter can come with a sound filter that can be configured, removed or reordered. Needs strata-python 0.5.16 (the `pause`, `gain` and `hiss` effects, #170); the pin and lock move to it in this change (`pyproject.toml`, `uv.lock`, `AGENTS.md`).
+- `src/app/timeline_doc.py`: a filter has a `domain` (`picture`, or `audio` for `gain` and `hiss`; the two share lanes, and lane order is one stack order across both) and a `link` list (both ways, followed in a move through any chain, not in a trim, a setting change or a delete, which leave the others' links alone); `add_filter(link=)`, `link_filters`, `unlink_filter`; `check` refuses a domain that does not match the kind and a link that is not mutual. An older document without them works.
+- `src/app/filter_presets.py` **new**: the `pause` preset (the picture filter with its own sound off, plus a `gain` mute and a `hiss`, linked). `src/app/filter_kinds.py` **new**: every kind with its domain and settings schema and the presets, for the editor's menu and forms.
+- `src/app/timelines.py`, `src/app/server/app.py`: edit ops `filter_preset`, `filter_link`, `filter_unlink`, `link` on `filter_add`; `GET /api/filter-kinds`; `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `src/app/timeline_render.py`: filters are given to the renderer in lane order (then time), so a higher lane is applied after a lower one where they overlap.
+- `tests/unit/test_timeline_doc.py`, `tests/unit/test_timelines.py`: domains, linked moves, trims and deletes, the preset's three linked items, the kinds route.
+
 **Timeline render: two focus filters meeting at a cut blend (branch `claude/timeline-focus-blend`).** The renderer blends a focus pull across a cut only when its halves are the cuts' own effects; on the whole edit they blurred and cut hard.
 - `src/app/timeline_render.py`: `_focus_pairs` moves such a pair to the two pieces either side (`Piece.fx`, in the key only when there is one, given to `render.Cut`); everything else stays on the output. A half is confined to its piece, so a short piece, or a colour fix splitting the shot, shortens the breath.
 - `tests/unit/test_timeline_render.py`, `tests/integration/test_cli.py` (real ffmpeg: no frame jumps at the cut); `docs/overview.md` §6d.
