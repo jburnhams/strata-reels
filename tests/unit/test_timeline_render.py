@@ -530,3 +530,11 @@ def test_the_source_look_route_sets_shows_and_clears_it(client: TestClient, engi
     assert client.put(url, json={"look": None, "stength": 1}).status_code == 422  # a misspelt key is refused
     assert client.put(f"/api/projects/{pid}/sources/9999/look", json={}).status_code == 404
     assert client.put(url, json={"look": None}).json()["source_looks"] == []
+
+
+def test_a_cuts_table_path_is_hidden_in_the_command_but_the_projects_look_label_stays():
+    assert timeline_render.hide_cut_looks("[x]lut3d=file='/tmp/w/look-0.cube':interp=tetrahedral") == (
+        "[x]lut3d=file='look:cut':interp=tetrahedral"
+    )
+    named = "lut3d=file='look:builtin:warm-slide':interp=tetrahedral"
+    assert timeline_render.hide_cut_looks(named) == named

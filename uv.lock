@@ -1080,7 +1080,7 @@ wheels = [
 [[package]]
 name = "strata-python"
 version = "0.5.14"
-source = { git = "https://github.com/jburnhams/strata-python?rev=claude%2Fproject-thread-qsqk8k#73af2307a06a2cb684d77319e6711787c7de0aa3" }
+source = { git = "https://github.com/jburnhams/strata-python?rev=claude%2Fproject-thread-qsqk8k#f23ceab04fd52e1645da1b3bef119e37d0d7a2e3" }
 dependencies = [
     { name = "fastapi" },
     { name = "pydantic" },

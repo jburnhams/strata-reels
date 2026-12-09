@@ -465,6 +465,12 @@ def out(db: Session, q: Queue, r: TimelineRender) -> TimelineRenderOut:
 # --- the job ---------------------------------------------------------------------------------------------------------------------
 
 
+def hide_cut_looks(arg: str) -> str:
+    """A command argument with the file of a cut's look (a table on this machine) named `look:cut`; the project's look, already
+    shown by its id, is left."""
+    return re.sub(r"lut3d=file='(?!look:)[^']*'", "lut3d=file='look:cut'", arg)
+
+
 def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> TimelineRender:
     """Render `r` into its folder and stamp the row with the file and its manifest."""
     from app import jobs
@@ -549,7 +555,7 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
                 for a in manifest["command"]
             ]
     cut_looks = iter(it for it in p.items if isinstance(it, Piece) and it.look is not None and it.look.strength > 0.0)
-    manifest["command"] = [re.sub(r"lut3d=file='[^']*'", "lut3d=file='look:cut'", a) for a in manifest["command"]]
+    manifest["command"] = [hide_cut_looks(a) for a in manifest["command"]]
     for cut in manifest["cuts"]:
         if (
             "look" in cut
