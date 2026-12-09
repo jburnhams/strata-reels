@@ -146,10 +146,24 @@ describe('Colour tab', () => {
     await user.click(await screen.findByRole('button', { name: /Tag \d+\ssources|Tagged/ }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Tagged' })).toBeInTheDocument())
 
-    // Adjusting strength clears matched state
+    // Adjusting strength, exposure, or colour match clears matched state
     const strengthSlider = screen.getByRole('slider', { name: 'Strength' })
     strengthSlider.focus()
     await user.keyboard('{ArrowLeft}')
+    await waitFor(() => expect(screen.queryByText(/Matched \(0\.\d+ stops\)/)).not.toBeInTheDocument())
+
+    await user.click(await screen.findByRole('button', { name: /Match set|Matched/ }))
+    expect(await screen.findByText(/Matched \(0\.\d+ stops\)/)).toBeInTheDocument()
+    const expSlider = screen.getByRole('slider', { name: 'Exposure match' })
+    expSlider.focus()
+    await user.keyboard('{ArrowLeft}')
+    await waitFor(() => expect(screen.queryByText(/Matched \(0\.\d+ stops\)/)).not.toBeInTheDocument())
+
+    await user.click(await screen.findByRole('button', { name: /Match set|Matched/ }))
+    expect(await screen.findByText(/Matched \(0\.\d+ stops\)/)).toBeInTheDocument()
+    const colSlider = screen.getByRole('slider', { name: 'Colour match (optional)' })
+    colSlider.focus()
+    await user.keyboard('{ArrowRight}')
     await waitFor(() => expect(screen.queryByText(/Matched \(0\.\d+ stops\)/)).not.toBeInTheDocument())
   })
 })

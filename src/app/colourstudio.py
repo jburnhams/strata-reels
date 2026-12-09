@@ -307,6 +307,9 @@ class MatchedMemberOut(ApiModel):
     stops: float = Field(description="exposure offset applied in stops (bounded to +-0.5, +0.25 for dark shots)")
     shift: dict[str, float] = Field(description="mean Lab chroma shift (L, a, b) from optional set colour matching")
     scale: float = Field(description="shift cap scale applied by MKL matching (1.0 when the cap did not bite)")
+    distance: float | None = Field(
+        default=None, description="Lab distance to the matched set's median, none with fewer than two pictures"
+    )
 
 
 class MatchSetOut(ApiModel):
@@ -403,6 +406,9 @@ def match_set(
     spread: float | None = None
     if len(colours) >= 2:
         far = _distances(colours)
+        for member_out in out_members:
+            if member_out.source_id in far:
+                member_out.distance = round(far[member_out.source_id], 2)
         spread = round(sum(far.values()) / len(far), 2)
     return MatchSetOut(
         members=out_members,
@@ -421,6 +427,8 @@ def apply_set(db: Session, project: Project, items: list[tuple[int, str | None, 
     for sid, look_id, strength in items:
         if sid not in members:
             raise KeyError(f"source {sid} is not in the project {project.name}")
+        if not 0.0 <= strength <= 1.0:
+            raise ValueError("a look's strength is 0 to 1")
         looks.resolve(look_id, strength)
         deduped[sid] = (look_id, strength)
     for sid, (look_id, strength) in deduped.items():
