@@ -329,3 +329,48 @@ def test_a_still_whose_file_has_gone_has_no_picture_and_does_not_fail_the_others
         ("g2.png", True),
     ]
     assert out["spread"]["shot"] is not None  # the two that remain are still compared
+
+
+def test_fit_reference_rejects_pictureless_target_and_maps_model_errors(
+    client: TestClient, engine, tmp_path, pictures, tape_models, monkeypatch
+):
+    from strata_python.clients import models as sm
+
+    with Session(engine, expire_on_commit=False) as s:
+        pid = projects.create(s, "FitErrors").id
+        ids = []
+        for i in range(2):
+            f = tmp_path / f"fe{i}.png"
+            f.write_bytes(bytes((40 * i, 120, 180)) + b"x" * 100)
+            src, _ = sources.add(s, str(f), probe=answer(STILL))
+            src.sha256 = f"{i + 40:02x}" * 32
+            projects.add_source(s, projects.get(s, pid), src)
+            ids.append(src.id)
+        s.commit()
+
+    # Explicitly naming a picture-less target fails rather than silently dropping it.
+    (tmp_path / "fe1.png").unlink()
+    r = client.post(
+        f"/api/projects/{pid}/colour-studio/fit-reference",
+        json={"reference_source_id": ids[0], "source_ids": [ids[0], ids[1]]},
+    )
+    assert r.status_code == 400
+    assert "no picture yet" in r.json()["detail"]
+
+    # Models service unavailable -> 503; malformed answer -> 502.
+    def _down(*_a, **_kw):
+        raise sm.Unavailable("models down")
+
+    monkeypatch.setattr(sm, "run", _down)
+    r = client.post(
+        f"/api/projects/{pid}/colour-studio/fit-reference",
+        json={"reference_source_id": ids[0], "source_ids": [ids[0]]},
+    )
+    assert r.status_code == 503
+
+    monkeypatch.setattr(sm, "run", lambda *_a, **_kw: {"cube": "", "shift": "bad"})
+    r = client.post(
+        f"/api/projects/{pid}/colour-studio/fit-reference",
+        json={"reference_source_id": ids[0], "source_ids": [ids[0]]},
+    )
+    assert r.status_code == 502

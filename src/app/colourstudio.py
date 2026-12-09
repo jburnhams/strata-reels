@@ -259,6 +259,8 @@ def fit_reference(
         src = members[i]
         frame = _frame(db, src)
         if frame is None:
+            if source_ids:
+                raise ValueError(f"{src.name} has no picture yet")
             continue
         path, at = frame
         fix = _fix(db, src, at) if project.neutralise else None
@@ -274,11 +276,18 @@ def fit_reference(
         shots.APP,
         priority="high",
     )
-    cube_path = str(answer.get("cube") or "")
-    look_id = looks.register_ref(cube_path)
-    raw_shift: dict[str, Any] = answer.get("shift") or {}
-    shift = {k: round(float(raw_shift.get(k, 0.0)), 2) for k in ("L", "a", "b")}
-    scale = round(float(answer.get("scale", 1.0)), 3)
+    try:
+        cube_path = str(answer.get("cube") or "")
+        look_id = looks.register_ref(cube_path)
+        raw_shift: Any = answer.get("shift")
+        if raw_shift is None:
+            raw_shift = {}
+        if not isinstance(raw_shift, dict):
+            raise TypeError("shift must be a mapping")
+        shift = {k: round(float(raw_shift.get(k, 0.0)), 2) for k in ("L", "a", "b")}  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+        scale = round(float(answer.get("scale", 1.0)), 3)
+    except (TypeError, ValueError) as exc:
+        raise sm.JobFailed(f"colour-transfer returned a malformed answer: {exc}") from exc
     return FitReferenceOut(
         look_id=look_id,
         reference_source_id=reference_source_id,

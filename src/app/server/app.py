@@ -121,7 +121,7 @@ from collections.abc import AsyncGenerator, Sequence
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Request, Response
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -391,6 +391,15 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     app = web.base_app("strata-reels", __version__, settings.SETTINGS, commit=COMMIT)
     # A SourceError is a ValueError (400) and a missing record a KeyError (404): no try/except in the routes.
     web.add_error_handlers(app)
+
+    @app.exception_handler(models.Unavailable)
+    def _models_unavailable(_request: Request, exc: models.Unavailable) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    @app.exception_handler(models.JobFailed)
+    def _models_failed(_request: Request, exc: models.JobFailed) -> JSONResponse:
+        return JSONResponse(status_code=502, content={"detail": str(exc)})
+
     # Opened and migrated on the first request that needs it, so a server nobody records on makes no database.
     records = add_database(app, db.PROJECT, default=db.default_url)
     if run_jobs != "off":

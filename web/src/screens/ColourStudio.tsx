@@ -91,7 +91,8 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
   const withPic = studio.status === 'ready' ? studio.data.members.filter(m => m.has_picture) : []
   const activeRef = withPic.find(m => String(m.source_id) === refId) ?? withPic[0] ?? null
   const allMembers = studio.status === 'ready' ? studio.data.members.map(m => m.source_id) : []
-  const pickedIds = allMembers.filter(id => (ticked ?? new Set(allMembers)).has(id))
+  const pickedSet = ticked ?? new Set(allMembers)
+  const pickedWithPic = withPic.map(m => m.source_id).filter(id => pickedSet.has(id))
 
   return (
     <div className="grid gap-6 md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
@@ -151,7 +152,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
                 phase={fit.phase}
                 error={fit.error}
                 labels={{ idle: 'Fit from reference', pending: 'Fitting…', done: 'Fitted' }}
-                onPress={() => void fit.run(activeRef.source_id, activeRef.name, pickedIds)}
+                onPress={() => void fit.run(activeRef.source_id, activeRef.name, pickedWithPic)}
               />
             </div>
           </div>

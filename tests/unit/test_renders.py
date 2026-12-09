@@ -220,9 +220,20 @@ def test_reel_render_reads_source_look_and_sanitizes_manifest(engine, tmp_path, 
         project = projects.get(s, reel.project_id)
         src = s.get(Source, sid)
         assert src is not None
+        projects.set_source_look(s, project, src, "builtin:warm-slide", 0.0)
+        s.commit()
+        assert renders.key_of(s, rev) == plain_key
+        zero_row = renders.request(s, q, reel, rev)
+        zero_id = zero_row.id
         projects.set_source_look(s, project, src, None, 1.0)
         s.commit()
         assert renders.key_of(s, rev) == plain_key
+    jobs.work(q)
+    with Session(engine) as s:
+        r0 = s.get(Render, zero_id)
+        assert r0 is not None
+        assert r0.manifest is not None
+        assert all("look" not in cut for cut in r0.manifest["cuts"])
 
 
 def test_hide_looks_separates_cut_and_project_looks():
