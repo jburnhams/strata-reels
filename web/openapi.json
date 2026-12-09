@@ -1238,6 +1238,88 @@
     "title": "EffectiveDate",
     "type": "object"
    },
+   "FilterKindOut": {
+    "properties": {
+     "domain": {
+      "title": "Domain",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "settings": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Settings",
+      "type": "array"
+     }
+    },
+    "required": [
+     "kind",
+     "domain",
+     "settings"
+    ],
+    "title": "FilterKindOut",
+    "type": "object"
+   },
+   "FilterKindsOut": {
+    "properties": {
+     "kinds": {
+      "items": {
+       "$ref": "#/components/schemas/FilterKindOut"
+      },
+      "title": "Kinds",
+      "type": "array"
+     },
+     "presets": {
+      "items": {
+       "$ref": "#/components/schemas/FilterPresetOut"
+      },
+      "title": "Presets",
+      "type": "array"
+     }
+    },
+    "required": [
+     "kinds",
+     "presets"
+    ],
+    "title": "FilterKindsOut",
+    "type": "object"
+   },
+   "FilterPresetOut": {
+    "properties": {
+     "companions": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Companions",
+      "type": "array"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "label",
+     "kind",
+     "companions"
+    ],
+    "title": "FilterPresetOut",
+    "type": "object"
+   },
    "Folder": {
     "description": "A folder the app uses, and the disk it is on (None when the folder does not exist yet).",
     "properties": {
@@ -4810,6 +4892,17 @@
       ],
       "title": "At"
      },
+     "audio_lane": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Audio Lane"
+     },
      "base": {
       "anyOf": [
        {
@@ -4923,6 +5016,20 @@
       ],
       "title": "Length"
      },
+     "link": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Link"
+     },
      "name": {
       "default": "Group",
       "title": "Name",
@@ -4942,10 +5049,24 @@
        "filter_trim",
        "filter_set",
        "filter_attach",
-       "filter_delete"
+       "filter_delete",
+       "filter_preset",
+       "filter_link",
+       "filter_unlink"
       ],
       "title": "Op",
       "type": "string"
+     },
+     "other": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Other"
      },
      "params": {
       "anyOf": [
@@ -4958,6 +5079,17 @@
        }
       ],
       "title": "Params"
+     },
+     "preset": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Preset"
      },
      "revision": {
       "anyOf": [
@@ -5744,6 +5876,24 @@
  },
  "openapi": "3.1.0",
  "paths": {
+  "/api/filter-kinds": {
+   "get": {
+    "operationId": "get_filter_kinds_api_filter_kinds_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FilterKindsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Filter Kinds"
+   }
+  },
   "/api/health": {
    "get": {
     "operationId": "get_health_api_health_get",

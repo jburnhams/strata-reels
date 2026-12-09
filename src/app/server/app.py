@@ -137,6 +137,7 @@ from app import (
     colour,
     dates,
     db,
+    filter_kinds,
     jobs,
     looks,
     people,
@@ -291,6 +292,7 @@ class TimelineEditIn(BaseModel):
     op: Literal[
         "group", "ungroup", "move", "trim", "delete", "audio", "restore",
         "filter_add", "filter_move", "filter_trim", "filter_set", "filter_attach", "filter_delete",
+        "filter_preset", "filter_link", "filter_unlink",
     ]  # fmt: skip
     shots: list[str] = []
     group: str | None = None
@@ -310,6 +312,10 @@ class TimelineEditIn(BaseModel):
     params: dict[str, Any] | None = None
     seed: int | None = None
     label: str | None = None
+    link: list[str] | None = None  # filter_add: the filters it is linked to
+    other: str | None = None  # filter_link: the filter to link `filter` to
+    preset: str | None = None  # filter_preset: a name from the presets of GET /api/filter-kinds
+    audio_lane: int | None = None  # filter_preset: the lane of the sound items
 
 
 class PlanIn(BaseModel):
@@ -407,6 +413,10 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         project = projects.rename(s, projects.get(s, project_id), b.name)
         s.commit()
         return projects.detail(s, project)
+
+    @app.get("/api/filter-kinds")
+    def get_filter_kinds() -> filter_kinds.FilterKindsOut:
+        return filter_kinds.listing()
 
     @app.get("/api/projects/{project_id}/timeline")
     def get_timeline(project_id: int, s: DbSession) -> timelines.TimelineOut:

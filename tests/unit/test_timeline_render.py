@@ -550,3 +550,15 @@ def test_the_projects_look_and_a_cuts_are_told_apart_in_the_command_even_when_th
     assert "[vj]lut3d=file='look:builtin:cool-day'" in out
     assert ".cube" not in out
     assert timeline_render.hide_looks(both.replace("look-0", "builtin-cool-v1"), None).count("look:cut") == 1
+
+
+def test_filters_reach_the_renderer_in_lane_order_not_time_order():
+    doc = {
+        "filters": [
+            {"id": "late-low", "kind": "vhs", "lane": 0, "at": "3", "length": "4"},
+            {"id": "early-high", "kind": "focus", "lane": 2, "at": "0", "length": "6"},
+            {"id": "mid", "kind": "gain", "lane": 1, "at": "1", "length": "5"},
+        ]
+    }
+    got = timeline_render._effects(doc, timeline_render.FULL, Fraction(0), Fraction(10))  # pyright: ignore[reportPrivateUsage]
+    assert [a.effect for a in got] == ["vhs", "gain", "focus"]
