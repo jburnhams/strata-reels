@@ -475,3 +475,58 @@ def test_a_blended_pair_is_in_the_plan_the_key_and_what_is_rendered(engine, tmp_
         bare = timeline_render.profile_of("full", ["colour", "effects"])
         q = timeline_render.plan(s, project, doc, bare)
         assert key != timeline_render.key_of(s, project, bare, q, timeline_render.output_of(s, project, bare, q))
+
+
+def test_a_sources_own_look_is_in_the_pieces_the_key_and_the_manifest_but_not_in_another_project(
+    engine, tmp_path, tape_models, made
+):
+    pid, sid = timeline(engine, tmp_path)
+    q = jobs.queue(engine)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        other = projects.create(s, "Cousins")
+        projects.add_source(s, other, s.get(Source, sid))  # type: ignore[arg-type]
+        before = timeline_render.request(s, q, project, profile="full")
+        projects.set_source_look(s, project, s.get(Source, sid), looks.BUILTIN + "warm-slide", 0.6)  # type: ignore[arg-type]
+        s.commit()
+        assert projects.source_looks(s, other) == {}  # the same tape, another project: no look
+        with pytest.raises(KeyError):
+            projects.set_source_look(s, project, s.get(Source, sid), "nope", 1.0)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="0 to 1"):
+            projects.set_source_look(s, project, s.get(Source, sid), None, 2.0)  # type: ignore[arg-type]
+        doc = timelines.get(s, project).doc
+        full = timeline_render.profile_of("full")
+        p = timeline_render.plan(s, project, doc, full)
+        pieces = [i for i in p.items if isinstance(i, timeline_render.Piece)]
+        assert pieces
+        assert all(i.look is not None and i.look_id == looks.BUILTIN + "warm-slide" for i in pieces)
+        assert all(i.look.strength == 0.6 for i in pieces if i.look is not None)
+        # the preview leaves the look step out, so a source's look is out with it
+        assert all(
+            i.look is None
+            for i in timeline_render.plan(s, project, doc, timeline_render.profile_of("preview")).items
+            if isinstance(i, timeline_render.Piece)
+        )
+        key_now = timeline_render.key_of(s, project, full, p, timeline_render.output_of(s, project, full, p))
+        assert key_now != before.key  # a source's look changes the render's key
+        id_full = timeline_render.request(s, q, project, profile="full").id
+    jobs.work(q)
+    with Session(engine) as s:
+        shown = timeline_render.out(s, q, s.get(TimelineRender, id_full))  # type: ignore[arg-type]
+        assert shown.manifest is not None
+        looked = [c for c in shown.manifest["cuts"] if "look" in c]
+        assert looked
+        assert all(c["look"]["id"] == looks.BUILTIN + "warm-slide" and c["look"]["strength"] == 0.6 for c in looked)
+        assert not any(".cube" in a and "look:" not in a for a in shown.manifest["command"])
+
+
+def test_the_source_look_route_sets_shows_and_clears_it(client: TestClient, engine, tmp_path, tape_models):
+    pid, sid = timeline(engine, tmp_path)
+    url = f"/api/projects/{pid}/sources/{sid}/look"
+    got = client.put(url, json={"look": looks.BUILTIN + "cool-day", "strength": 0.4})
+    assert got.status_code == 200
+    assert got.json()["source_looks"] == [{"source_id": sid, "look": looks.BUILTIN + "cool-day", "look_strength": 0.4}]
+    assert client.put(url, json={"look": "nope"}).status_code == 404
+    assert client.put(url, json={"look": None, "stength": 1}).status_code == 422  # a misspelt key is refused
+    assert client.put(f"/api/projects/{pid}/sources/9999/look", json={}).status_code == 404
+    assert client.put(url, json={"look": None}).json()["source_looks"] == []

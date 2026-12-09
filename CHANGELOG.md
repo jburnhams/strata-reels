@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Colour studio stage 1: a source's own look in a project (branch `claude/project-thread-qsqk8k`).** Jonathan: a colour studio at project level that gives chosen clips and stills the same look, with the look tagged on the source so every pipeline that uses it applies it; he then decided the tag is per project and source (the same tape can be graded differently in two projects). Plan: `colour/colour-studio-plan.md` in the project files. This stage is the tagging path and the timeline render; the studio screen, stills' colour stage, exposure matching and reference looks follow.
+- `src/app/models.py`, `src/app/migrations/20261209_d3f6a8b1c4e7_source_looks.py` **new**: `ProjectSource.look` and `look_strength` (the look id and its strength for that source in that project; none for every existing row).
+- `src/app/projects.py`: `set_source_look`, `source_looks`, `SourceLookOut`; `ProjectDetail.source_looks`. `src/app/server/app.py`: `PUT /api/projects/{id}/sources/{source_id}/look`; `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/handlers.ts`.
+- `src/app/timeline_render.py`: each `Piece` carries its source's look (read in `plan`, left out with the `look` step so a preview skips it), laid on by `render.Cut(look=...)` after the shot's fix and before the project's own look; it is in the render key (only where there is one, so old keys do not change) and in the manifest by id, hash and strength, never by path.
+- `pyproject.toml`, `uv.lock`: strata-python from its branch, because `Cut.look` (strata-python #175) is not released; **back to the PyPI pin once it is out** (a release needs Jonathan's word).
+- `tests/unit/test_timeline_render.py`, `tests/unit/conftest.py` (the render stand-in records a cut's look as the real one does). Not done: reel renders (`renders.py`) do not read source looks yet, and nothing shows the tag in the web app.
+
 **Timeline render: two focus filters meeting at a cut blend (branch `claude/timeline-focus-blend`).** The renderer blends a focus pull across a cut only when its halves are the cuts' own effects; on the whole edit they blurred and cut hard.
 - `src/app/timeline_render.py`: `_focus_pairs` moves such a pair to the two pieces either side (`Piece.fx`, in the key only when there is one, given to `render.Cut`); everything else stays on the output. A half is confined to its piece, so a short piece, or a colour fix splitting the shot, shortens the breath.
 - `tests/unit/test_timeline_render.py`, `tests/integration/test_cli.py` (real ffmpeg: no frame jumps at the cut); `docs/overview.md` §6d.

@@ -328,6 +328,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/sources/{source_id}/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Source Look */
+        put: operations["put_source_look_api_projects__project_id__sources__source_id__look_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/timeline": {
         parameters: {
             query?: never;
@@ -2449,6 +2466,11 @@ export interface components {
             neutralise: boolean;
             /** Reels */
             reels: number;
+            /**
+             * Source Looks
+             * @description the sources that have a look of their own in this project
+             */
+            source_looks: components["schemas"]["SourceLookOut"][];
             /** Sources */
             sources: number;
         };
@@ -3043,6 +3065,34 @@ export interface components {
             path: string;
             /** Project Id */
             project_id?: number | null;
+        };
+        /** SourceLookIn */
+        SourceLookIn: {
+            /** Look */
+            look?: string | null;
+            /**
+             * Strength
+             * @default 1
+             */
+            strength: number;
+        };
+        /**
+         * SourceLookOut
+         * @description The look a source has in a project (none for the sources with none).
+         */
+        SourceLookOut: {
+            /**
+             * Look
+             * @description the id of the look laid on this source's cuts in this project (`looks`)
+             */
+            look: string;
+            /**
+             * Look Strength
+             * @description how much of it, 0 to 1
+             */
+            look_strength: number;
+            /** Source Id */
+            source_id: number;
         };
         /**
          * SpeakerIdentityOut
@@ -4269,6 +4319,42 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_source_look_api_projects__project_id__sources__source_id__look_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceLookIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

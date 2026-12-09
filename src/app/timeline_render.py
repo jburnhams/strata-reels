@@ -38,11 +38,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python import effects, files, mediatime, render
 from strata_python.contracts import ApiModel
-from strata_python.grade import Grade
+from strata_python.grade import Grade, Look
 from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
-from app import colour, looks, renders, results, settings, timeline_doc, timelines
+from app import colour, looks, projects, renders, results, settings, timeline_doc, timelines
 from app.models import Project, Source, TimelineRender, TimelineRevision
 
 KIND = "timeline-render"
@@ -98,6 +98,8 @@ class Piece:
     stem_key: str = (
         ""  # the stems' combined cache key: new files under the same names (a corrected speaker) change the render
     )
+    look: Look | None = None  # this source's own look in the project (`projects.set_source_look`), after the fix
+    look_id: str | None = None  # its id (the key and the manifest name a look by id and hash, never by path)
     fx: tuple[effects.Applied, ...] = ()  # its half of a focus transition, in its own time (not `effects`: the module)
 
 
@@ -135,6 +137,7 @@ def plan(
 
     lo, hi = _window(doc, start, end)
     fix = project.neutralise and "colour" not in prof.skip
+    own = {} if "look" in prof.skip else projects.source_looks(db, project)
     items: list[Piece | Fraction] = []
     cursor = lo
     origin: Fraction | None = None
@@ -161,10 +164,21 @@ def plan(
         if mix and "stems" not in prof.skip:
             stem_key, found = stems_mod.resolve_clip_stems(db, source, mix)
             resolved = tuple((s["name"], s["path"], float(s["gain_db"]), bool(s["mute"])) for s in found)
+        mine_id = own[source.id][0] if source.id in own else None
+        mine = None if mine_id is None else looks.resolve(*own[source.id])
         for p in colour.spans(db, source, src_start, src_end, fix=fix):
             items.append(
                 Piece(
-                    shot["id"], source.id, p.start, p.end, float(shot.get("gain_db", 0.0)), p.grade, resolved, stem_key
+                    shot["id"],
+                    source.id,
+                    p.start,
+                    p.end,
+                    float(shot.get("gain_db", 0.0)),
+                    p.grade,
+                    resolved,
+                    stem_key,
+                    mine,
+                    mine_id,
                 )
             )
         cursor = cut_b
@@ -280,6 +294,8 @@ def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render
             [[n, g, m] for n, _, g, m in it.stems],
             it.stem_key,
         ]
+        if it.look is not None and it.look.strength > 0.0:  # only where there is one: a key without it is unchanged
+            entry.append({"look": [it.look_id, files.sha256_hex(it.look.path), round(it.look.strength, 6)]})
         if it.fx:  # only where there are some: a key without them is unchanged
             entry.append([e.to_json() for e in it.fx])
         body.append(entry)
@@ -490,6 +506,7 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
                 gain_db=it.gain_db,
                 audio_stems=audio,
                 grade=it.grade,
+                look=it.look,
                 effects=it.fx,
             )
         )
@@ -531,7 +548,14 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
                 re.sub(r"file='[^']*'", f"file='{shown}'", a.replace(output.look.path, shown))
                 for a in manifest["command"]
             ]
+    cut_looks = iter(it for it in p.items if isinstance(it, Piece) and it.look is not None and it.look.strength > 0.0)
+    manifest["command"] = [re.sub(r"lut3d=file='[^']*'", "lut3d=file='look:cut'", a) for a in manifest["command"]]
     for cut in manifest["cuts"]:
+        if (
+            "look" in cut
+        ):  # a source's own look in the project: named by id and hash, not by the file's place on this machine
+            mine = next(cut_looks)
+            cut["look"] = {"id": mine.look_id, "sha256": cut["look"]["sha256"], "strength": cut["look"]["strength"]}
         if "path" in cut:
             cut["path"] = renders._shown(cut["path"], sources, target, stem_labels)  # pyright: ignore[reportPrivateUsage]
         for st in cut.get("audio_stems") or ():
