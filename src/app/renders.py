@@ -35,7 +35,7 @@ from strata_python.contracts import ApiModel
 from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
-from app import colour, looks, results, settings
+from app import colour, looks, projects, results, settings
 from app.models import Project, Reel, Render, Revision, Source
 
 KIND = "render"
@@ -56,26 +56,33 @@ def output_for(db: Session, reel: Reel) -> render.Output:
 @dataclasses.dataclass(frozen=True)
 class Snapshot:
     """What a render's key and its encode must agree on, read once: the output, the look's key entry and, for each clip, its
-    pieces (a clip cut where its shots change, each with the fix to apply: `colour.spans`). Read together so the key a render
-    is checked with and what it is made with cannot differ when the person applies another look, or the colour fix is
-    made again, in between."""
+    pieces (a clip cut where its shots change, each with the fix to apply: `colour.spans`) and the source's own look in the
+    project (`projects.source_looks`). Read together so the key a render is checked with and what it is made with cannot differ
+    when the person applies another look, or the colour fix is made again, in between."""
 
     output: render.Output
     look_key: dict[str, Any] | None
     pieces: list[list[tuple[Fraction, Fraction, grade.Grade | None]]]
+    cut_looks: list[tuple[grade.Look | None, str | None]]
 
 
 def snapshot(db: Session, reel: Reel, rev: Revision) -> Snapshot:
     project = db.get(Project, reel.project_id)
     output = output_for(db, reel)
     fix = project is not None and project.neutralise
+    own = {} if project is None else projects.source_looks(db, project)
     pieces: list[list[tuple[Fraction, Fraction, grade.Grade | None]]] = []
+    cut_looks: list[tuple[grade.Look | None, str | None]] = []
     for c in rev.clips:
         start, end = mediatime.rational(c["start"]), mediatime.rational(c["end"])
-        source = db.get(Source, int(c["source_id"]))
+        sid = int(c["source_id"])
+        source = db.get(Source, sid)
         found = [colour.Piece(start, end, None)] if source is None else colour.spans(db, source, start, end, fix=fix)
         pieces.append([(p.start, p.end, p.grade) for p in found])
-    return Snapshot(output, _look_key(output, project), pieces)
+        mine_id = own[sid][0] if sid in own else None
+        mine = None if mine_id is None else looks.resolve(*own[sid])
+        cut_looks.append((mine, mine_id))
+    return Snapshot(output, _look_key(output, project), pieces, cut_looks)
 
 
 def _look_key(output: render.Output, project: Project | None) -> dict[str, Any] | None:
@@ -136,13 +143,16 @@ def key_of(db: Session, rev: Revision, snap: Snapshot | None = None) -> str:
     if reel is None:
         raise KeyError(f"revision {rev.id}'s reel is gone")
     snap = snap if snap is not None else snapshot(db, reel, rev)
-    for cut, pieces in zip(cuts, snap.pieces, strict=True):
+    for cut, pieces, (mine, mine_id) in zip(cuts, snap.pieces, snap.cut_looks, strict=True):
         if any(
             g is not None for _, _, g in pieces
         ):  # the colour fix, only where there is one: a key without one is unchanged
             cut.append(
                 [[mediatime.text(a), mediatime.text(b), None if g is None else g.to_json()] for a, b, g in pieces]
             )
+        if mine is not None and mine.strength > 0.0:
+            # The source's own look in the project, only where there is one: keys without one do not change.
+            cut.append({"look": {"id": mine_id, "sha256": mine.to_json()["sha256"], "strength": mine.strength}})
     body: dict[str, Any] = {
         "cuts": cuts,
         "sources": shas,
@@ -292,7 +302,7 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
     stem_labels: dict[str, str] = {}
     cuts: list[render.Cut] = []
     audio_stem_cls = getattr(render, "AudioStem", None)
-    for c, pieces in zip(rev.clips, snap.pieces, strict=True):
+    for c, pieces, (mine, _) in zip(rev.clips, snap.pieces, snap.cut_looks, strict=True):
         src = sources[int(c["source_id"])]
         mix = c.get("stem_mix")
         if mix:
@@ -310,12 +320,19 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
                         gain_db=float(c.get("gain_db", 0.0)),
                         audio_stems=audio_stems,
                         grade=g,
+                        look=mine,
                     )
                 )
         else:
             for a, b, g in pieces:
                 cuts.append(
-                    render.Cut(src.path, mediatime.Span.of(a, b), gain_db=float(c.get("gain_db", 0.0)), grade=g)
+                    render.Cut(
+                        src.path,
+                        mediatime.Span.of(a, b),
+                        gain_db=float(c.get("gain_db", 0.0)),
+                        grade=g,
+                        look=mine,
+                    )
                 )
     total = float(sum((mediatime.rational(c["end"]) - mediatime.rational(c["start"]) for c in rev.clips), Fraction(0)))
     rel = os.path.join(folder(r.key), "reel.mp4")
@@ -345,16 +362,29 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
         },
         **made.manifest(),
     }
-    # Paths on this machine stay out of what is shown: the command names each source and stem by its id.
+    # Paths on this machine stay out of what is shown: the command names each source, stem and look by its id.
     manifest["command"] = [_shown(a, sources, target, stem_labels) for a in manifest["command"]]
+    shown = None
     if output.look is not None and look_key is not None:
         # The look is named by its id and hash: the file's place on this machine stays out of the manifest too.
         manifest["output"]["look"] = look_key
         shown = f"look:{look_key['id']}"
-        manifest["command"] = [
-            re.sub(r"file='[^']*'", f"file='{shown}'", a.replace(output.look.path, shown)) for a in manifest["command"]
-        ]
+    manifest["command"] = [hide_looks(a, shown) for a in manifest["command"]]
+    if shown is not None and output.look is not None:
+        manifest["command"] = [a.replace(output.look.path, shown) for a in manifest["command"]]
+    cut_look_ids = iter(
+        mine_id
+        for pieces, (mine, mine_id) in zip(snap.pieces, snap.cut_looks, strict=True)
+        for _ in pieces
+        if mine is not None and mine.strength > 0.0
+    )
     for cut in manifest["cuts"]:
+        if "look" in cut:
+            cut["look"] = {
+                "id": next(cut_look_ids),
+                "sha256": cut["look"]["sha256"],
+                "strength": cut["look"]["strength"],
+            }
         cut["path"] = _shown(cut["path"], sources, target, stem_labels)
         for st in cut.get("audio_stems") or ():
             st["path"] = _shown(st["path"], sources, target, stem_labels)
@@ -363,6 +393,24 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
     r.finished = datetime.datetime.now(datetime.UTC)
     db.commit()
     return r
+
+
+def hide_looks(arg: str, project_look: str | None) -> str:
+    """A command argument with every look's file named, not placed: the whole edit's look (the segment fed by the joined
+    picture, `[vj`) as `project_look`, each cut's own (any other segment of the filter graph) as `look:cut`."""
+    out: list[str] = []
+    for seg in arg.split(";"):
+        if seg.startswith("[vj") and project_look is not None:
+            seg = re.sub(r"file='[^']*'", f"file='{project_look}'", seg)
+        elif not seg.startswith("[vj"):
+            seg = hide_cut_looks(seg)
+        out.append(seg)
+    return ";".join(out)
+
+
+def hide_cut_looks(arg: str) -> str:
+    """A command argument with the file of a cut's look named `look:cut`."""
+    return re.sub(r"file='(?!look:)[^']*'", "file='look:cut'", arg)
 
 
 def _shown(arg: str, sources: dict[int, Source], target: str, stem_labels: dict[str, str] | None = None) -> str:

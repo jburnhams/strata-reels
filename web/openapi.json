@@ -1320,6 +1320,88 @@
     "title": "FilterPresetOut",
     "type": "object"
    },
+   "FitReferenceIn": {
+    "additionalProperties": false,
+    "properties": {
+     "luma": {
+      "default": "keep",
+      "title": "Luma",
+      "type": "string"
+     },
+     "max_shift": {
+      "default": 12.0,
+      "title": "Max Shift",
+      "type": "number"
+     },
+     "method": {
+      "default": "mkl",
+      "title": "Method",
+      "type": "string"
+     },
+     "reference_source_id": {
+      "title": "Reference Source Id",
+      "type": "integer"
+     },
+     "source_ids": {
+      "default": [],
+      "items": {
+       "type": "integer"
+      },
+      "title": "Source Ids",
+      "type": "array"
+     }
+    },
+    "required": [
+     "reference_source_id"
+    ],
+    "title": "FitReferenceIn",
+    "type": "object"
+   },
+   "FitReferenceOut": {
+    "description": "A 3D `.cube` look fitted from a reference source in the project via strata-models' `colour-transfer`.",
+    "properties": {
+     "look_id": {
+      "description": "the registered `ref:<hash>` look id, usable anywhere a look id is accepted",
+      "title": "Look Id",
+      "type": "string"
+     },
+     "luma": {
+      "title": "Luma",
+      "type": "string"
+     },
+     "method": {
+      "title": "Method",
+      "type": "string"
+     },
+     "reference_source_id": {
+      "title": "Reference Source Id",
+      "type": "integer"
+     },
+     "scale": {
+      "description": "shift cap scale applied by colour-transfer (1.0 when the cap did not bite)",
+      "title": "Scale",
+      "type": "number"
+     },
+     "shift": {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "description": "mean Lab shift (L, a, b) applied by the fitted cube",
+      "title": "Shift",
+      "type": "object"
+     }
+    },
+    "required": [
+     "look_id",
+     "reference_source_id",
+     "method",
+     "luma",
+     "shift",
+     "scale"
+    ],
+    "title": "FitReferenceOut",
+    "type": "object"
+   },
    "Folder": {
     "description": "A folder the app uses, and the disk it is on (None when the folder does not exist yet).",
     "properties": {
@@ -6430,6 +6512,55 @@
     "summary": "Get Looks"
    }
   },
+  "/api/looks/export": {
+   "get": {
+    "operationId": "get_look_export_api_looks_export_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "look",
+      "required": true,
+      "schema": {
+       "title": "Look",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "strength",
+      "required": false,
+      "schema": {
+       "default": 1.0,
+       "title": "Strength",
+       "type": "number"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Look Export"
+   }
+  },
   "/api/people": {
    "get": {
     "operationId": "get_known_api_people_get",
@@ -6859,6 +6990,55 @@
      }
     },
     "summary": "Put Colour Studio Apply"
+   }
+  },
+  "/api/projects/{project_id}/colour-studio/fit-reference": {
+   "post": {
+    "operationId": "post_colour_studio_fit_reference_api_projects__project_id__colour_studio_fit_reference_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FitReferenceIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FitReferenceOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Colour Studio Fit Reference"
    }
   },
   "/api/projects/{project_id}/colour-studio/{source_id}/{way}": {

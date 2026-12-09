@@ -22,6 +22,8 @@ makes a new file and a new render key, never a silent change under finished rend
 
 import hashlib
 import os
+import re
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -37,6 +39,8 @@ RGB = tuple[float, float, float]
 CUBE_SIZE = 33
 PREVIEW_HEIGHT = 360
 BUILTIN = "builtin:"
+REF = "ref:"
+_REF_RE = re.compile(r"^[0-9a-f]{16}$")
 RECIPE = 1  # raise it when a built-in look's numbers change: new file names, new render keys
 
 
@@ -220,8 +224,37 @@ def _find(look_id: str) -> _Builtin:
     raise KeyError(f"there is no look {look_id}")
 
 
+def _ref_path(look_id: str) -> str:
+    slug = look_id[len(REF) :]
+    if not _REF_RE.fullmatch(slug):
+        raise KeyError(f"there is no look {look_id}")
+    path = os.path.join(folder(), f"ref-{slug}.cube")
+    if not os.path.isfile(path):
+        raise KeyError(f"there is no look {look_id}")
+    return path
+
+
+def register_ref(cube_path: str) -> str:
+    """Copy a validated 3D `.cube` (made by `colour-transfer`) into the looks folder and return its stable `ref:<hash>` id.
+    ValueError if the file is missing or not a valid 3D `.cube`."""
+    if not os.path.isfile(cube_path):
+        raise ValueError(f"reference cube file does not exist: {cube_path}")
+    grade.read_cube_size(cube_path)
+    with open(cube_path, "rb") as f:
+        data = f.read()
+    slug = hashlib.sha256(data).hexdigest()[:16]
+    os.makedirs(folder(), exist_ok=True)
+    dest = os.path.join(folder(), f"ref-{slug}.cube")
+    if not os.path.isfile(dest):
+        files.write_bytes_atomic(dest, data)
+    return REF + slug
+
+
 def check(look_id: str) -> str:
     """The id, if it names a look that can be used; KeyError otherwise."""
+    if look_id.startswith(REF):
+        _ref_path(look_id)
+        return look_id
     _find(look_id)
     return look_id
 
@@ -232,6 +265,8 @@ def folder() -> str:
 
 def path_of(look_id: str) -> str:
     """The `.cube` of a look, written the first time it is asked for. KeyError for an id that is not a look."""
+    if look_id.startswith(REF):
+        return _ref_path(look_id)
     b = _find(look_id)
     path = os.path.join(folder(), f"builtin-{b.id}-v{RECIPE}.cube")
     if not os.path.isfile(path):
@@ -248,6 +283,25 @@ def resolve(look_id: str | None, strength: float) -> grade.Look | None:
     if not 0.0 <= strength <= 1.0:
         raise ValueError("a look's strength is 0 to 1")
     return grade.Look(path_of(look_id), strength=strength)
+
+
+def export_cube(look_id: str, strength: float = 1.0) -> tuple[str, str]:
+    """Return `(filename, cube_text)` for downloading a look as a `.cube` file (blended toward identity when `strength < 1`).
+    KeyError for an unknown look, ValueError for a strength outside 0 to 1."""
+    if not 0.0 <= strength <= 1.0:
+        raise ValueError("a look's strength is 0 to 1")
+    resolved = grade.Look(path_of(look_id), strength=strength)
+    base = f"reference-{look_id[len(REF) :]}" if look_id.startswith(REF) else look_id[len(BUILTIN) :]
+    suffix = f"-{round(strength * 100)}" if strength < 1.0 else ""
+    filename = f"{base}{suffix}.cube"
+    if strength == 1.0:
+        with open(resolved.path, encoding="utf-8") as f:
+            return filename, f.read()
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "out.cube")
+        grade.blended_cube(resolved, out)
+        with open(out, encoding="utf-8") as f:
+            return filename, f.read()
 
 
 def preview(frame: str, look_id: str | None, strength: float, fix: grade.Grade | None = None) -> str:
