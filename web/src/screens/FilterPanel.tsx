@@ -76,7 +76,16 @@ export function FilterPanel({
           return (
             <>
               <AddFilter kinds={kinds} filters={filters} shot={shot} position={position} phase={phase} onEdit={onEdit} />
-              {found && <Chosen key={`${found.id}:${found.label}`} kinds={kinds} filter={found} filters={filters} onEdit={editChosen} onChoose={onChoose} />}
+              {found && (
+                <Chosen
+                  key={`${found.id}:${found.label}`}
+                  kinds={kinds}
+                  filter={found}
+                  filters={filters}
+                  onEdit={editChosen}
+                  onChoose={onChoose}
+                />
+              )}
             </>
           )
         }}
