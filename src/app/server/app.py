@@ -305,7 +305,7 @@ class TimelineEditIn(BaseModel):
     label: str | None = None
     link: list[str] | None = None  # filter_add: the filters it is linked to
     other: str | None = None  # filter_link: the filter to link `filter` to
-    preset: str | None = None  # filter_preset: a name from /api/filter-presets
+    preset: str | None = None  # filter_preset: a name from the presets of GET /api/filter-kinds
     audio_lane: int | None = None  # filter_preset: the lane of the sound items
 
 

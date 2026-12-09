@@ -475,3 +475,15 @@ def test_a_blended_pair_is_in_the_plan_the_key_and_what_is_rendered(engine, tmp_
         bare = timeline_render.profile_of("full", ["colour", "effects"])
         q = timeline_render.plan(s, project, doc, bare)
         assert key != timeline_render.key_of(s, project, bare, q, timeline_render.output_of(s, project, bare, q))
+
+
+def test_filters_reach_the_renderer_in_lane_order_not_time_order():
+    doc = {
+        "filters": [
+            {"id": "late-low", "kind": "vhs", "lane": 0, "at": "3", "length": "4"},
+            {"id": "early-high", "kind": "focus", "lane": 2, "at": "0", "length": "6"},
+            {"id": "mid", "kind": "gain", "lane": 1, "at": "1", "length": "5"},
+        ]
+    }
+    got = timeline_render._effects(doc, timeline_render.FULL, Fraction(0), Fraction(10))  # pyright: ignore[reportPrivateUsage]
+    assert [a.effect for a in got] == ["vhs", "gain", "focus"]

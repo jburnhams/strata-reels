@@ -293,7 +293,10 @@ def delete(doc: dict[str, Any], *, shots: Iterable[str] = (), groups: Iterable[s
     out["shots"] = [s for s in out["shots"] if s["id"] not in gone]
     for g in out["groups"]:
         g["members"] = [m for m in g["members"] if m not in gone]
-    out["filters"] = [f for f in _filters(out) if _attached_shot(f) not in gone]  # attached ones go with it
+    removed = {f["id"] for f in _filters(out) if _attached_shot(f) in gone}  # attached ones go with it
+    out["filters"] = [f for f in _filters(out) if f["id"] not in removed]
+    for f in out["filters"]:
+        f["link"] = [i for i in _links(f) if i not in removed]  # as delete_filters: no dangling links
     _tidy(out)
     return out
 

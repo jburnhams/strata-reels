@@ -282,3 +282,12 @@ def test_a_filter_cannot_be_linked_to_itself_or_to_nothing():
         td.link_filters(doc, pic, pic)
     with pytest.raises(KeyError, match="no filter"):
         td.add_filter(doc, "hiss", at="0", length="1", link=["f99"])
+
+
+def test_deleting_a_shot_scrubs_the_links_of_the_filters_that_stay():
+    doc, ids, f = with_filter()
+    doc, free = td.add_filter(doc, "gain", at="5", length="1", link=[f])
+    after = td.delete(doc, shots=[ids[0]])
+    assert [x["id"] for x in after["filters"]] == [free]
+    assert after["filters"][0]["link"] == []
+    td.check(after)  # no dangling link, so it saves
