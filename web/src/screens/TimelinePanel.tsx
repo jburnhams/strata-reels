@@ -245,7 +245,8 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           validate={(id, next) => {
             const f = isFilterItem(id) ? filterById.get(filterOfItem(id)) : undefined
             if (f) return validateFilterChange(f, next)
-            return id.includes(':') ? 'Move the shot, not its sound.' : null
+            if (id.includes(':')) return 'Move the shot, not its sound.'
+            return next.lane === 'video' ? null : 'A shot stays on the video lane.'
           }}
           onItemChange={onItemChange}
           onGroupMove={onGroupMove}

@@ -42,7 +42,7 @@ const addFilter = async (user: ReturnType<typeof openApp>['user']) => {
 
 afterEach(() => {
   cleanup()
-  unregisterFilterEditor('vhs')
+  unregisterFilterEditor('blur')
 })
 
 describe('Filters on the timeline', { timeout: 20_000 }, () => {
@@ -94,9 +94,9 @@ describe('Filters on the timeline', { timeout: 20_000 }, () => {
     await waitFor(() => expect(doc().filters).toHaveLength(1))
     await user.click(await screen.findByRole('button', { name: /^vhs/ }))
     const form = await screen.findByRole('region', { name: 'Settings of vhs' })
-    expect(within(form).getByRole('group', { name: 'Tape' })).toBeInTheDocument()
-    await user.click(within(form).getByRole('switch', { name: /Ghosting/ }))
-    await waitFor(() => expect(doc().filters[0]?.params).toEqual({ ghosting: false }))
+    expect(within(form).getByRole('group', { name: 'Roll' })).toBeInTheDocument()
+    await user.click(within(form).getByRole('switch', { name: /Static in black and white/ }))
+    await waitFor(() => expect(doc().filters[0]?.params).toEqual({ static_mono: false }))
   })
 
   it('unlinks the items of a pair, so each moves alone', async () => {
@@ -117,7 +117,7 @@ describe('Filters on the timeline', { timeout: 20_000 }, () => {
   })
 
   it('draws a kind-specific editor registered for a kind, and keeps the params its form does not describe', async () => {
-    registerFilterEditor('vhs', {
+    registerFilterEditor('blur', {
       Editor: ({ onChange }: FilterEditorProps) => (
         <button type="button" onClick={() => onChange({ path: [1, 2] })}>
           Draw the path
@@ -125,15 +125,18 @@ describe('Filters on the timeline', { timeout: 20_000 }, () => {
       ),
     })
     const { user } = await withScene()
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'Filter to add' }), 'vhs')
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Filter to add' }), 'blur')
     await user.click(await screen.findByRole('button', { name: 'Add filter' }))
     await waitFor(() => expect(doc().filters).toHaveLength(1))
-    await user.click(await screen.findByRole('button', { name: /^vhs/ }))
+    await user.click(await screen.findByRole('button', { name: /^blur/ }))
     await user.click(await screen.findByRole('button', { name: 'Draw the path' }))
     await waitFor(() => expect(doc().filters[0]?.params).toEqual({ path: [1, 2] }))
-    const form = await screen.findByRole('region', { name: 'Settings of vhs' })
-    await user.click(within(form).getByRole('switch', { name: /Ghosting/ }))
-    await waitFor(() => expect(doc().filters[0]?.params).toEqual({ path: [1, 2], ghosting: false }))
+    const form = await screen.findByRole('region', { name: 'Settings of blur' })
+    const passes = within(form).getByRole('textbox', { name: 'Passes' })
+    await user.clear(passes)
+    await user.type(passes, '3')
+    await user.tab()
+    await waitFor(() => expect(doc().filters[0]?.params).toEqual({ path: [1, 2], passes: 3 }))
   })
 
   it('says in words that a setting no generic form can draw belongs to the kind’s own editor', async () => {
@@ -168,6 +171,15 @@ describe('Filters on the timeline', { timeout: 20_000 }, () => {
     sound.focus()
     await user.keyboard('{Control>}{ArrowUp}{/Control}')
     expect(await screen.findByText(/A sound filter stays among the sound filters/)).toBeInTheDocument()
+  })
+
+  it('keeps a shot on the video lane when it is dragged onto a filter lane, saying so', async () => {
+    const { user } = await withScene()
+    await addFilter(user)
+    const shot = (await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ }))[0] as HTMLElement
+    shot.focus()
+    await user.keyboard('{Control>}{ArrowUp}{/Control}')
+    expect(await screen.findByText(/A shot stays on the video lane/)).toBeInTheDocument()
   })
 
   it('deletes the chosen filter bar with the selection, and links two filters, choosing a linked one from the list', async () => {
@@ -222,26 +234,26 @@ describe('The settings form', { timeout: 20_000 }, () => {
 
   it('saves a slider once it has rested, as one edit, and rounds a whole-number setting', async () => {
     const { user, form } = await open('vhs')
-    const slider = within(form).getByRole('slider', { name: 'Scratches' })
+    const slider = within(form).getByRole('slider', { name: 'Roll wraps' })
     slider.focus()
     await user.keyboard('{ArrowRight}{ArrowRight}')
-    await waitFor(() => expect(doc().filters[0]?.params).toEqual({ scratches: 4 }), { timeout: 3000 })
+    await waitFor(() => expect(doc().filters[0]?.params).toEqual({ roll_wraps: 3 }), { timeout: 3000 })
     expect(mock.timelines[1]?.length).toBe(3) // the scene, the filter, one setting: not a revision per step
   })
 
   it('saves a slider that is still moving when the form goes away', async () => {
     const { user, form } = await open('vhs')
-    within(form).getByRole('slider', { name: 'Scratches' }).focus()
+    within(form).getByRole('slider', { name: 'Roll wraps' }).focus()
     await user.keyboard('{ArrowRight}')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Filter to add' }), 'gain')
     await user.click(await screen.findByRole('button', { name: 'Add filter' }, { timeout: 5000 }))
     await user.click(await screen.findByRole('button', { name: /^gain/ }))
-    await waitFor(() => expect(doc().filters[0]?.params).toEqual({ scratches: 3 }))
+    await waitFor(() => expect(doc().filters[0]?.params).toEqual({ roll_wraps: 2 }))
   })
 
   it('sends nothing for a filter after it is deleted, even with a slider still moving, and drops it from the selection', async () => {
     const { user, form } = await open('vhs')
-    within(form).getByRole('slider', { name: 'Scratches' }).focus()
+    within(form).getByRole('slider', { name: 'Roll wraps' }).focus()
     await user.keyboard('{ArrowRight}')
     await user.click(screen.getByRole('button', { name: 'Delete selection' })) // not the panel's own button
     await waitFor(() => expect(doc().filters).toHaveLength(0))
@@ -267,8 +279,20 @@ describe('The settings form', { timeout: 20_000 }, () => {
 
   it('draws a choice as a select and saves the change', async () => {
     const { user, form } = await open('pause')
-    await user.selectOptions(within(form).getByRole('combobox', { name: 'Sign' }), 'text')
-    await waitFor(() => expect(doc().filters[0]?.params).toEqual({ sign_style: 'text' }))
+    await user.selectOptions(within(form).getByRole('combobox', { name: 'Sign' }), 'bars')
+    await waitFor(() => expect(doc().filters[0]?.params).toEqual({ sign_style: 'bars' }))
+  })
+
+  it('draws a word with no list to choose from as a text field, saved when it is left', async () => {
+    const { user, form } = await open('pause')
+    const word = within(form).getByRole('textbox', { name: 'Sign word' })
+    await user.click(word)
+    await user.tab() // left unchanged: nothing is saved
+    expect(doc().filters[0]?.params).toEqual({})
+    await user.clear(word)
+    await user.type(word, 'STOP')
+    await user.tab()
+    await waitFor(() => expect(doc().filters[0]?.params).toEqual({ sign_text: 'STOP' }))
   })
 })
 
@@ -318,18 +342,19 @@ describe('Edge cases of the filter panel', { timeout: 20_000 }, () => {
   it('reports a slider that is still moving when its form goes away, so the change is not lost', async () => {
     const changes: [string, unknown][] = []
     const vhs = filterKinds.kinds.find(k => k.kind === 'vhs')
-    const settings = (vhs?.settings ?? []) as never
+    const wanted = ['intensity', 'static_mono', 'roll_wraps', 'ease']
+    const settings = (vhs?.settings ?? []).filter(x => wanted.includes(String(x.name))) as never
     const user = userEvent.setup()
     const { unmount } = renderWithStrata(
       <ParamForm
         settings={settings}
-        values={{ intensity: 0.5, ghosting: true, scratches: 2, ease_out: 2.4 }}
+        values={{ intensity: 0.5, static_mono: true, roll_wraps: 1, ease: 2.4 }}
         onChange={(n, v) => changes.push([n, v])}
       />,
     )
-    screen.getByRole('slider', { name: 'Scratches' }).focus()
+    screen.getByRole('slider', { name: 'Roll wraps' }).focus()
     await user.keyboard('{ArrowRight}')
     unmount()
-    expect(changes).toEqual([['scratches', 3]])
+    expect(changes).toEqual([['roll_wraps', 2]])
   })
 })

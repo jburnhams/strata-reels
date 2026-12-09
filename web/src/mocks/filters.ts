@@ -2,6 +2,7 @@
 // bounds and defaults as strata-python's), the presets, and the filter edits of src/app/timeline_doc.py written for the mock
 // timeline (`timeline.ts`): add, preset, move (carrying linked items), trim, set, attach, link, unlink, delete.
 import type { FilterKinds } from '../api'
+import schemas from './filterSchemas.json'
 
 const s = (name: string, label: string, kind: string, def: unknown, extra: Record<string, unknown> = {}) => ({
   name,
@@ -18,53 +19,23 @@ const s = (name: string, label: string, kind: string, def: unknown, extra: Recor
   ...extra,
 })
 
+/** What `effects.schema(kind)` of the pinned strata-python returns (dumped to `filterSchemas.json`), so the forms draw what
+ *  the real server's would. `blur` and `camera` are synthetic: a number with no ends, and a setting no generic form can draw. */
+const real = schemas as unknown as Record<string, FilterKinds['kinds'][number]['settings']>
+
 export const filterKinds: FilterKinds = {
   kinds: [
-    {
-      kind: 'vhs',
-      domain: 'picture',
-      settings: [
-        s('intensity', 'Wear', 'float', 0.5, { min: 0, max: 1, step: 0.05, group: 'Tape' }),
-        s('ghosting', 'Ghosting', 'bool', true, { group: 'Tape' }),
-        s('scratches', 'Scratches', 'int', 2, { min: 0, max: 10, step: 1, group: 'Tape' }),
-        s('ease_out', 'Ease back out', 'float', 2.4, { min: 0, max: 10, step: 0.1, unit: 's', group: 'Timing' }),
-      ],
-    },
+    { kind: 'vhs', domain: 'picture', settings: real.vhs ?? [] },
     {
       kind: 'blur',
       domain: 'picture',
       settings: [s('sigma', 'Blur', 'float', 2, { step: 0.5, unit: 'px' }), s('passes', 'Passes', 'int', 1)],
     },
-    {
-      kind: 'pause',
-      domain: 'picture',
-      settings: [
-        s('sign_style', 'Sign', 'choice', 'bars', { choices: ['bars', 'text'] }),
-        s('judder', 'Judder', 'float', 0.5, { min: 0, max: 1, step: 0.05 }),
-        s('hold_offset', 'Hold the frame at', 'float', 0, { min: 0, max: 10, step: 0.1, unit: 's' }),
-      ],
-    },
-    { kind: 'focus', domain: 'picture', settings: [s('side', 'Side', 'choice', 'out', { choices: ['out', 'in'] })] },
+    { kind: 'pause', domain: 'picture', settings: real.pause ?? [] },
+    { kind: 'focus', domain: 'picture', settings: real.focus ?? [] },
     { kind: 'camera', domain: 'picture', settings: [s('waypoints', 'Waypoints', 'waypoints', [])] },
-    {
-      kind: 'gain',
-      domain: 'audio',
-      settings: [
-        s('mute', 'Mute', 'bool', false, { group: 'Level' }),
-        s('gain_db', 'Level change', 'float', -24, { min: -60, max: 12, step: 1, unit: 'dB', group: 'Level' }),
-        s('fade', 'Fade', 'float', 0.05, { min: 0, max: 5, step: 0.05, unit: 's', group: 'Level' }),
-      ],
-    },
-    {
-      kind: 'hiss',
-      domain: 'audio',
-      settings: [
-        s('level_db', 'Level', 'float', -18, { min: -60, max: 6, step: 1, unit: 'dB', group: 'Hiss' }),
-        s('amount', 'Amount', 'float', 0.5, { min: 0, max: 1, step: 0.05, group: 'Hiss' }),
-        s('bright', 'Brightness', 'float', 0.6, { min: 0, max: 1, step: 0.05, group: 'Hiss' }),
-        s('fade', 'Fade', 'float', 0.05, { min: 0, max: 5, step: 0.05, unit: 's', group: 'Hiss' }),
-      ],
-    },
+    { kind: 'gain', domain: 'audio', settings: real.gain ?? [] },
+    { kind: 'hiss', domain: 'audio', settings: real.hiss ?? [] },
   ],
   presets: [{ name: 'pause', label: 'Paused VHS', kind: 'pause', companions: ['gain', 'hiss'] }],
 }
@@ -111,6 +82,8 @@ const bad = (detail: string, status = 400): Refusal => ({ detail, status })
 export function filterEdit(doc: FDoc, b: FilterBody): { doc: FDoc; label: string } | Refusal | undefined {
   if (!b.op.startsWith('filter_')) return undefined
   doc.filters ??= []
+  // a document saved before links existed: the server fills the missing key in, so the mock does too
+  for (const f of doc.filters) f.link = (f.link as string[] | undefined) ?? []
   const list = doc.filters
   const find = (id?: string | null) => list.find(f => f.id === id)
   const add = (

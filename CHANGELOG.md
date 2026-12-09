@@ -12,6 +12,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `web/src/screens/TimelinePanel.tsx`: the filter lanes and bars on the Timeline, a filter chosen like a shot, Delete selection and the Delete key take filters too, a move of a linked bar moves the rest (the server does it).
 - `web/src/api.ts`, `web/src/mocks/filters.ts` **new**, `web/src/mocks/handlers.ts`, `web/src/mocks/timeline.ts`: the kinds route and every filter edit in the mock server, as the server does them (links carried by a move, a preset's three linked items).
 - `web/tests/unit/filterDoc.test.ts` **new**, `web/tests/integration/TimelineFilters.test.tsx` **new**, `web/stories/project.stories.tsx` (`TimelineFilters`) and its visual baselines.
+- `web/src/mocks/filterSchemas.json` **new**: the settings strata-python's `effects.schema` really returns for vhs, pause, focus, gain and hiss; the mock draws its forms from them (the first mock invented settings the server would refuse). A setting that is a word with no list (the pause's sign word) is a text field; a shot dragged onto a filter lane is refused in words.
 - A deleted filter sends nothing more (a slider still moving is dropped) and leaves the selection.
 - `docs/overview.md` §6d: the panel and the hook.
 

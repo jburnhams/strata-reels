@@ -6,7 +6,7 @@
 // debounces nothing: a slider reports on release, so one drag is one saved revision).
 
 import { useEffect, useRef, useState } from 'react'
-import { Field, NativeSelect, NumberField, Slider, Switch } from 'strata-react'
+import { Field, Input, NativeSelect, NumberField, Slider, Switch } from 'strata-react'
 import type { Setting } from './filterDoc'
 
 /** The kinds this form draws. */
@@ -61,6 +61,9 @@ function Control({
 }) {
   if (s.kind === 'bool')
     return <Switch label={s.label} detail={s.help || undefined} on={value === true} onChange={onChange} disabled={disabled} />
+  // A word with no list to choose from (the pause's sign word): free text, saved when the field is left.
+  if (s.kind === 'choice' && s.choices.length === 0)
+    return <Word setting={s} value={String(value)} onChange={onChange} disabled={disabled} />
   if (s.kind === 'choice') {
     return (
       <Field label={s.label} hint={s.help || undefined}>
@@ -89,6 +92,25 @@ function Control({
         disabled={disabled}
         aria-label={titled(s)}
       />
+    </Field>
+  )
+}
+
+function Word({
+  setting: s,
+  value,
+  onChange,
+  disabled,
+}: {
+  setting: Setting
+  value: string
+  onChange: (v: unknown) => void
+  disabled?: boolean
+}) {
+  const [typed, setTyped] = useState(value)
+  return (
+    <Field label={s.label} hint={s.help}>
+      <Input value={typed} onChange={e => setTyped(e.target.value)} onBlur={() => typed !== value && onChange(typed)} disabled={disabled} />
     </Field>
   )
 }
