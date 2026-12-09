@@ -1931,6 +1931,83 @@
     "title": "Member",
     "type": "object"
    },
+   "MemberOut": {
+    "description": "One source of the project in the studio.",
+    "properties": {
+     "distance": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "description": "for each way (shot, fixed, look): how far this source's mean colour is from the set's median, in Lab",
+      "title": "Distance",
+      "type": "object"
+     },
+     "has_picture": {
+      "description": "whether the studio has a picture of it to show",
+      "title": "Has Picture",
+      "type": "boolean"
+     },
+     "kind": {
+      "description": "video or image (sound has no picture and is left out)",
+      "title": "Kind",
+      "type": "string"
+     },
+     "light": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/LightOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the light read from the picture, none until the colour step has run"
+     },
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the look this source has in the project now, none for none",
+      "title": "Look"
+     },
+     "look_strength": {
+      "title": "Look Strength",
+      "type": "number"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "source_id",
+     "name",
+     "kind",
+     "has_picture",
+     "look",
+     "look_strength",
+     "light",
+     "distance"
+    ],
+    "title": "MemberOut",
+    "type": "object"
+   },
    "MissingDob": {
     "description": "A named cast member on this tape who does not yet have a birth date recorded in strata-models.",
     "properties": {
@@ -4762,6 +4839,72 @@
     "title": "StrataReelsSystemInfo",
     "type": "object"
    },
+   "StudioApplyIn": {
+    "additionalProperties": false,
+    "properties": {
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Look"
+     },
+     "source_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "title": "Source Ids",
+      "type": "array"
+     },
+     "strength": {
+      "default": 1.0,
+      "title": "Strength",
+      "type": "number"
+     }
+    },
+    "required": [
+     "source_ids"
+    ],
+    "title": "StudioApplyIn",
+    "type": "object"
+   },
+   "StudioOut": {
+    "description": "The project's pictures, ready to compare, and how far apart they are.",
+    "properties": {
+     "members": {
+      "items": {
+       "$ref": "#/components/schemas/MemberOut"
+      },
+      "title": "Members",
+      "type": "array"
+     },
+     "spread": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "description": "for each way (shot, fixed, look): the mean of the members' distances, none with fewer than two pictures",
+      "title": "Spread",
+      "type": "object"
+     }
+    },
+    "required": [
+     "members",
+     "spread"
+    ],
+    "title": "StudioOut",
+    "type": "object"
+   },
    "Suggestion": {
     "properties": {
      "id": {
@@ -6602,6 +6745,196 @@
      }
     },
     "summary": "Put Project"
+   }
+  },
+  "/api/projects/{project_id}/colour-studio": {
+   "get": {
+    "operationId": "get_colour_studio_api_projects__project_id__colour_studio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "look",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Look"
+      }
+     },
+     {
+      "in": "query",
+      "name": "strength",
+      "required": false,
+      "schema": {
+       "default": 1.0,
+       "title": "Strength",
+       "type": "number"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StudioOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Colour Studio"
+   }
+  },
+  "/api/projects/{project_id}/colour-studio/apply": {
+   "put": {
+    "operationId": "put_colour_studio_apply_api_projects__project_id__colour_studio_apply_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StudioApplyIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Colour Studio Apply"
+   }
+  },
+  "/api/projects/{project_id}/colour-studio/{source_id}/{way}": {
+   "get": {
+    "operationId": "get_colour_studio_picture_api_projects__project_id__colour_studio__source_id___way__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "way",
+      "required": true,
+      "schema": {
+       "title": "Way",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "look",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Look"
+      }
+     },
+     {
+      "in": "query",
+      "name": "strength",
+      "required": false,
+      "schema": {
+       "default": 1.0,
+       "title": "Strength",
+       "type": "number"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Colour Studio Picture"
    }
   },
   "/api/projects/{project_id}/look": {

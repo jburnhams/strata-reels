@@ -1,0 +1,200 @@
+"""The colour studio (overview §6e): one look tried on, and tagged onto, several of a project's sources at once.
+
+Its question is "do these look like they came from one camera?". Why it is shaped this way (the design is
+`colour-studio-plan.md`, Jonathan's decisions of 2026-12-09):
+
+- **A picture per source, three ways**: as shot, with its own colour fix (`colour`), and with the fix and the chosen look,
+  all through the render's own graph (`looks.preview`), so what the studio shows is what a render makes. A video is shown
+  by the middle one of its thumbnails; a still is its own picture (its file is the frame).
+- **Matched is a number.** For each way, every member's mean colour is put in CIE Lab and measured against the set's median;
+  the mean of those distances is the set's spread. "Closer" means the spread fell, and the same measure is the one the colour
+  evals use. It is the colour of one frame per source: a rough reading that says which source is the outlier, not a verdict on
+  the footage.
+- **Nothing changes until it is applied.** The look and strength are a draft that ride on the requests; `apply` writes them to
+  the chosen sources' links in the project (`projects.set_source_look`), which is the tag every render of the project reads
+  (§6d). Another project keeps its own tags, and a render already made keeps the look it had.
+- **Sources with no picture yet** (no thumbnails, or a still that has not been read) are listed and can be tagged, but have
+  no tile and no readout; they join the set when the picture exists.
+"""
+
+import os
+import statistics
+
+from pydantic import Field
+from sqlalchemy.orm import Session
+from strata_python import grade, media
+from strata_python.contracts import ApiModel
+
+from app import browse, colour, looks, projects, sources
+from app.models import Project, Source
+
+Lab = tuple[float, float, float]
+WAYS = ("shot", "fixed", "look")
+
+
+class MemberOut(ApiModel):
+    """One source of the project in the studio."""
+
+    source_id: int
+    name: str
+    kind: str = Field(description="video or image (sound has no picture and is left out)")
+    has_picture: bool = Field(description="whether the studio has a picture of it to show")
+    look: str | None = Field(description="the look this source has in the project now, none for none")
+    look_strength: float
+    light: colour.LightOut | None = Field(
+        description="the light read from the picture, none until the colour step has run"
+    )
+    distance: dict[str, float | None] = Field(
+        description="for each way (shot, fixed, look): how far this source's mean colour is from the set's median, in Lab"
+    )
+
+
+class StudioOut(ApiModel):
+    """The project's pictures, ready to compare, and how far apart they are."""
+
+    members: list[MemberOut]
+    spread: dict[str, float | None] = Field(
+        description="for each way (shot, fixed, look): the mean of the members' distances, none with fewer than two pictures"
+    )
+
+
+def _frame(db: Session, source: Source) -> tuple[str, float | None] | None:
+    """The file to show for `source` and the second of the tape it is from (None for a still), or None with no picture yet."""
+    if sources.kind(source) == "image":
+        # A file moved or deleted since it was hashed has no picture: it must not fail the studio for the others.
+        return (source.path, None) if source.sha256 is not None and os.path.isfile(source.path) else None
+    found = browse.thumbnails(db, source)
+    if not found:
+        return None
+    name, at = found[len(found) // 2]
+    return browse.file_of(db, source, "thumbnails", name), at
+
+
+def _fix(db: Session, source: Source, at: float | None) -> grade.Grade | None:
+    """The colour fix the render would lay on this picture: its shot's, or the still's own; None where there is none."""
+    if at is not None:
+        return looks.fix_at(db, source, at)
+    return colour.still_grade(db, source)
+
+
+def _light(db: Session, source: Source, at: float | None) -> colour.LightOut | None:
+    found = colour.shots_of(db, source)
+    if at is None:
+        return found[0].light if found else None
+    shown = looks.thumb_start(db, source, at)  # the frame the thumbnail shows, as the fix is found
+    if shown is None:
+        return None
+    return next((s.light for s in found if s.start <= float(shown) < s.end), None)
+
+
+def _lab(rgb: tuple[float, float, float]) -> Lab:
+    """sRGB 0-1 to CIE Lab (D65)."""
+
+    def lin(c: float) -> float:
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (lin(c) for c in rgb)
+    x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
+
+    def f(t: float) -> float:
+        return t ** (1 / 3) if t > 216 / 24389 else (24389 / 27 * t + 16) / 116
+
+    fx, fy, fz = f(x), f(y), f(z)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def mean_colour(picture: str) -> Lab:
+    """The mean colour of a JPEG, in Lab: ffmpeg's area average to one pixel (the preview is full-range sRGB)."""
+    raw = media.ffmpeg(
+        ["-i", picture, "-vf", "scale=1:1:flags=area,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "-"]
+    )
+    if len(raw) != 3:
+        raise ValueError(f"expected one RGB pixel from {picture}, got {len(raw)} bytes")
+    return _lab((raw[0] / 255.0, raw[1] / 255.0, raw[2] / 255.0))
+
+
+def _distances(colours: dict[int, Lab]) -> dict[int, float]:
+    """Each member's Lab distance (CIE76) to the componentwise median of all of them."""
+    middle = tuple(statistics.median(c[i] for c in colours.values()) for i in range(3))
+    return {i: sum((a - b) ** 2 for a, b in zip(c, middle, strict=True)) ** 0.5 for i, c in colours.items()}
+
+
+def studio(db: Session, project: Project, look: str | None, strength: float) -> StudioOut:
+    """Every picture-bearing source of `project` in the three ways, with each one's distance from the set's median.
+    KeyError for an id that is not a look, ValueError for a strength outside 0 to 1."""
+    looks.resolve(look, strength)  # refuse a bad look before any picture is made
+    tagged = projects.source_looks(db, project)
+    made: dict[int, dict[str, str]] = {}
+    out: list[MemberOut] = []
+    for source in projects.members(db, project):
+        kind = sources.kind(source)
+        if kind == "audio":
+            continue
+        frame = _frame(db, source)
+        own = tagged.get(source.id)
+        member = MemberOut(
+            source_id=source.id,
+            name=source.name,
+            kind=kind,
+            has_picture=frame is not None,
+            look=None if own is None else own[0],
+            look_strength=1.0 if own is None else own[1],
+            light=None if frame is None else _light(db, source, frame[1]),
+            distance=dict.fromkeys(WAYS),
+        )
+        out.append(member)
+        if frame is None:
+            continue
+        path, at = frame
+        fix = _fix(db, source, at)
+        made[source.id] = {
+            "shot": looks.preview(path, None, 1.0, None),
+            "fixed": looks.preview(path, None, 1.0, fix),
+            "look": looks.preview(path, look, strength, fix if project.neutralise else None),
+        }
+    spread: dict[str, float | None] = dict.fromkeys(WAYS)
+    for way in WAYS:
+        colours = {i: mean_colour(pics[way]) for i, pics in made.items()}
+        if len(colours) < 2:
+            continue
+        far = _distances(colours)
+        for m in out:
+            if m.source_id in far:
+                m.distance[way] = round(far[m.source_id], 2)
+        spread[way] = round(sum(far.values()) / len(far), 2)
+    return StudioOut(members=out, spread=spread)
+
+
+def picture(db: Session, project: Project, source: Source, way: str, look: str | None, strength: float) -> str:
+    """The file of `source`'s picture in one of the three ways. KeyError for a source not in the project, one with no
+    picture yet, or a way that is not one of them."""
+    if way not in WAYS:
+        raise KeyError(f"there is no way {way!r} to show a picture: {', '.join(WAYS)}")
+    if source.id not in {s.id for s in projects.members(db, project)}:
+        raise KeyError(f"{source.name} is not in the project {project.name}")
+    frame = _frame(db, source)
+    if frame is None:
+        raise KeyError(f"{source.name} has no picture yet")
+    path, at = frame
+    fix = _fix(db, source, at)
+    if way == "shot":
+        return looks.preview(path, None, 1.0, None)
+    if way == "fixed":
+        return looks.preview(path, None, 1.0, fix)
+    return looks.preview(path, look, strength, fix if project.neutralise else None)
+
+
+def apply(db: Session, project: Project, source_ids: list[int], look: str | None, strength: float) -> int:
+    """Tag each chosen source with the look in this project (None clears it); how many were tagged. KeyError for a source not
+    in the project or an id that is not a look, ValueError for a strength outside 0 to 1; nothing is changed when any is wrong."""
+    looks.resolve(look, strength)
+    chosen = list(dict.fromkeys(source_ids))
+    members = {s.id: s for s in projects.members(db, project)}
+    for i in chosen:
+        if i not in members:
+            raise KeyError(f"source {i} is not in the project {project.name}")
+    for i in chosen:
+        projects.set_source_look(db, project, members[i], look, strength)
+    return len(chosen)
