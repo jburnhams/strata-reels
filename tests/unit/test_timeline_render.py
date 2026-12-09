@@ -445,6 +445,16 @@ def test_a_focus_filter_with_no_partner_across_the_cut_stays_on_the_whole_edit()
         assert timeline_render._focus_pairs(items, filters) == (items, filters)  # pyright: ignore[reportPrivateUsage]
 
 
+def test_a_half_that_does_not_reach_across_its_cut_is_left_on_the_whole_edit():
+    items = (_piece("a", 4), _piece("b", 3))
+    for filters in (
+        (_focus("out", "2", "4"), _focus("in", "3.985", "3.995")),  # the arriving one ends before the cut
+        (_focus("out", "4", "4.005"), _focus("in", "4", "6")),  # the leaving one starts at the cut
+        (_focus("out", "3.99", "4.01"), _focus("in", "4", "6")),  # and this is no longer than the cut's tolerance
+    ):
+        assert timeline_render._focus_pairs(items, filters) == (items, filters)  # pyright: ignore[reportPrivateUsage]
+
+
 def test_a_blended_pair_is_in_the_plan_the_key_and_what_is_rendered(engine, tmp_path, tape_models, made):
     sid, pid = analysed(engine, tmp_path)
     with Session(engine) as s:

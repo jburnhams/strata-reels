@@ -212,8 +212,15 @@ def _focus_pairs(
         cursor = cut
         if isinstance(after, Fraction):
             continue
-        leaving = _focus(left, "out", lambda f, c=cut: f.end is not None and abs(f.end - c) <= _AT_A_CUT)
-        arriving = _focus(left, "in", lambda f, c=cut: abs(f.start - c) <= _AT_A_CUT)
+        # each half must really be on its own piece: the leaving one starts before the cut, the arriving one ends after it
+        leaving = _focus(
+            left,
+            "out",
+            lambda f, c=cut: f.end is not None and abs(f.end - c) <= _AT_A_CUT and f.start < c - _AT_A_CUT,
+        )
+        arriving = _focus(
+            left, "in", lambda f, c=cut: abs(f.start - c) <= _AT_A_CUT and f.end is not None and f.end > c + _AT_A_CUT
+        )
         if leaving is None or arriving is None:
             continue
         length = after.end - after.start
