@@ -2555,6 +2555,14 @@
       "title": "Skipped",
       "type": "integer"
      },
+     "skipped_groups": {
+      "description": "groups the person skipped, ready to re-answer",
+      "items": {
+       "$ref": "#/components/schemas/Group"
+      },
+      "title": "Skipped Groups",
+      "type": "array"
+     },
      "waiting": {
       "anyOf": [
        {
@@ -2570,6 +2578,7 @@
     "required": [
      "waiting",
      "groups",
+     "skipped_groups",
      "people",
      "open",
      "named",

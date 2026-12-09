@@ -22,7 +22,7 @@
 // - The people named on the tape are listed under it, longest on screen first, each with a face to recognise them by.
 import { useQueryClient } from '@tanstack/react-query'
 import { Play, RotateCw } from 'lucide-react'
-import { type FormEvent, useEffect, useMemo, useState } from 'react'
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   AsyncButton,
   Button,
@@ -34,7 +34,6 @@ import {
   formatPartialDate,
   Input,
   type Job,
-  NativeSelect,
   PartialDateField,
   type PartialDatePrecision,
   type PartialDateValue,
@@ -230,6 +229,7 @@ function PeopleBoard({
       .then(run.poll)
   })
   const left = people.groups.map(g => remainOf(g, undoable.isRemoved)).filter(g => g.members.length > 0)
+  const skippedLeft = people.skipped_groups.map(g => remainOf(g, undoable.isRemoved)).filter(g => g.members.length > 0)
   const group = left[0]
   return (
     <div className="grid gap-8">
@@ -263,6 +263,7 @@ function PeopleBoard({
         </div>
       ) : null}
       <UndoBar undoable={undoable} />
+      {skippedLeft.length > 0 && <SkippedSection groups={skippedLeft} onAnswer={answer} onSeek={onSeek} />}
       <TapeCaptureDate id={id} />
       {people.people.length > 0 && <Named id={id} people={people.people} />}
     </div>
@@ -345,21 +346,78 @@ function TapeCaptureDateForm({ id, loaded }: { id: number; loaded: PartialDateVa
   )
 }
 
+function SkippedSection({
+  groups,
+  onAnswer,
+  onSeek,
+}: {
+  groups: FaceGroup[]
+  onAnswer: (tracks: string[], part: boolean, said: Answer) => void
+  onSeek: (t: number, play?: boolean) => void
+}) {
+  const [activeKey, setActiveKey] = useState<string | null>(null)
+  return (
+    <section className="grid max-w-2xl gap-3">
+      <Disclosure summary={`Skipped (${format.count(groups.length, 'group')})`}>
+        <ul className="grid gap-4 pt-2" aria-label="Skipped face groups">
+          {groups.map(g => {
+            const key = g.tracks[0]!
+            const expanded = activeKey === key
+            return (
+              <li key={key} className="grid gap-3 rounded-surface border border-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex shrink-0 gap-1">
+                      {g.members.slice(0, 4).map(m => (
+                        <Thumbnail key={m.track} src={cropUrl(m.crop)} alt="" className="w-10 rounded-control" missing="No picture" />
+                      ))}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="type-body-sm">{describeGroup(g)}</p>
+                      <p className="type-caption text-muted-foreground">{format.count(g.members.length, 'face')}</p>
+                    </div>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={() => setActiveKey(expanded ? null : key)}>
+                    {expanded ? 'Hide' : 'Re-answer'}
+                  </Button>
+                </div>
+                {expanded && (
+                  <GroupAnswer
+                    key={key}
+                    group={g}
+                    left={groups.length}
+                    allowSkip={false}
+                    heading="Re-answer skipped group"
+                    onAnswer={(tracks, said) => onAnswer(tracks, tracks.length < g.members.length, said)}
+                    onSeek={onSeek}
+                  />
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      </Disclosure>
+    </section>
+  )
+}
+
 function GroupAnswer({
   group,
   left,
+  allowSkip = true,
+  heading = 'Who is this?',
   onAnswer,
   onSeek,
 }: {
   group: FaceGroup
   /** Groups still to answer, this one included. Its `members` are the tracks not answered yet. */
   left: number
+  allowSkip?: boolean
+  heading?: string
   /** The answer, for the tracks it is about: the chosen ones, or the whole group. */
   onAnswer: (tracks: string[], said: Answer) => void
   onSeek: (t: number, play?: boolean) => void
 }) {
-  const [name, setName] = useState('')
-  const [problem, setProblem] = useState<string>()
   const known = useLoad({ queryKey: keys.known, queryFn: () => api.get('/api/people') })
   const members = group.members
   // every face starts chosen: an answer given straight away is for the whole group, and the grid shows it (Jonathan,
@@ -381,24 +439,19 @@ function GroupAnswer({
       said,
     )
     selection.onChange(new Set(rest.map(m => m.track))) // the rest of the group, asked about next, all chosen again
-    setName('')
   }
   const suggested = group.suggested
   const headingId = `group-${group.tracks[0]}-heading`
-  const named = (e: FormEvent) => {
-    e.preventDefault()
-    const typed = name.trim()
-    if (none) return setProblem('Choose the faces that are them first.')
-    if (!typed) return setProblem('Type their name, or skip the group.')
-    answerFor({ answer: 'name', name: typed, who: typed })
-  }
+  const others = useMemo(() => (known.status === 'ready' ? known.data.filter(k => k.id !== suggested?.id) : []), [known, suggested?.id])
   return (
     <section aria-labelledby={headingId} className="grid max-w-2xl gap-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h3 id={headingId} className="type-heading">
-          Who is this?
+          {heading}
         </h3>
-        <p className="type-body-sm tabular-nums text-muted-foreground">{left === 1 ? 'The last group' : `${left} groups left`}</p>
+        {allowSkip && (
+          <p className="type-body-sm tabular-nums text-muted-foreground">{left === 1 ? 'The last group' : `${left} groups left`}</p>
+        )}
       </div>
       <div className="max-h-80 overflow-y-auto">
         <SelectableGrid
@@ -444,40 +497,22 @@ function GroupAnswer({
           </span>
         </div>
       )}
-      <form onSubmit={named} noValidate>
-        <Field
-          label={suggested ? 'Someone else: their name' : 'Their name'}
-          error={problem}
-          action={
-            <Button type="submit" variant={suggested ? 'outline' : 'default'}>
-              Name them
-            </Button>
-          }
-        >
-          <Input
-            value={name}
-            onChange={e => {
-              setName(e.target.value)
-              setProblem(undefined)
-            }}
-            autoComplete="off"
-          />
-        </Field>
-      </form>
-      {/* A read of its own: while it loads, or if it fails, the person sees so (and can try again) instead of an empty
-          list that reads as nobody known, which would make a second Grandma. */}
-      <DataView
-        state={known}
-        isEmpty={people => people.every(k => k.id === suggested?.id)}
-        skeleton={<Skeleton className="h-10 w-full" />}
-        empty={<p className="type-body-sm text-muted-foreground">Nobody else is named on any tape yet.</p>}
-      >
-        {people => <KnownChoice others={people.filter(k => k.id !== suggested?.id)} disabled={none} onAnswer={answerFor} />}
-      </DataView>
+      <PersonCombobox
+        key={members.map(m => m.track).join(',')}
+        label={suggested ? 'Someone else' : 'Their name'}
+        others={others}
+        knownStatus={known.status}
+        onRetryKnown={known.status === 'error' ? () => void known.retry() : undefined}
+        primary={!suggested}
+        disabled={none}
+        onAnswer={answerFor}
+      />
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={none} onClick={() => answerFor({ answer: 'skip' })}>
-          {part ? `Skip ${format.count(selection.count, 'face')}` : 'Skip'}
-        </Button>
+        {allowSkip && (
+          <Button variant="outline" disabled={none} onClick={() => answerFor({ answer: 'skip' })}>
+            {part ? `Skip ${format.count(selection.count, 'face')}` : 'Skip'}
+          </Button>
+        )}
         <Button variant="ghost" disabled={none} onClick={() => answerFor({ answer: 'not-faces' })}>
           {part ? `${format.count(selection.count, 'face')} not faces` : 'Not faces'}
         </Button>
@@ -486,35 +521,166 @@ function GroupAnswer({
   )
 }
 
-/** Adding the group to someone the face store knows already. */
-function KnownChoice({ others, disabled, onAnswer }: { others: Known[]; disabled: boolean; onAnswer: (said: Answer) => void }) {
-  const [chosen, setChosen] = useState('')
+/** Combined combobox: typing filters known people; selecting one shows "Add to", typing a new name shows "Create person". */
+function PersonCombobox({
+  label,
+  others,
+  knownStatus,
+  onRetryKnown,
+  primary,
+  disabled,
+  onAnswer,
+}: {
+  label: string
+  others: Known[]
+  knownStatus: 'loading' | 'ready' | 'error'
+  onRetryKnown?: () => void
+  primary: boolean
+  disabled: boolean
+  onAnswer: (said: Answer) => void
+}) {
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState<Known | null>(null)
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const [problem, setProblem] = useState<string>()
+  const listId = useId()
+  const activeOptionRef = useRef<HTMLButtonElement | null>(null)
+
+  const trimmed = query.trim()
+  const filtered = useMemo(() => {
+    const q = trimmed.toLowerCase()
+    return q ? others.filter(k => personName(k).toLowerCase().includes(q)) : others
+  }, [others, trimmed])
+
+  const pick = (k: Known) => {
+    setSelected(k)
+    setQuery(personName(k))
+    setOpen(false)
+    setProblem(undefined)
+  }
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (disabled) return setProblem('Choose the faces that are them first.')
+    if (selected) {
+      onAnswer({ answer: 'name', person: selected.id, who: personName(selected) })
+      setQuery('')
+      setSelected(null)
+      setOpen(false)
+      return
+    }
+    if (!trimmed) return setProblem('Type a name or choose someone from the list.')
+    onAnswer({ answer: 'name', name: trimmed, who: trimmed })
+    setQuery('')
+    setOpen(false)
+  }
+
+  const showList = open && filtered.length > 0
+  const activeIdx = Math.min(active, Math.max(0, filtered.length - 1))
+  const activeOptId = showList ? `${listId}-opt-${filtered[activeIdx]!.id}` : undefined
+
+  useEffect(() => {
+    if (showList) activeOptionRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [showList, activeIdx])
+
+  const hint =
+    knownStatus === 'loading'
+      ? 'Loading people named before…'
+      : knownStatus === 'ready' && others.length === 0
+        ? 'Nobody else is named on any tape yet.'
+        : undefined
+
   return (
-    <Field
-      label="Or someone named before"
-      action={
-        <Button
-          variant="outline"
-          disabled={!chosen || disabled}
-          onClick={() => {
-            // enabled only once a listed person is chosen
-            const k = others.find(o => String(o.id) === chosen)!
-            onAnswer({ answer: 'name', person: k.id, who: personName(k) })
-          }}
-        >
-          Add to them
-        </Button>
-      }
-    >
-      <NativeSelect value={chosen} onChange={e => setChosen(e.target.value)}>
-        <option value="">Choose a person</option>
-        {others.map(k => (
-          <option key={k.id} value={k.id}>
-            {personName(k)} ({format.count(k.faces, 'face')})
-          </option>
-        ))}
-      </NativeSelect>
-    </Field>
+    <form onSubmit={submit} noValidate className="grid gap-1.5">
+      <Field
+        label={label}
+        hint={hint}
+        error={problem ?? (knownStatus === 'error' ? 'Could not load people named before.' : undefined)}
+        action={
+          <Button type="submit" variant={primary ? 'default' : 'outline'}>
+            {selected ? 'Add to' : 'Create person'}
+          </Button>
+        }
+      >
+        <div className="relative">
+          <Input
+            role="combobox"
+            aria-expanded={showList}
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={activeOptId}
+            placeholder="Search people or type a new name"
+            value={query}
+            autoComplete="off"
+            onFocus={() => setOpen(true)}
+            onBlur={() => setOpen(false)}
+            onChange={e => {
+              setQuery(e.target.value)
+              setSelected(null)
+              setActive(0)
+              setOpen(true)
+              setProblem(undefined)
+            }}
+            onKeyDown={e => {
+              if (!showList) return
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                setActive(i => (i + 1) % filtered.length)
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                setActive(i => (i - 1 + filtered.length) % filtered.length)
+              } else if (e.key === 'Enter' && !selected) {
+                e.preventDefault()
+                pick(filtered[activeIdx]!)
+              } else if (e.key === 'Escape') {
+                setOpen(false)
+              }
+            }}
+          />
+          {showList && (
+            <div
+              id={listId}
+              role="listbox"
+              aria-label="People named before"
+              className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-surface border border-border bg-popover p-1 shadow-md"
+            >
+              {filtered.map((k, i) => {
+                const isActive = i === activeIdx
+                return (
+                  <button
+                    key={k.id}
+                    id={`${listId}-opt-${k.id}`}
+                    ref={isActive ? activeOptionRef : null}
+                    type="button"
+                    role="option"
+                    aria-selected={isActive}
+                    tabIndex={-1}
+                    onMouseDown={e => {
+                      e.preventDefault()
+                      pick(k)
+                    }}
+                    className={`flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left type-body-sm transition-state ${
+                      isActive ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'
+                    }`}
+                  >
+                    <span>{personName(k)}</span>
+                    <span className="type-caption text-muted-foreground">{format.count(k.faces, 'face')}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </Field>
+      {onRetryKnown && (
+        <div>
+          <Button size="sm" variant="outline" onClick={onRetryKnown}>
+            Try again
+          </Button>
+        </div>
+      )}
+    </form>
   )
 }
 
