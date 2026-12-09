@@ -339,7 +339,9 @@ def _add_preset(doc: dict[str, Any], change: dict[str, Any]) -> tuple[dict[str, 
         doc, kind, at=at, length=length, params=params, seed=seed, lane=int(change.get("lane") or 0), shot=one,
         label=preset["label"],
     )  # fmt: skip
-    for n, (companion, settings, label) in enumerate(preset["companions"]):  # each a lane higher: the mute, then the hiss over it
+    for n, (companion, settings, label) in enumerate(
+        preset["companions"]
+    ):  # each a lane higher: the mute, then the hiss over it
         new, _ = timeline_doc.add_filter(
             new, companion, at=at, length=length, params=_check_effect(companion, settings, seed), seed=seed,
             lane=int(change.get("audio_lane") or 0) + n, shot=one, label=label, link=[head_id],
