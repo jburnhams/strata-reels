@@ -17,19 +17,25 @@ Its question is "do these look like they came from one camera?". Why it is shape
   no tile and no readout; they join the set when the picture exists.
 """
 
+import math
 import os
 import statistics
+from typing import Any
 
 from pydantic import Field
 from sqlalchemy.orm import Session
 from strata_python import grade, media
+from strata_python.clients import models as sm
 from strata_python.contracts import ApiModel
 
-from app import browse, colour, looks, projects, sources
+from app import browse, colour, looks, projects, results, shots, sources
 from app.models import Project, Source
 
 Lab = tuple[float, float, float]
 WAYS = ("shot", "fixed", "look")
+TRANSFER_ROLE = "colour-transfer"
+TRANSFER_METHODS = ("mkl", "reinhard", "quantile")
+TRANSFER_LUMA = ("keep", "match")
 
 
 class MemberOut(ApiModel):
@@ -198,3 +204,95 @@ def apply(db: Session, project: Project, source_ids: list[int], look: str | None
     for i in chosen:
         projects.set_source_look(db, project, members[i], look, strength)
     return len(chosen)
+
+
+class FitReferenceOut(ApiModel):
+    """A 3D `.cube` look fitted from a reference source in the project via strata-models' `colour-transfer`."""
+
+    look_id: str = Field(description="the registered `ref:<hash>` look id, usable anywhere a look id is accepted")
+    reference_source_id: int
+    method: str
+    luma: str
+    shift: dict[str, float] = Field(description="mean Lab shift (L, a, b) applied by the fitted cube")
+    scale: float = Field(description="shift cap scale applied by colour-transfer (1.0 when the cap did not bite)")
+
+
+def fit_reference(
+    db: Session,
+    project: Project,
+    reference_source_id: int,
+    source_ids: list[int] | None = None,
+    *,
+    method: str = "mkl",
+    luma: str = "keep",
+    max_shift: float = 12.0,
+) -> FitReferenceOut:
+    """Fit a `.cube` look that moves the chosen sources' colour statistics toward `reference_source_id`'s picture.
+
+    Each target source is sent after its own per-shot colour fix (when `project.neutralise` is on), so the cube is
+    fitted to what the render will feed it. The returned `ref:<hash>` id is registered in the looks folder and ready
+    to preview, tag, or export as `.cube`."""
+    if method not in TRANSFER_METHODS:
+        raise ValueError(f"method must be one of {', '.join(TRANSFER_METHODS)}")
+    if luma not in TRANSFER_LUMA:
+        raise ValueError(f"luma must be one of {', '.join(TRANSFER_LUMA)}")
+    if not math.isfinite(max_shift) or max_shift <= 0:
+        raise ValueError("max_shift must be above 0")
+    members = {s.id: s for s in projects.members(db, project)}
+    if reference_source_id not in members:
+        raise KeyError(f"source {reference_source_id} is not in the project {project.name}")
+    ref_source = members[reference_source_id]
+    ref_frame = _frame(db, ref_source)
+    if ref_frame is None:
+        raise ValueError(f"{ref_source.name} has no picture yet")
+    if source_ids:
+        chosen = list(dict.fromkeys(source_ids))
+        for i in chosen:
+            if i not in members:
+                raise KeyError(f"source {i} is not in the project {project.name}")
+    else:
+        chosen = [s.id for s in members.values() if s.id != reference_source_id and sources.kind(s) != "audio"]
+        if not chosen:
+            chosen = [reference_source_id]
+    src_pics: list[str] = []
+    for i in chosen:
+        src = members[i]
+        frame = _frame(db, src)
+        if frame is None:
+            if source_ids:
+                raise ValueError(f"{src.name} has no picture yet")
+            continue
+        path, at = frame
+        fix = _fix(db, src, at) if project.neutralise else None
+        src_pics.append(looks.preview(path, None, 1.0, fix))
+    if not src_pics:
+        raise ValueError("none of the chosen sources have a picture yet")
+    ref_fix = _fix(db, ref_source, ref_frame[1]) if project.neutralise else None
+    ref_pic = looks.preview(ref_frame[0], None, 1.0, ref_fix)
+    results.release(db)
+    answer: dict[str, Any] = sm.run(
+        TRANSFER_ROLE,
+        {"source": src_pics, "reference": [ref_pic], "method": method, "luma": luma, "max_shift": max_shift},
+        shots.APP,
+        priority="high",
+    )
+    try:
+        cube_path = str(answer.get("cube") or "")
+        look_id = looks.register_ref(cube_path)
+        raw_shift: Any = answer.get("shift")
+        if raw_shift is None:
+            raw_shift = {}
+        if not isinstance(raw_shift, dict):
+            raise TypeError("shift must be a mapping")
+        shift = {k: round(float(raw_shift.get(k, 0.0)), 2) for k in ("L", "a", "b")}  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
+        scale = round(float(answer.get("scale", 1.0)), 3)
+    except (TypeError, ValueError) as exc:
+        raise sm.JobFailed(f"colour-transfer returned a malformed answer: {exc}") from exc
+    return FitReferenceOut(
+        look_id=look_id,
+        reference_source_id=reference_source_id,
+        method=str(answer.get("method", method)),
+        luma=str(answer.get("luma", luma)),
+        shift=shift,
+        scale=scale,
+    )

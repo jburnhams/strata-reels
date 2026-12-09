@@ -139,6 +139,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/looks/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Look Export */
+        get: operations["get_look_export_api_looks_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/people": {
         parameters: {
             query?: never;
@@ -254,6 +271,23 @@ export interface paths {
         /** Put Colour Studio Apply */
         put: operations["put_colour_studio_apply_api_projects__project_id__colour_studio_apply_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio/fit-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Colour Studio Fit Reference */
+        post: operations["post_colour_studio_fit_reference_api_projects__project_id__colour_studio_fit_reference_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2087,6 +2121,60 @@ export interface components {
             label: string;
             /** Name */
             name: string;
+        };
+        /** FitReferenceIn */
+        FitReferenceIn: {
+            /**
+             * Luma
+             * @default keep
+             */
+            luma: string;
+            /**
+             * Max Shift
+             * @default 12
+             */
+            max_shift: number;
+            /**
+             * Method
+             * @default mkl
+             */
+            method: string;
+            /** Reference Source Id */
+            reference_source_id: number;
+            /**
+             * Source Ids
+             * @default []
+             */
+            source_ids: number[];
+        };
+        /**
+         * FitReferenceOut
+         * @description A 3D `.cube` look fitted from a reference source in the project via strata-models' `colour-transfer`.
+         */
+        FitReferenceOut: {
+            /**
+             * Look Id
+             * @description the registered `ref:<hash>` look id, usable anywhere a look id is accepted
+             */
+            look_id: string;
+            /** Luma */
+            luma: string;
+            /** Method */
+            method: string;
+            /** Reference Source Id */
+            reference_source_id: number;
+            /**
+             * Scale
+             * @description shift cap scale applied by colour-transfer (1.0 when the cap did not bite)
+             */
+            scale: number;
+            /**
+             * Shift
+             * @description mean Lab shift (L, a, b) applied by the fitted cube
+             */
+            shift: {
+                [key: string]: number;
+            };
         };
         /**
          * Folder
@@ -4129,6 +4217,38 @@ export interface operations {
             };
         };
     };
+    get_look_export_api_looks_export_get: {
+        parameters: {
+            query: {
+                look: string;
+                strength?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_known_api_people_get: {
         parameters: {
             query?: {
@@ -4406,6 +4526,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_colour_studio_fit_reference_api_projects__project_id__colour_studio_fit_reference_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FitReferenceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FitReferenceOut"];
                 };
             };
             /** @description Validation Error */

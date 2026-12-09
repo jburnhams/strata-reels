@@ -11,7 +11,20 @@
 // - a source with no picture yet is listed and can be ticked, but has no readout until its thumbnails or its colour step exist.
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { AsyncButton, Checkbox, ChoiceGroup, DataView, EmptyState, Field, format, Slider, useAsyncAction, useLoad } from 'strata-react'
+import {
+  AsyncButton,
+  ButtonLink,
+  Checkbox,
+  ChoiceGroup,
+  DataView,
+  EmptyState,
+  Field,
+  format,
+  NativeSelect,
+  Slider,
+  useAsyncAction,
+  useLoad,
+} from 'strata-react'
 import { api, keys, type ProjectDetail } from '../api'
 
 const NONE = ''
@@ -21,18 +34,27 @@ const WAYS = [
   ['look', 'With the look'],
 ] as const
 
+type FittedLook = { id: string; label: string; detail: string }
+
+function lookLabel(id: string, names: Map<string, string>): string {
+  return names.get(id) ?? (id.startsWith('ref:') ? `Reference look (${id.slice(4, 10)})` : id)
+}
+
 export function ColourStudio({ project }: { project: ProjectDetail }) {
   const queryClient = useQueryClient()
   const looks = useLoad({ queryKey: keys.looks, queryFn: () => api.get('/api/looks') })
   const [chosen, setChosen] = useState(NONE)
   const [strength, setStrength] = useState(1)
   const [ticked, setTicked] = useState<ReadonlySet<number> | null>(null) // null: every source, until the person ticks one
+  const [refId, setRefId] = useState('')
+  const [fitted, setFitted] = useState<FittedLook | null>(null)
   const query = { ...(chosen === NONE ? {} : { look: chosen }), strength }
   const studio = useLoad({
     queryKey: keys.colourStudio(project.id, chosen, strength),
     queryFn: () => api.get('/api/projects/{project_id}/colour-studio', { path: { project_id: project.id }, query }),
   })
   const names = new Map((looks.status === 'ready' ? looks.data : []).map(l => [l.id, l.name]))
+  if (fitted) names.set(fitted.id, fitted.label)
 
   const apply = useAsyncAction(async (ids: number[]) => {
     await api.put('/api/projects/{project_id}/colour-studio/apply', {
@@ -42,6 +64,35 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
     await queryClient.invalidateQueries({ queryKey: keys.project(project.id) })
     await queryClient.invalidateQueries({ queryKey: ['projects', project.id, 'colour-studio'] })
   })
+
+  const fit = useAsyncAction(async (referenceId: number, referenceName: string, ids: number[]) => {
+    const targetIds = ids.filter(i => i !== referenceId)
+    const res = await api.post('/api/projects/{project_id}/colour-studio/fit-reference', {
+      path: { project_id: project.id },
+      json: {
+        reference_source_id: referenceId,
+        source_ids: targetIds.length > 0 ? targetIds : [referenceId],
+        method: 'mkl',
+        luma: 'keep',
+        max_shift: 12,
+      },
+    })
+    const shiftText = Object.entries(res.shift)
+      .map(([k, v]) => `${k} ${format.decimal(v)}`)
+      .join(', ')
+    setFitted({
+      id: res.look_id,
+      label: `Reference: ${referenceName}`,
+      detail: `Fitted (${res.method}, ${res.luma}), shift ${shiftText}`,
+    })
+    setChosen(res.look_id)
+  })
+
+  const withPic = studio.status === 'ready' ? studio.data.members.filter(m => m.has_picture) : []
+  const activeRef = withPic.find(m => String(m.source_id) === refId) ?? withPic[0] ?? null
+  const allMembers = studio.status === 'ready' ? studio.data.members.map(m => m.source_id) : []
+  const pickedSet = ticked ?? new Set(allMembers)
+  const pickedWithPic = withPic.map(m => m.source_id).filter(id => pickedSet.has(id))
 
   return (
     <div className="grid gap-6 md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
@@ -64,6 +115,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
                   label: 'No look',
                   detail: `${project.neutralise ? 'Only the colour fixed' : 'The footage as shot, the project does not fix colour'}. Tagging with this takes a look off.`,
                 },
+                ...(fitted ? [{ value: fitted.id, label: fitted.label, detail: fitted.detail }] : []),
                 ...list.map(l => ({ value: l.id, label: l.name, detail: l.about })),
               ]}
             />
@@ -72,6 +124,39 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
         <Field label="Strength">
           <Slider value={strength} onChange={setStrength} min={0} max={1} step={0.05} places={2} disabled={chosen === NONE} />
         </Field>
+        {chosen !== NONE && (
+          <div>
+            <ButtonLink
+              href={api.url(`/api/looks/export?${new URLSearchParams({ look: chosen, strength: String(strength) })}`)}
+              download
+              variant="outline"
+            >
+              Export .cube
+            </ButtonLink>
+          </div>
+        )}
+        {activeRef && (
+          <div className="grid gap-2">
+            <Field label="Reference source">
+              <NativeSelect value={String(activeRef.source_id)} onChange={e => setRefId(e.target.value)}>
+                {withPic.map(m => (
+                  <option key={m.source_id} value={String(m.source_id)}>
+                    {m.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+            <div>
+              <AsyncButton
+                variant="outline"
+                phase={fit.phase}
+                error={fit.error}
+                labels={{ idle: 'Fit from reference', pending: 'Fitting…', done: 'Fitted' }}
+                onPress={() => void fit.run(activeRef.source_id, activeRef.name, pickedWithPic)}
+              />
+            </div>
+          </div>
+        )}
       </div>
       <DataView
         state={studio}
@@ -125,7 +210,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
                       {m.light
                         ? `${m.light.warmth === 'unknown' ? 'Light unclear' : `${m.light.warmth} light`}${m.light.cct == null ? '' : `, about ${format.decimal(m.light.cct)} K`}, ${m.light.exposure}${m.light.confidence < 0.3 ? ' (low confidence)' : ''}. `
                         : ''}
-                      {m.look ? `Tagged: ${names.get(m.look) ?? m.look} at ${format.percent(m.look_strength)}.` : 'No look tagged.'}
+                      {m.look ? `Tagged: ${lookLabel(m.look, names)} at ${format.percent(m.look_strength)}.` : 'No look tagged.'}
                     </p>
                   </li>
                 ))}

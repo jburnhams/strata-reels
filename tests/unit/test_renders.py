@@ -185,3 +185,64 @@ def test_the_render_command(engine, tmp_path, tape_models, capsys):
     assert "reel.mp4" in out
     assert "sha256" in out
     assert cli.main(["render", "9"]) == 1
+
+
+def test_reel_render_reads_source_look_and_sanitizes_manifest(engine, tmp_path, tape_models, made):
+    sid, rid, revid = _reel(engine, tmp_path)
+    q = jobs.queue(engine)
+    with Session(engine) as s:
+        reel = reels.get(s, rid)
+        rev = reels.revision(s, reel, revid)
+        project = projects.get(s, reel.project_id)
+        src = s.get(Source, sid)
+        assert src is not None
+        plain_key = renders.key_of(s, rev)
+        projects.set_source_look(s, project, src, "builtin:warm-slide", 0.5)
+        s.commit()
+        tagged_key = renders.key_of(s, rev)
+        assert tagged_key != plain_key
+        row = renders.request(s, q, reel, rev)
+        row_id = row.id
+    jobs.work(q)
+    with Session(engine) as s:
+        r = s.get(Render, row_id)
+        assert r is not None
+        assert r.manifest is not None
+        assert len(r.manifest["cuts"]) > 0
+        for cut in r.manifest["cuts"]:
+            assert cut["look"]["id"] == "builtin:warm-slide"
+            assert cut["look"]["strength"] == 0.5
+            assert "path" not in cut["look"]
+        assert all(".cube" not in a for a in r.manifest["command"])
+        # Changing the source look changes the key again; clearing it restores the plain key.
+        reel = reels.get(s, rid)
+        rev = reels.revision(s, reel, revid)
+        project = projects.get(s, reel.project_id)
+        src = s.get(Source, sid)
+        assert src is not None
+        projects.set_source_look(s, project, src, "builtin:warm-slide", 0.0)
+        s.commit()
+        assert renders.key_of(s, rev) == plain_key
+        zero_row = renders.request(s, q, reel, rev)
+        zero_id = zero_row.id
+        projects.set_source_look(s, project, src, None, 1.0)
+        s.commit()
+        assert renders.key_of(s, rev) == plain_key
+    jobs.work(q)
+    with Session(engine) as s:
+        r0 = s.get(Render, zero_id)
+        assert r0 is not None
+        assert r0.manifest is not None
+        assert all("look" not in cut for cut in r0.manifest["cuts"])
+
+
+def test_hide_looks_separates_cut_and_project_looks():
+    graph = (
+        "[0:v]lut3d=file='/home/ada/.reels/looks/a.cube',drawtext=file='/tmp/t.txt'[v0];"
+        "[vj]lut3d=file='/home/ada/.reels/looks/a.cube'[vout]"
+    )
+    out = renders.hide_looks(graph, "look:builtin:warm-slide")
+    assert "[0:v]lut3d=file='look:cut',drawtext=file='/tmp/t.txt'[v0]" in out
+    assert "[vj]lut3d=file='look:builtin:warm-slide'[vout]" in out
+    assert "/home/ada" not in out
+    assert "lut3d=file='look:cut'" in renders.hide_looks("[0:v]lut3d=file='/x/y.cube'[v0]", None)

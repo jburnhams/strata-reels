@@ -97,4 +97,31 @@ describe('Colour tab', () => {
     openApp('/projects/1?tab=colour')
     expect(await screen.findByText('Nothing to match')).toBeInTheDocument()
   })
+
+  it('fits a look from a reference source and offers a .cube download', async () => {
+    const { user } = openApp('/projects/1?tab=colour')
+    await screen.findByRole('list', { name: 'Sources' })
+    expect(screen.queryByRole('link', { name: 'Export .cube' })).not.toBeInTheDocument()
+
+    const select = await screen.findByRole('combobox', { name: 'Reference source' })
+    const options = within(select).getAllByRole('option')
+    expect(options.length).toBeGreaterThan(1)
+    await user.selectOptions(select, (options[1] as HTMLOptionElement).value)
+
+    await user.click(await screen.findByRole('button', { name: 'Fit from reference' }))
+    expect(await screen.findByRole('radio', { name: /Reference:/ })).toBeChecked()
+    const exportLink = await screen.findByRole('link', { name: 'Export .cube' })
+    expect(exportLink.getAttribute('href')).toContain('/api/looks/export?look=ref%3A0123456789abcdef')
+    expect(exportLink).toHaveAttribute('download')
+  })
+
+  it('fits with a single source and labels a stored reference look tag', async () => {
+    const first = mock.sources.find(s => s.kind !== 'audio')!.id
+    mock.projects[0]!.sourceIds = [first]
+    mock.projects[0]!.sourceLooks = { [first]: { look: 'ref:abcdef0123456789', strength: 0.75 } }
+    const { user } = openApp('/projects/1?tab=colour')
+    expect(await screen.findByText(/Tagged: Reference look \(abcdef\) at 75%/)).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Fit from reference' }))
+    expect(await screen.findByRole('radio', { name: /Reference:/ })).toBeChecked()
+  })
 })

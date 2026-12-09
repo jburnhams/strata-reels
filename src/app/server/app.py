@@ -29,6 +29,8 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
     GET /api/projects/{id}/colour-studio?look=&strength=   the project's sources as shot, fixed and with the look, and how far apart they are
     GET /api/projects/{id}/colour-studio/{source_id}/{shot|fixed|look}?look=&strength=   one such picture (JPEG)
     PUT /api/projects/{id}/colour-studio/apply {source_ids, look, strength}   tag the chosen sources with the look in this project
+    POST /api/projects/{id}/colour-studio/fit-reference {reference_source_id, source_ids?, method?, luma?, max_shift?}   fit a `.cube` look from a reference source via strata-models' `colour-transfer`
+    GET /api/looks/export?look=&strength=   download a look (built-in or fitted reference) as a `.cube` file
     PUT /api/projects/{id}/sources/{source_id}/look {look, strength}   this source's own look in this project (None clears it): laid on its
                                       cuts after the shot's colour fix, before the project's look; another project keeps its own
     POST /api/projects/{id}/timeline/render {profile: full|preview, skip?: [colour|look|effects|stems], start?, end?}   render the
@@ -119,7 +121,7 @@ from collections.abc import AsyncGenerator, Sequence
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Request, Response
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -206,6 +208,16 @@ class StudioApplyIn(BaseModel):
     source_ids: list[int]  # the sources to tag; the look is laid on each of them in this project
     look: str | None = None  # the id of a look from /api/looks, None clears the chosen sources' looks
     strength: float = 1.0
+
+
+class FitReferenceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reference_source_id: int  # the source whose picture sets the target look
+    source_ids: list[int] = []  # target sources to fit against (empty: all other picture sources in the project)
+    method: str = "mkl"  # mkl | reinhard | quantile
+    luma: str = "keep"  # keep | match
+    max_shift: float = 12.0  # Lab cap on any colour move
 
 
 class ProjectSourceIn(BaseModel):
@@ -379,6 +391,15 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     app = web.base_app("strata-reels", __version__, settings.SETTINGS, commit=COMMIT)
     # A SourceError is a ValueError (400) and a missing record a KeyError (404): no try/except in the routes.
     web.add_error_handlers(app)
+
+    @app.exception_handler(models.Unavailable)
+    def _models_unavailable(_request: Request, exc: models.Unavailable) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    @app.exception_handler(models.JobFailed)
+    def _models_failed(_request: Request, exc: models.JobFailed) -> JSONResponse:
+        return JSONResponse(status_code=502, content={"detail": str(exc)})
+
     # Opened and migrated on the first request that needs it, so a server nobody records on makes no database.
     records = add_database(app, db.PROJECT, default=db.default_url)
     if run_jobs != "off":
@@ -463,6 +484,15 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     def get_looks() -> list[looks.LookOut]:
         return looks.catalogue()
 
+    @app.get("/api/looks/export", response_class=PlainTextResponse)
+    def get_look_export(look: str, strength: float = 1.0) -> PlainTextResponse:
+        filename, content = looks.export_cube(look, strength)
+        return PlainTextResponse(
+            content,
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
     @app.put("/api/projects/{project_id}/look")
     def put_project_look(project_id: int, b: LookIn, s: DbSession) -> projects.ProjectDetail:
         project = projects.set_look(s, projects.get(s, project_id), b.look, b.strength, b.neutralise)
@@ -499,6 +529,20 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         colourstudio.apply(s, project, b.source_ids, b.look, b.strength)
         s.commit()
         return projects.detail(s, project)
+
+    @app.post("/api/projects/{project_id}/colour-studio/fit-reference")
+    def post_colour_studio_fit_reference(
+        project_id: int, b: FitReferenceIn, s: DbSession
+    ) -> colourstudio.FitReferenceOut:
+        return colourstudio.fit_reference(
+            s,
+            projects.get(s, project_id),
+            b.reference_source_id,
+            b.source_ids or None,
+            method=b.method,
+            luma=b.luma,
+            max_shift=b.max_shift,
+        )
 
     @app.get("/api/projects/{project_id}/look/samples")
     def get_look_samples(project_id: int, s: DbSession) -> list[looks.SampleOut]:

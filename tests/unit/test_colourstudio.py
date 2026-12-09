@@ -156,6 +156,123 @@ def test_the_studio_measures_stills_against_their_median_and_a_look_brings_them_
     assert client.get(f"/api/projects/{other}/colour-studio/{ids[0]}/shot").status_code == 404  # not in that project
 
 
+def test_export_cube_at_full_and_partial_strength(client: TestClient, engine):
+    full = client.get("/api/looks/export", params={"look": "builtin:warm-slide", "strength": 1.0})
+    assert full.status_code == 200
+    assert full.headers["content-disposition"] == 'attachment; filename="warm-slide.cube"'
+    assert "LUT_3D_SIZE 33" in full.text
+
+    half = client.get("/api/looks/export", params={"look": "builtin:warm-slide", "strength": 0.5})
+    assert half.status_code == 200
+    assert half.headers["content-disposition"] == 'attachment; filename="warm-slide-50.cube"'
+    assert "LUT_3D_SIZE 33" in half.text
+    assert half.text != full.text
+
+    assert client.get("/api/looks/export", params={"look": "builtin:nope"}).status_code == 404
+    assert client.get("/api/looks/export", params={"look": "ref:nothex"}).status_code == 404
+    assert client.get("/api/looks/export", params={"look": "builtin:warm-slide", "strength": 2.0}).status_code == 400
+
+
+def test_fit_reference_registers_ref_look_and_tags_and_exports(
+    client: TestClient, engine, tmp_path, pictures, tape_models, fake_models
+):
+    from strata_python import grade
+
+    ids = []
+    with Session(engine, expire_on_commit=False) as s:
+        pid = projects.create(s, "Studio").id
+        for i, rgb in enumerate(((220, 120, 60), (60, 120, 220))):
+            f = tmp_path / f"s{i}.png"
+            f.write_bytes(bytes(rgb) + b"x" * 100)
+            src, _ = sources.add(s, str(f), probe=answer(STILL))
+            src.sha256 = f"{i:02x}" * 32
+            projects.add_source(s, projects.get(s, pid), src)
+            colour.find_still(s, src)
+            ids.append(src.id)
+        s.commit()
+
+    cube_file = tmp_path / "fitted.cube"
+    grade.write_cube(str(cube_file), lambda r, g, b: (min(1.0, r * 0.9), g, min(1.0, b * 0.95)), size=4, title="Ref")
+    seen_params: list[dict] = []
+
+    def transfer_answer(params):
+        seen_params.append(dict(params))
+        return {
+            "cube": str(cube_file),
+            "size": 4,
+            "method": params.get("method", "mkl"),
+            "luma": params.get("luma", "keep"),
+            "shift": {"L": 0.0, "a": 2.5, "b": -3.1},
+            "scale": 1.0,
+        }
+
+    fake_models.results["colour-transfer"] = transfer_answer
+
+    res = client.post(
+        f"/api/projects/{pid}/colour-studio/fit-reference",
+        json={"reference_source_id": ids[0], "source_ids": [ids[1]], "method": "mkl", "luma": "keep"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["look_id"].startswith("ref:")
+    assert body["reference_source_id"] == ids[0]
+    assert body["shift"] == {"L": 0.0, "a": 2.5, "b": -3.1}
+    assert len(seen_params) == 1
+    assert seen_params[0]["method"] == "mkl"
+    assert seen_params[0]["luma"] == "keep"
+    assert seen_params[0]["max_shift"] == 12.0
+    assert len(seen_params[0]["source"]) == 1
+    assert len(seen_params[0]["reference"]) == 1
+    # Verify source and reference were not swapped (s0 is warm (220,120,60), s1 is cool (60,120,220))
+    with open(seen_params[0]["reference"][0], "rb") as rf, open(seen_params[0]["source"][0], "rb") as sf:
+        assert rf.read(3) == bytes((220, 120, 60))
+        assert sf.read(3) == bytes((60, 120, 220))
+
+    # The registered ref look works in studio preview, tagging, and .cube export.
+    ref_id = body["look_id"]
+    assert client.get(f"/api/projects/{pid}/colour-studio", params={"look": ref_id}).status_code == 200
+    tagged = client.put(
+        f"/api/projects/{pid}/colour-studio/apply",
+        json={"source_ids": [ids[1]], "look": ref_id, "strength": 0.8},
+    )
+    assert tagged.status_code == 200
+    assert tagged.json()["source_looks"] == [{"source_id": ids[1], "look": ref_id, "look_strength": 0.8}]
+
+    exported = client.get("/api/looks/export", params={"look": ref_id, "strength": 1.0})
+    assert exported.status_code == 200
+    assert "LUT_3D_SIZE 4" in exported.text
+
+    # Bad parameters are refused cleanly.
+    assert (
+        client.post(
+            f"/api/projects/{pid}/colour-studio/fit-reference",
+            json={"reference_source_id": ids[0], "method": "bogus"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/api/projects/{pid}/colour-studio/fit-reference",
+            json={"reference_source_id": ids[0], "luma": "bogus"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/api/projects/{pid}/colour-studio/fit-reference",
+            json={"reference_source_id": ids[0], "max_shift": 0},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/api/projects/{pid}/colour-studio/fit-reference",
+            json={"reference_source_id": 9999},
+        ).status_code
+        == 404
+    )
+
+
 def test_a_tape_is_shown_by_its_middle_thumbnail(client: TestClient, engine, tmp_path, pictures, made):
     from app import derived
 
@@ -212,3 +329,48 @@ def test_a_still_whose_file_has_gone_has_no_picture_and_does_not_fail_the_others
         ("g2.png", True),
     ]
     assert out["spread"]["shot"] is not None  # the two that remain are still compared
+
+
+def test_fit_reference_rejects_pictureless_target_and_maps_model_errors(
+    client: TestClient, engine, tmp_path, pictures, tape_models, monkeypatch
+):
+    from strata_python.clients import models as sm
+
+    with Session(engine, expire_on_commit=False) as s:
+        pid = projects.create(s, "FitErrors").id
+        ids = []
+        for i in range(2):
+            f = tmp_path / f"fe{i}.png"
+            f.write_bytes(bytes((40 * i, 120, 180)) + b"x" * 100)
+            src, _ = sources.add(s, str(f), probe=answer(STILL))
+            src.sha256 = f"{i + 40:02x}" * 32
+            projects.add_source(s, projects.get(s, pid), src)
+            ids.append(src.id)
+        s.commit()
+
+    # Explicitly naming a picture-less target fails rather than silently dropping it.
+    (tmp_path / "fe1.png").unlink()
+    r = client.post(
+        f"/api/projects/{pid}/colour-studio/fit-reference",
+        json={"reference_source_id": ids[0], "source_ids": [ids[0], ids[1]]},
+    )
+    assert r.status_code == 400
+    assert "no picture yet" in r.json()["detail"]
+
+    # Models service unavailable -> 503; malformed answer -> 502.
+    def _down(*_a, **_kw):
+        raise sm.Unavailable("models down")
+
+    monkeypatch.setattr(sm, "run", _down)
+    r = client.post(
+        f"/api/projects/{pid}/colour-studio/fit-reference",
+        json={"reference_source_id": ids[0], "source_ids": [ids[0]]},
+    )
+    assert r.status_code == 503
+
+    monkeypatch.setattr(sm, "run", lambda *_a, **_kw: {"cube": "", "shift": "bad"})
+    r = client.post(
+        f"/api/projects/{pid}/colour-studio/fit-reference",
+        json={"reference_source_id": ids[0], "source_ids": [ids[0]]},
+    )
+    assert r.status_code == 502

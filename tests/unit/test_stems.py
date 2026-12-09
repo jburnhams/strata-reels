@@ -252,6 +252,7 @@ def test_decompose_speaker_stems_identify_confirm_and_render(engine, tmp_path, m
             gain_db: float = 0.0
             audio_stems: tuple[FakeAudioStem, ...] = ()
             grade: Any = None
+            look: Any = None
 
         captured: list[Any] = []
 
