@@ -44,6 +44,16 @@ import {
   useTimelineZoom,
 } from 'strata-react'
 import { api, keys, type ProjectDetail, type Scenes, type Step, type TimelineEdit, type TimelineState } from '../api'
+import { FilterPanel } from './FilterPanel'
+import {
+  filterEditOfChange,
+  filterItems,
+  filterOfItem,
+  isFilterItem,
+  lanesWithFilters,
+  readFilters,
+  validateFilterChange,
+} from './filterDoc'
 import { aspectNumber } from './ReelScreen'
 import { chapterName, frameRate } from './TapeScreen'
 import { TimelineRenders, windowOf } from './TimelineRenders'
@@ -88,7 +98,10 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   }, [project.members])
   const items = useMemo(() => itemsOf(doc, nameOf), [doc, nameOf])
   const groups = useMemo(() => groupsOf(doc), [doc])
-  const lanes = useMemo(() => lanesOf(doc), [doc])
+  const filters = useMemo(() => readFilters(tl.doc), [tl.doc])
+  const filterById = useMemo(() => new Map(filters.map(f => [f.id, f])), [filters])
+  const lanes = useMemo(() => lanesWithFilters(lanesOf(doc), filters), [doc, filters])
+  const allItems = useMemo(() => [...items, ...filterItems(filters)], [items, filters])
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [position, setPosition] = useState(0)
   const zoom = useTimelineZoom({ initial: 1, min: 0.02, max: 120 })
@@ -127,6 +140,8 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
 
   const byId = useMemo(() => new Map(doc.shots.map(s => [s.id, s])), [doc.shots])
   const onItemChange = (id: string, next: TimelineChange) => {
+    const f = isFilterItem(id) ? filterById.get(filterOfItem(id)) : undefined
+    if (f) return void send.run(filterEditOfChange(f, next))
     // Every item the Timeline reports is one of `doc.shots`, so the shot is there.
     void send.run(editOfChange(byId.get(id) as DocShot, next))
   }
@@ -135,7 +150,10 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   }
   // A group goes with its own edit (the server's delete takes one), the lone shots with another. One action, so a refusal stops
   // the rest and shows its sentence instead of being cleared by the next request.
-  const remove = useAsyncAction(async (ids: string[]) => {
+  const remove = useAsyncAction(async (all: string[]) => {
+    const gone = all.filter(isFilterItem).map(filterOfItem)
+    if (gone.length) await post({ op: 'filter_delete', filters: gone })
+    const ids = all.filter(i => !isFilterItem(i))
     const whole = doc.groups.filter(g => g.members.every(m => ids.includes(m))).map(g => g.id)
     const inGroups = new Set(doc.groups.filter(g => whole.includes(g.id)).flatMap(g => g.members))
     const single = ids.filter(i => !inGroups.has(i))
@@ -143,9 +161,14 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     if (single.length) await post({ op: 'delete', shots: single })
     setSelected(new Set())
   })
-  const onDelete = (ids: string[]) => void remove.run(ids)
+  // A filter already gone (deleted from the panel, which leaves its bar in the selection until the next choice) is not
+  // deleted twice: the server refuses an id it no longer has.
+  const onDelete = (ids: string[]) => void remove.run(ids.filter(i => !isFilterItem(i) || filterById.has(filterOfItem(i))))
   const error = send.error ?? add.error ?? remove.error
-  const chosen = [...selected]
+  // A filter's bar is chosen on its own: the shots chosen, the filter chosen, and what the Timeline shows chosen are three views of one set.
+  const shotsChosen = [...selected].filter(i => !isFilterItem(i))
+  const filterChosen = [...selected].filter(isFilterItem).map(filterOfItem)
+  const chosen = shotsChosen
   const one = chosen.length === 1 ? byId.get(chosen[0] as string) : undefined
   const chosenGroups = doc.groups.filter(g => g.members.some(m => selected.has(m)))
   const clips = useMemo(
@@ -201,7 +224,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           >
             Ungroup
           </Button>
-          <Button variant="outline" disabled={chosen.length === 0} onPress={() => onDelete(chosen)}>
+          <Button variant="outline" disabled={selected.size === 0} onPress={() => onDelete([...selected])}>
             Delete selection
           </Button>
           <TimelineZoomControls zoom={{ zoomIn: zoom.zoomIn, zoomOut: zoom.zoomOut, fit: () => zoom.fit(900, end) }} />
@@ -209,7 +232,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         <Timeline
           label="Project timeline"
           lanes={lanes}
-          items={items}
+          items={allItems}
           groups={groups}
           to={end}
           zoom={zoom.zoom}
@@ -218,8 +241,13 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           onPositionChange={setPosition}
           selectedIds={selected}
           // A press on a stem's bar chooses its shot: the sound is edited with the shot, below.
-          onSelect={ids => setSelected(new Set(ids.map(shotOfItem)))}
-          validate={id => (id.includes(':') ? 'Move the shot, not its sound.' : null)}
+          onSelect={ids => setSelected(new Set(ids.map(i => (isFilterItem(i) ? i : shotOfItem(i)))))}
+          validate={(id, next) => {
+            const f = isFilterItem(id) ? filterById.get(filterOfItem(id)) : undefined
+            if (f) return validateFilterChange(f, next)
+            if (id.includes(':')) return 'Move the shot, not its sound.'
+            return next.lane === 'video' ? null : 'A shot stays on the video lane.'
+          }}
           onItemChange={onItemChange}
           onGroupMove={onGroupMove}
           validateGroupMove={noGroupOverlap(items)}
@@ -230,6 +258,15 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape.</EmptyState>}
         />
       </section>
+      <FilterPanel
+        filters={filters}
+        chosen={filterChosen.length === 1 ? filterChosen[0] : undefined}
+        shot={one?.id}
+        position={position}
+        phase={send.phase}
+        onEdit={e => void send.run(e)}
+        onChoose={id => setSelected(new Set([`fx:${id}`]))}
+      />
       <TimelineRenders tl={tl} span={windowOf(doc.shots, selected)} empty={doc.shots.length === 0} />
       {one && (
         <Sound
