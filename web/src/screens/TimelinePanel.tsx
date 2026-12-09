@@ -161,7 +161,9 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     if (single.length) await post({ op: 'delete', shots: single })
     setSelected(new Set())
   })
-  const onDelete = (ids: string[]) => void remove.run(ids)
+  // A filter already gone (deleted from the panel, which leaves its bar in the selection until the next choice) is not
+  // deleted twice: the server refuses an id it no longer has.
+  const onDelete = (ids: string[]) => void remove.run(ids.filter(i => !isFilterItem(i) || filterById.has(filterOfItem(i))))
   const error = send.error ?? add.error ?? remove.error
   // A filter's bar is chosen on its own: the shots chosen, the filter chosen, and what the Timeline shows chosen are three views of one set.
   const shotsChosen = [...selected].filter(i => !isFilterItem(i))
@@ -261,11 +263,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         shot={one?.id}
         position={position}
         phase={send.phase}
-        onEdit={e => {
-          // a deleted filter must not stay selected, or Delete selection would delete it a second time
-          if (e.op === 'filter_delete') setSelected(new Set([...selected].filter(i => i !== `fx:${e.filter}`)))
-          void send.run(e)
-        }}
+        onEdit={e => void send.run(e)}
         onChoose={id => setSelected(new Set([`fx:${id}`]))}
       />
       <TimelineRenders tl={tl} span={windowOf(doc.shots, selected)} empty={doc.shots.length === 0} />
