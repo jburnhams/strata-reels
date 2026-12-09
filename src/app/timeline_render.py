@@ -565,9 +565,12 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
         if look_key is not None:
             manifest["output"]["look"] = look_key
             shown = f"look:{look_key['id']}"
-            manifest["command"] = [a.replace(output.look.path, shown) for a in manifest["command"]]
-    cut_looks = iter(it for it in p.items if isinstance(it, Piece) and it.look is not None and it.look.strength > 0.0)
+    # The filter graph first, where the two looks are told apart by position; then any other mention of the project look's file
+    # (a Hald picture is an `-i` argument), which cannot be a cut's: a cut's look is always a table inside the graph.
     manifest["command"] = [hide_looks(a, shown) for a in manifest["command"]]
+    if shown is not None and output.look is not None:
+        manifest["command"] = [a.replace(output.look.path, shown) for a in manifest["command"]]
+    cut_looks = iter(it for it in p.items if isinstance(it, Piece) and it.look is not None and it.look.strength > 0.0)
     for cut in manifest["cuts"]:
         if (
             "look" in cut

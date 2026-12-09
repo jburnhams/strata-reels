@@ -446,8 +446,9 @@ def test_a_source_look_and_the_projects_look_are_both_in_a_real_render_and_named
         s.add(TimelineRevision(timeline_id=tl.id, base_id=None, author="test", label="one", doc=doc, duration="1"))
         source = s.get(Source, 1)
         assert source is not None
+        # the same look at both levels is the hard case for naming them apart: one file, two places in the graph
         projects.set_source_look(s, project, source, looks.BUILTIN + "warm-slide", 0.5)
-        project.look, project.look_strength = looks.BUILTIN + "cool-day", 1.0
+        project.look, project.look_strength = looks.BUILTIN + "warm-slide", 1.0
         s.commit()
         q = jobs.queue(jobs.records())
         rid = timeline_render.request(s, q, project, profile="full", skip=["colour"]).id
@@ -459,6 +460,6 @@ def test_a_source_look_and_the_projects_look_are_both_in_a_real_render_and_named
     command = " ".join(done.manifest["command"])
     assert ".cube" not in command
     assert "look:cut" in command
-    assert f"look:{looks.BUILTIN}cool-day" in command
+    assert f"look:{looks.BUILTIN}warm-slide" in command
     assert done.manifest["cuts"][0]["look"]["id"] == looks.BUILTIN + "warm-slide"
     assert done.manifest["cuts"][0]["look"]["strength"] == 0.5
