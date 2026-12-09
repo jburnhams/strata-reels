@@ -2,10 +2,11 @@
 // sources in the order it plays them, and the reels cut from them. The finding is the sources' (how many, how long in
 // all, which need the person); the tabs are the sources (adding footage here puts it in this project) and the reels.
 // The tab is in the URL (?tab=reels), so a project's reels can be linked and reloaded. People (who is named across the
-// tapes) is a tab of its own, and the Look tab sets the colour treatment every render of the project gets; so is Songs (what the tapes' music stems were recognised as).
+// tapes) is a tab of its own, and the Look tab sets the colour treatment every render of the project gets; so is Songs (what the tapes' music stems were recognised as); the Colour tab is the studio that tags one look onto several sources (src/app/colourstudio.py).
 import { useParams } from 'react-router'
 import { DataView, EmptyState, PageHeader, Tabs, TextLink, useLoad } from 'strata-react'
 import { api, keys } from '../api'
+import { ColourStudio } from './ColourStudio'
 import { LookPanel } from './LookPanel'
 import { ProjectPeople } from './ProjectPeople'
 import { ProjectSongs } from './ProjectSongs'
@@ -37,7 +38,7 @@ export function ProjectScreen() {
         {project => (
           <Tabs
             param="tab"
-            label="Sources, people, songs, reels or look"
+            label="Sources, people, songs, timeline, reels, look or colour"
             items={[
               { value: 'sources', label: 'Sources' },
               { value: 'people', label: 'People' },
@@ -45,6 +46,7 @@ export function ProjectScreen() {
               { value: 'timeline', label: 'Timeline' },
               { value: 'reels', label: 'Reels' },
               { value: 'look', label: 'Look' },
+              { value: 'colour', label: 'Colour' },
             ]}
           >
             {tab =>
@@ -58,6 +60,8 @@ export function ProjectScreen() {
                 <ProjectSongs project={project} />
               ) : tab === 'look' ? (
                 <LookPanel project={project} />
+              ) : tab === 'colour' ? (
+                <ColourStudio project={project} />
               ) : (
                 <SourcesPanel project={project} />
               )

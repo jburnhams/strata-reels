@@ -352,27 +352,31 @@ def sample_fix(db: Session, project: Project, n: int) -> grade.Grade | None:
 def pick(db: Session, project: Project, n: int, *, fix: bool) -> tuple[str, grade.Grade | None]:
     """Sample `n`'s picture and (with `fix`) its shot's colour fix, from one reading of the pool, so a thumbnail finishing
     between two reads cannot pair one tape's picture with another's grade."""
-    from app import colour, shots
-
     for o, path in _pool(db, project):
         if o.n != n:
             continue
         source = db.get(Source, o.source_id) if fix else None
         if source is None:
             return path, None
-        found = shots.current(db, source)
-        if found is None:
-            return path, None
-        rate = mediatime.Rate.parse(found.payload["rate"])
-        at = mediatime.rational(o.time)
-        frame = rate.frame_at(at)
-        if (
-            rate.time_of(frame) < at
-        ):  # the thumbnail is the first frame at or after its nominal time, not the one before
-            frame += 1
-        start = rate.time_of(frame)
-        return path, colour.spans(db, source, start, start + Fraction(1, 25), fix=True)[0].grade
+        return path, fix_at(db, source, o.time)
     raise KeyError(f"{project.name} has no sample {n}: its tapes have no thumbnails yet")
+
+
+def fix_at(db: Session, source: Source, time: float) -> grade.Grade | None:
+    """The colour fix of the shot a thumbnail `time` seconds into the tape was taken from (None where there is none, or the
+    person left that shot). The thumbnail is the first frame at or after its nominal time, not the one before."""
+    from app import colour, shots
+
+    found = shots.current(db, source)
+    if found is None:
+        return None
+    rate = mediatime.Rate.parse(found.payload["rate"])
+    at = mediatime.rational(time)
+    frame = rate.frame_at(at)
+    if rate.time_of(frame) < at:
+        frame += 1
+    start = rate.time_of(frame)
+    return colour.spans(db, source, start, start + Fraction(1, 25), fix=True)[0].grade
 
 
 def sample_path(db: Session, project: Project, n: int) -> str:

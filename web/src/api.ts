@@ -118,6 +118,7 @@ export const keys = {
   runs: ['sources', 'runs'],
   looks: ['looks'],
   lookSamples: (id: number) => ['projects', id, 'look-samples'] as const,
+  colourStudio: (id: number, look: string, strength: number) => ['projects', id, 'colour-studio', look, strength] as const,
   timeline: (id: number) => ['projects', id, 'timeline'] as const,
   timelineSteps: (id: number) => ['projects', id, 'timeline', 'steps'] as const,
   timelineRenders: (id: number) => ['projects', id, 'timeline', 'renders'] as const,

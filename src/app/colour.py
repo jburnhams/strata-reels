@@ -146,6 +146,15 @@ def still_of(db: Session, source: Source) -> dict[str, Any] | None:
     )
 
 
+def still_grade(db: Session, source: Source) -> colour.Grade | None:
+    """A still picture's colour fix as the render would lay it; None before the step has run, or where the fix is the identity."""
+    stored = still_of(db, source)
+    if stored is None:
+        return None
+    g = _as_grade(stored["grade"])
+    return None if g.is_identity else g
+
+
 class LightOut(ApiModel):
     """What a picture says about the light it was taken in (strata-models' `colour-estimate`, classical numbers, not yet measured on footage
     from several cameras): its colour, how light and contrasty, and plain words for them."""

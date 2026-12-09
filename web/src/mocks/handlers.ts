@@ -96,6 +96,7 @@ type MockProject = {
   look?: string | null
   lookStrength?: number
   neutralise?: boolean
+  sourceLooks?: Record<number, { look: string; strength: number }>
 }
 function initialProjects(): MockProject[] {
   return [{ id: 1, name: 'Library', created: '2026-11-23T09:00:00Z', sourceIds: initialSources.map(s => s.id) }]
@@ -230,6 +231,9 @@ export const paths = {
   projectLook: '/api/projects/:id/look',
   lookSamples: '/api/projects/:id/look/samples',
   lookSample: '/api/projects/:id/look/samples/:n',
+  colourStudio: '/api/projects/:id/colour-studio',
+  colourStudioApply: '/api/projects/:id/colour-studio/apply',
+  colourStudioPicture: '/api/projects/:id/colour-studio/:source/:way',
   projectSource: '/api/projects/:id/sources/:source',
   source: '/api/sources/:id',
   scenes: '/api/sources/:id/scenes',
@@ -308,7 +312,7 @@ const projectOut = (p: MockProject) => ({
   look_strength: p.lookStrength ?? 1,
   neutralise: p.neutralise ?? true,
   members: p.sourceIds.flatMap(id => sourceOf(id) ?? []),
-  source_looks: [] as { source_id: number; look: string; look_strength: number }[],
+  source_looks: Object.entries(p.sourceLooks ?? {}).map(([id, v]) => ({ source_id: Number(id), look: v.look, look_strength: v.strength })),
 })
 const reelOf = (id: unknown) => mock.reels.find(r => r.id === Number(id))
 const noReel = (id: unknown) => notFound(`there is no reel ${String(id)}`)
@@ -391,6 +395,71 @@ export const handlers = [
     p.look = body.look ?? null
     p.lookStrength = body.strength ?? 1
     if (body.neutralise != null) p.neutralise = body.neutralise
+    return HttpResponse.json(projectOut(p))
+  }),
+  // src/app/colourstudio.py: each picture-bearing source three ways. The distances are made up but ordered as the real ones are
+  // (the fix brings sources closer, a look chosen brings them closer still), so the page's readout can be judged.
+  http.get(at(paths.colourStudio), ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const q = new URL(request.url).searchParams
+    const look = q.get('look') || null
+    const shown = p.sourceIds.flatMap(id => sourceOf(id) ?? []).filter(s => s.kind !== 'audio')
+    const far = (i: number, scale: number) => Math.round((i + 1) * scale * 100) / 100
+    const mean = (xs: number[]) => (xs.length > 1 ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 100) / 100 : null)
+    const members = shown.map((s, i) => {
+      const own = p.sourceLooks?.[s.id]
+      return {
+        source_id: s.id,
+        name: s.name,
+        kind: s.kind,
+        has_picture: i !== 2, // the third has no thumbnails yet
+        look: own?.look ?? null,
+        look_strength: own?.strength ?? 1,
+        light:
+          i === 2
+            ? null
+            : {
+                cct: i === 1 ? null : 3200,
+                tint: 0.004,
+                mean_luma: 0.42,
+                spread: 0.6,
+                clipped: 0,
+                crushed: 0,
+                warmth: i === 1 ? 'unknown' : 'warm',
+                exposure: 'normal',
+                confidence: i === 1 ? 0.2 : 0.8,
+              },
+        distance:
+          shown.length > 1 && i !== 2
+            ? { shot: far(i, 9), fixed: far(i, 6), look: far(i, look ? 3 : 6) }
+            : { shot: null, fixed: null, look: null },
+      }
+    })
+    const of = (way: 'shot' | 'fixed' | 'look') => mean(members.flatMap(m => m.distance[way] ?? []))
+    return HttpResponse.json({ members, spread: { shot: of('shot'), fixed: of('fixed'), look: of('look') } })
+  }),
+  http.get(at(paths.colourStudioPicture), ({ params, request }) => {
+    const q = new URL(request.url).searchParams
+    return new HttpResponse(
+      sampleSvg(params.way === 'look' ? q.get('look') : null, Number(q.get('strength') ?? 1), params.way !== 'shot'),
+      {
+        headers: { 'Content-Type': 'image/svg+xml' },
+      },
+    )
+  }),
+  http.put(at(paths.colourStudioApply), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const body = (await request.json()) as { source_ids: number[]; look?: string | null; strength?: number }
+    if (body.look && !mockLooks.some(l => l.id === body.look)) return refused(`there is no look ${body.look}`)
+    const bad = body.source_ids.find(id => !p.sourceIds.includes(id))
+    if (bad !== undefined) return notFound(`source ${bad} is not in the project ${p.name}`)
+    p.sourceLooks ??= {}
+    for (const id of body.source_ids) {
+      if (body.look) p.sourceLooks[id] = { look: body.look, strength: body.strength ?? 1 }
+      else delete p.sourceLooks[id]
+    }
     return HttpResponse.json(projectOut(p))
   }),
   http.get(at(paths.lookSamples), ({ params }) =>

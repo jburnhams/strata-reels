@@ -1,0 +1,173 @@
+"""The colour studio's logic (app/colourstudio.py) and its routes, without a picture: Lab and the spread, tagging, and a project
+whose sources have no picture yet. The pictures themselves (real ffmpeg) are tests/integration/test_colourstudio_ffmpeg.py."""
+
+import pytest
+from fastapi.testclient import TestClient
+from probes import STILL, TAPE, answer
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from app import colour, colourstudio, jobs, looks, projects, sources
+
+
+@pytest.fixture
+def engine(db_env: str) -> Engine:
+    return jobs.records()
+
+
+def test_lab_puts_white_black_and_a_grey_where_they_belong():
+    white, black, grey = colourstudio._lab((1, 1, 1)), colourstudio._lab((0, 0, 0)), colourstudio._lab((0.5, 0.5, 0.5))
+    assert white[0] == pytest.approx(100, abs=0.1)
+    assert abs(white[1]) < 0.1
+    assert abs(white[2]) < 0.1
+    assert black[0] == pytest.approx(0, abs=0.1)
+    assert grey[0] == pytest.approx(53.4, abs=0.5)  # sRGB mid-grey is L* 53
+    red, blue = colourstudio._lab((1, 0, 0)), colourstudio._lab((0, 0, 1))
+    assert red[1] > 70  # red is far into +a
+    assert blue[2] < -90  # blue far into -b
+
+
+def test_the_distance_is_from_the_median_so_one_outlier_does_not_pull_the_set():
+    far = colourstudio._distances({1: (50, 0, 0), 2: (52, 0, 0), 3: (90, 40, 40)})
+    assert far[2] == pytest.approx(0)  # the median is the middle member
+    assert far[1] == pytest.approx(2)
+    assert far[3] > 50
+
+
+def test_sources_with_no_picture_are_listed_and_taggable_but_have_no_readout(client: TestClient, engine, tmp_path):
+    t = tmp_path / "tape.mkv"
+    t.write_bytes(b"t" * 500)
+    p = tmp_path / "photo.png"
+    p.write_bytes(b"p" * 500)
+    sound = tmp_path / "a.wav"
+    sound.write_bytes(b"a" * 500)
+    from probes import AUDIO as SOUND  # a recording has no picture, so the studio leaves it out
+
+    with Session(engine, expire_on_commit=False) as s:
+        pid = projects.create(s, "Studio").id
+        ids = []
+        for path, probe in ((t, TAPE), (p, STILL), (sound, SOUND)):
+            src, _ = sources.add(s, str(path), probe=answer(probe))
+            projects.add_source(s, projects.get(s, pid), src)
+            ids.append(src.id)
+        s.commit()
+    r = client.get(f"/api/projects/{pid}/colour-studio", params={"look": "builtin:warm-slide", "strength": 0.5})
+    assert r.status_code == 200
+    out = r.json()
+    assert [(m["name"], m["has_picture"], m["light"]) for m in out["members"]] == [
+        ("tape.mkv", False, None),
+        ("photo.png", False, None),
+    ]
+    assert out["spread"] == {"shot": None, "fixed": None, "look": None}
+    assert all(m["distance"] == {"shot": None, "fixed": None, "look": None} for m in out["members"])
+
+    assert client.get(f"/api/projects/{pid}/colour-studio/{ids[0]}/look").status_code == 404  # no thumbnails yet
+    assert client.get(f"/api/projects/{pid}/colour-studio/{ids[1]}/shot").status_code == 404  # a still not read yet
+    assert client.get(f"/api/projects/{pid}/colour-studio/{ids[0]}/sideways").status_code == 404
+    assert client.get(f"/api/projects/{pid}/colour-studio", params={"look": "builtin:nope"}).status_code == 404
+    assert (
+        client.get(
+            f"/api/projects/{pid}/colour-studio", params={"look": "builtin:warm-slide", "strength": 3}
+        ).status_code
+        == 400
+    )
+
+    applied = client.put(
+        f"/api/projects/{pid}/colour-studio/apply",
+        json={"source_ids": [ids[0], ids[1]], "look": "builtin:warm-slide", "strength": 0.5},
+    )
+    assert applied.status_code == 200
+    assert {x["source_id"]: (x["look"], x["look_strength"]) for x in applied.json()["source_looks"]} == {
+        ids[0]: ("builtin:warm-slide", 0.5),
+        ids[1]: ("builtin:warm-slide", 0.5),
+    }
+    seen = client.get(f"/api/projects/{pid}/colour-studio").json()["members"]
+    assert [(m["look"], m["look_strength"]) for m in seen] == [("builtin:warm-slide", 0.5)] * 2
+
+    other = client.post("/api/projects", json={"name": "Elsewhere"}).json()["id"]
+    refused = client.put(f"/api/projects/{other}/colour-studio/apply", json={"source_ids": [ids[0]], "look": None})
+    assert refused.status_code == 404
+    assert "not in the project" in refused.json()["detail"]
+    assert (
+        client.put(
+            f"/api/projects/{pid}/colour-studio/apply", json={"source_ids": [], "look": None, "x": 1}
+        ).status_code
+        == 422
+    )
+    cleared = client.put(f"/api/projects/{pid}/colour-studio/apply", json={"source_ids": [ids[0]], "look": None})
+    assert [x["source_id"] for x in cleared.json()["source_looks"]] == [ids[1]]
+
+
+@pytest.fixture
+def pictures(monkeypatch: pytest.MonkeyPatch):
+    """ffmpeg stood in for at strata-python's edge, as `made` does: a picture's colour is its file's first three bytes, a preview
+    writes a file of the colour it would give (a look pulls each channel halfway to grey, a fix lifts red), and the one-pixel mean
+    reads those bytes back. tests/integration/test_colourstudio_ffmpeg.py makes the same pictures with the real ffmpeg."""
+
+    def fake(args, **_):
+        args = [str(a) for a in args]
+        if "rawvideo" in args:
+            with open(args[args.index("-i") + 1], "rb") as f:
+                return f.read(3)
+        with open(args[args.index("-i") + 1], "rb") as f:
+            r, g, b = f.read(3)
+        graph = args[args.index("-filter_complex") + 1] if "-filter_complex" in args else ""
+        if "lut3d" in graph or "haldclut" in graph:
+            r, g, b = ((c + 128) // 2 for c in (r, g, b))
+        with open(args[-1], "wb") as f:
+            f.write(bytes([r, g, b]) + b"jpeg")
+        return b""
+
+    monkeypatch.setattr(colourstudio.media, "ffmpeg", fake)
+    monkeypatch.setattr(looks.media, "ffmpeg", fake)
+
+
+def test_the_studio_measures_stills_against_their_median_and_a_look_brings_them_closer(
+    client: TestClient, engine, tmp_path, pictures, tape_models
+):
+    ids = []
+    with Session(engine, expire_on_commit=False) as s:
+        pid = projects.create(s, "Studio").id
+        for i, rgb in enumerate(((220, 120, 60), (60, 120, 220), (128, 128, 128))):
+            f = tmp_path / f"s{i}.png"
+            f.write_bytes(bytes(rgb) + b"x" * 100)
+            src, _ = sources.add(s, str(f), probe=answer(STILL))
+            src.sha256 = f"{i:02x}" * 32
+            projects.add_source(s, projects.get(s, pid), src)
+            colour.find_still(s, src)
+            ids.append(src.id)
+        s.commit()
+    plain = client.get(f"/api/projects/{pid}/colour-studio").json()
+    assert [m["has_picture"] for m in plain["members"]] == [True] * 3
+    assert plain["spread"]["shot"] > 20
+    assert plain["spread"]["look"] == plain["spread"]["shot"]
+    assert all(m["light"] is not None for m in plain["members"])  # each still's own light, from the colour step
+    odd = max(plain["members"], key=lambda m: m["distance"]["shot"])
+    assert odd["name"] in {"s0.png", "s1.png"}
+
+    warm = client.get(f"/api/projects/{pid}/colour-studio", params={"look": "builtin:black-white"}).json()
+    assert warm["spread"]["shot"] == plain["spread"]["shot"]
+    assert 0 < warm["spread"]["look"] < warm["spread"]["shot"]  # the look is a draft that only moves the third way
+    for way in ("shot", "fixed", "look"):
+        r = client.get(f"/api/projects/{pid}/colour-studio/{ids[0]}/{way}", params={"look": "builtin:black-white"})
+        assert r.status_code == 200
+        assert r.content.endswith(b"jpeg")
+    other = client.post("/api/projects", json={"name": "Elsewhere"}).json()["id"]
+    assert client.get(f"/api/projects/{other}/colour-studio/{ids[0]}/shot").status_code == 404  # not in that project
+
+
+def test_a_tape_is_shown_by_its_middle_thumbnail(client: TestClient, engine, tmp_path, pictures, made):
+    from app import derived
+
+    f = tmp_path / "tape.mkv"
+    f.write_bytes(b"tape.mkv" * 500)
+    with Session(engine, expire_on_commit=False) as s:
+        src, _ = sources.add(s, str(f), probe=answer(TAPE))
+        pid = projects.library(s).id
+        projects.add_source(s, projects.library(s), src)
+        src.sha256 = "ab" * 32
+        s.commit()
+        derived.make(s, src, "thumbnails")
+        shown = colourstudio.studio(s, projects.get(s, pid), None, 1.0)
+    assert [(m.name, m.has_picture, m.light) for m in shown.members] == [("tape.mkv", True, None)]
+    assert shown.spread == {"shot": None, "fixed": None, "look": None}  # one picture has nothing to be apart from

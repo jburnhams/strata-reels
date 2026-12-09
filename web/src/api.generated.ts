@@ -226,6 +226,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/colour-studio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Colour Studio */
+        get: operations["get_colour_studio_api_projects__project_id__colour_studio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Colour Studio Apply */
+        put: operations["put_colour_studio_apply_api_projects__project_id__colour_studio_apply_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio/{source_id}/{way}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Colour Studio Picture */
+        get: operations["get_colour_studio_picture_api_projects__project_id__colour_studio__source_id___way__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/look": {
         parameters: {
             query?: never;
@@ -2309,6 +2360,42 @@ export interface components {
             track: string;
         };
         /**
+         * MemberOut
+         * @description One source of the project in the studio.
+         */
+        MemberOut: {
+            /**
+             * Distance
+             * @description for each way (shot, fixed, look): how far this source's mean colour is from the set's median, in Lab
+             */
+            distance: {
+                [key: string]: number | null;
+            };
+            /**
+             * Has Picture
+             * @description whether the studio has a picture of it to show
+             */
+            has_picture: boolean;
+            /**
+             * Kind
+             * @description video or image (sound has no picture and is left out)
+             */
+            kind: string;
+            /** @description the light read from the picture, none until the colour step has run */
+            light: components["schemas"]["LightOut"] | null;
+            /**
+             * Look
+             * @description the look this source has in the project now, none for none
+             */
+            look: string | null;
+            /** Look Strength */
+            look_strength: number;
+            /** Name */
+            name: string;
+            /** Source Id */
+            source_id: number;
+        };
+        /**
          * MissingDob
          * @description A named cast member on this tape who does not yet have a birth date recorded in strata-models.
          */
@@ -3430,6 +3517,33 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** StudioApplyIn */
+        StudioApplyIn: {
+            /** Look */
+            look?: string | null;
+            /** Source Ids */
+            source_ids: number[];
+            /**
+             * Strength
+             * @default 1
+             */
+            strength: number;
+        };
+        /**
+         * StudioOut
+         * @description The project's pictures, ready to compare, and how far apart they are.
+         */
+        StudioOut: {
+            /** Members */
+            members: components["schemas"]["MemberOut"][];
+            /**
+             * Spread
+             * @description for each way (shot, fixed, look): the mean of the members' distances, none with fewer than two pictures
+             */
+            spread: {
+                [key: string]: number | null;
+            };
+        };
         /** Suggestion */
         Suggestion: {
             /** Id */
@@ -4224,6 +4338,109 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_colour_studio_api_projects__project_id__colour_studio_get: {
+        parameters: {
+            query?: {
+                look?: string | null;
+                strength?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_colour_studio_apply_api_projects__project_id__colour_studio_apply_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudioApplyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_colour_studio_picture_api_projects__project_id__colour_studio__source_id___way__get: {
+        parameters: {
+            query?: {
+                look?: string | null;
+                strength?: number;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                source_id: number;
+                way: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

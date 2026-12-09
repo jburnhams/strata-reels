@@ -29,6 +29,8 @@ export const AddingFails: Story = { beforeEach: ({ msw }) => msw.use(addFails), 
 export const Phone: Story = { tags: ['visual-phone'] }
 /** The Look tab: the project's footage with no look, to choose one on. */
 export const LookTab: Story = { render: () => <AppAt route="/projects/1?tab=look" /> }
+/** The Colour tab: the project's sources three ways, to choose a look and tag the ticked ones. */
+export const ColourTab: Story = { render: () => <AppAt route="/projects/1?tab=colour" /> }
 /** The Timeline tab with nothing on it yet: the tapes to add from, an empty preview and timeline, no history. */
 export const TimelineTab: Story = { render: () => <AppAt route="/projects/1?tab=timeline" /> }
 /** The Timeline tab with a lone shot with its speech and music as sub-lanes, a scene (a group) and another scene on it, and the history of adding them. */
