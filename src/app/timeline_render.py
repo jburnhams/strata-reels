@@ -177,8 +177,9 @@ def plan(
     if origin is None:
         raise ValueError("there is nothing on the timeline in that stretch to render")
     total = cursor - origin
-    cut, rest = _cameras(items, _effects(doc, prof, origin, total))
-    placed, rest = _focus_pairs(cut, rest)
+    # Focus halves first, on whole shots (a half is laid out against its cut); a camera then divides a shot, carrying them.
+    paired, rest = _focus_pairs(items, _effects(doc, prof, origin, total))
+    placed, rest = _cameras(paired, rest)
     return Plan(placed, rest, origin, total)
 
 
@@ -238,15 +239,39 @@ def _cameras(
             def at(t: Fraction, it: Piece = it, a: Fraction = a) -> Fraction:
                 return it.start + (t - a)  # a time of the edit as a time of the tape
 
+            # A focus half is one breath over its own stretch of the shot and cannot be cut in two, so it goes to
+            # whichever piece holds it; a camera edge strictly inside one is refused rather than shortening the breath.
+            span = b - a
+            for fx in it.fx:
+                f0, f1 = fx.start, span if fx.end is None else fx.end
+                if any(f0 < x - a < f1 for x in (lo, hi)):
+                    raise ValueError(
+                        f"a camera starts or ends in the middle of a focus transition on shot {it.shot}; "
+                        "start or end the camera at the focus edge or at the cut"
+                    )
+
+            def carried(
+                t0: Fraction, t1: Fraction, it: Piece = it, a: Fraction = a, span: Fraction = span
+            ) -> tuple[effects.Applied, ...]:
+                # the focus halves lying in [t0, t1) of the edit, shifted into that piece's own time
+                kept: list[effects.Applied] = []
+                for fx in it.fx:
+                    f0, f1 = a + fx.start, a + (span if fx.end is None else fx.end)
+                    if f0 >= t0 and f1 <= t1:
+                        kept.append(dataclasses.replace(fx, start=f0 - t0, end=None if fx.end is None else f1 - t0))
+                return tuple(kept)
+
             if lo > a:
-                placed.append(dataclasses.replace(it, end=at(lo), fx=()))  # before the camera: the shot as it was
+                placed.append(dataclasses.replace(it, end=at(lo), fx=carried(a, lo)))  # before the camera
             inside = dataclasses.replace(it, start=at(lo), end=at(hi))
             params = camera.slice_params(cam.params, whole, lo - cam.start, hi - cam.start)
             placed.append(
-                dataclasses.replace(inside, fx=(*it.fx, effects.Applied(camera.NAME, params, cam.seed, Fraction(0))))
+                dataclasses.replace(
+                    inside, fx=(*carried(lo, hi), effects.Applied(camera.NAME, params, cam.seed, Fraction(0)))
+                )
             )
             if hi < b:
-                placed.append(dataclasses.replace(it, start=at(hi), fx=()))
+                placed.append(dataclasses.replace(it, start=at(hi), fx=carried(hi, b)))
         out = placed
     return tuple(out), rest
 

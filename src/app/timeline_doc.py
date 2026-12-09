@@ -13,7 +13,7 @@ which two shots share a moment; gaps are allowed (the renderer will fill them, s
 
 Filters (picture and sound effects: VHS damage, a focus pull, later the look, grain and enhancement) are items on the same timeline, in
 `filters`: a `kind` (an effect of strata-python's `effects`), the `lane` it sits on, where it starts (`at`) and how long it lasts
-(`length`), its `params` and `seed`. Unlike shots they may overlap freely: nothing excludes anything, and where one should not apply
+(`length`), its `params` and `seed`. Unlike shots they may overlap freely: nothing excludes anything (but two cameras, since a picture has one window at a time), and where one should not apply
 the person leaves it out of that stretch. A filter may be *attached* to a shot (`attach`: the shot and the filter's `offset` from the
 shot's start): it then moves with the shot and goes when the shot does, while a free filter stays at its own time. A trim of a shot's
 start moves its `at`, and its attached filters with it. The document keeps `params` as the person set them (`timelines.py` checks them

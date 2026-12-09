@@ -435,14 +435,26 @@ def test_focus_filters_meeting_at_a_cut_go_on_the_pieces_either_side():
     assert [(f.params["side"], f.start, f.end) for f in c.fx] == [("in", 0, None)]
 
 
-def test_a_focus_pair_at_a_cut_inside_a_camera_keeps_the_camera_on_both_pieces():
+def test_a_focus_pair_at_a_cut_inside_a_camera_keeps_both_halves_and_the_camera_on_both_pieces():
     items = (_piece("a", 4), _piece("b", 3))
-    placed, rest = timeline_render._cameras(items, (_camera("2", "6"),))  # pyright: ignore[reportPrivateUsage]
-    placed, rest = timeline_render._focus_pairs(placed, (*rest, _focus("out", "2", "4"), _focus("in", "4", "6")))  # pyright: ignore[reportPrivateUsage]
+    paired, rest = timeline_render._focus_pairs(
+        items, (_camera("2", "6"), _focus("out", "2", "4"), _focus("in", "4", "6"))
+    )  # pyright: ignore[reportPrivateUsage]
+    placed, rest = timeline_render._cameras(paired, rest)  # pyright: ignore[reportPrivateUsage]
+    assert rest == ()
     _, a, b, _ = placed  # the camera splits both shots where it starts and ends
     assert isinstance(a, timeline_render.Piece) and isinstance(b, timeline_render.Piece)  # noqa: PT018
-    assert [f.effect for f in a.fx] == ["camera", "focus"]
-    assert [f.effect for f in b.fx] == ["camera", "focus"]
+    assert [(f.effect, f.start, f.end) for f in a.fx] == [("focus", 0, None), ("camera", 0, None)]
+    assert [(f.effect, f.start, f.end) for f in b.fx] == [("focus", 0, 2), ("camera", 0, None)]
+
+
+def test_a_camera_edge_inside_a_focus_breath_is_refused_not_shortened():
+    items = (_piece("a", 4), _piece("b", 3))
+    paired, rest = timeline_render._focus_pairs(
+        items, (_camera("3", "5"), _focus("out", "2", "4"), _focus("in", "4", "6"))
+    )  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(ValueError, match="middle of a focus transition"):
+        timeline_render._cameras(paired, rest)  # pyright: ignore[reportPrivateUsage]
 
 
 def test_a_focus_filter_with_no_partner_across_the_cut_stays_on_the_whole_edit():
