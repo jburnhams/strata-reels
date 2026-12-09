@@ -94,6 +94,11 @@ class ProjectSource(Base):
     source_id: Mapped[int] = mapped_column(ForeignKey("sources.id"), primary_key=True, index=True)
     position: Mapped[int] = mapped_column(Integer)
     added: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
+    # This source's look in this project (`looks`, `projects.set_source_look`): a look id and how much of it, laid on each of its
+    # cuts after the shot's colour fix and before the project's own look. Per project and source (Jonathan, 2026-12-09): the same
+    # tape can be graded differently in two projects, so it is here and not on the tape. None for none.
+    look: Mapped[str | None] = mapped_column(String(100), default=None)
+    look_strength: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")
 
 
 # The job queue's table (strata_python.tasks.queue): part of these models, so the app's migrations create it, and in the

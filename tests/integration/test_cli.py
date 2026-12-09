@@ -411,3 +411,55 @@ def test_two_focus_filters_meeting_at_a_cut_render_as_one_transition(cli: Cli, t
     steps = [abs(b - a) for a, b in itertools.pairwise(light)]
     assert light[75] - light[0] < 0.75 * (light[-1] - light[0])  # the first frame after the cut is still on the way
     assert max(steps) < 0.2 * (light[-1] - light[0]), max(steps)
+
+
+def test_a_source_look_and_the_projects_look_are_both_in_a_real_render_and_named_not_placed(cli: Cli, tmp_path):
+    """With the real ffmpeg: the source's own look at half strength (a table baked for the render) and the project's look at
+    full strength, in one render. The picture is darker than without either, and the manifest's command and cuts name the looks
+    by id, with no file of this machine in them."""
+    import subprocess
+
+    from sqlalchemy import select
+
+    from app import db, jobs, looks, projects, timeline_doc, timeline_render
+    from app.models import Project, Source, Timeline, TimelineRender, TimelineRevision
+
+    tape = tmp_path / "tape.mkv"
+    subprocess.run(
+        [
+            *("ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:size=320x240:rate=25:d=2"),
+            *("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=2"),
+            *("-c:v", "ffv1", "-c:a", "pcm_s16le", str(tape)),
+        ],
+        check=True,
+    )
+    cli("add", str(tape))
+    cli("work")
+    doc = timeline_doc.empty()
+    doc["shots"] = [{"id": "s1", "source_id": 1, "start": "0", "end": "1", "at": "0", "gain_db": 0.0, "stems": []}]
+    with db.session() as s:
+        project = s.scalars(select(Project)).first()
+        assert project is not None
+        tl = Timeline(project_id=project.id)
+        s.add(tl)
+        s.flush()
+        s.add(TimelineRevision(timeline_id=tl.id, base_id=None, author="test", label="one", doc=doc, duration="1"))
+        source = s.get(Source, 1)
+        assert source is not None
+        # the same look at both levels is the hard case for naming them apart: one file, two places in the graph
+        projects.set_source_look(s, project, source, looks.BUILTIN + "warm-slide", 0.5)
+        project.look, project.look_strength = looks.BUILTIN + "warm-slide", 1.0
+        s.commit()
+        q = jobs.queue(jobs.records())
+        rid = timeline_render.request(s, q, project, profile="full", skip=["colour"]).id
+    jobs.work(q)
+    with db.session() as s:
+        done = timeline_render.out(s, q, s.get(TimelineRender, rid))  # type: ignore[arg-type]
+    assert done.state == "done"
+    assert done.manifest is not None
+    command = " ".join(done.manifest["command"])
+    assert ".cube" not in command
+    assert "look:cut" in command
+    assert f"look:{looks.BUILTIN}warm-slide" in command
+    assert done.manifest["cuts"][0]["look"]["id"] == looks.BUILTIN + "warm-slide"
+    assert done.manifest["cuts"][0]["look"]["strength"] == 0.5

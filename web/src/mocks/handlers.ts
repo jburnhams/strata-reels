@@ -310,6 +310,7 @@ const projectOut = (p: MockProject) => ({
   look_strength: p.lookStrength ?? 1,
   neutralise: p.neutralise ?? true,
   members: p.sourceIds.flatMap(id => sourceOf(id) ?? []),
+  source_looks: [] as { source_id: number; look: string; look_strength: number }[],
 })
 const reelOf = (id: unknown) => mock.reels.find(r => r.id === Number(id))
 const noReel = (id: unknown) => notFound(`there is no reel ${String(id)}`)
