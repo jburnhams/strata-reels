@@ -1647,6 +1647,75 @@
     "title": "LeaveIn",
     "type": "object"
    },
+   "LightOut": {
+    "description": "What a picture says about the light it was taken in (strata-models' `colour-estimate`, classical numbers, not yet measured on footage\nfrom several cameras): its colour, how light and contrasty, and plain words for them.",
+    "properties": {
+     "cct": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "colour temperature in kelvin, none where the light is far from a black body",
+      "title": "Cct"
+     },
+     "clipped": {
+      "description": "the share of the lit picture that is clipped",
+      "title": "Clipped",
+      "type": "number"
+     },
+     "confidence": {
+      "description": "0 to 1: lower where one hue fills the picture or few pixels speak of the light",
+      "title": "Confidence",
+      "type": "number"
+     },
+     "crushed": {
+      "description": "the share that is crushed to black",
+      "title": "Crushed",
+      "type": "number"
+     },
+     "exposure": {
+      "description": "low-key, normal or high-key",
+      "title": "Exposure",
+      "type": "string"
+     },
+     "mean_luma": {
+      "title": "Mean Luma",
+      "type": "number"
+     },
+     "spread": {
+      "description": "the lightness range between the 5th and 95th percentile",
+      "title": "Spread",
+      "type": "number"
+     },
+     "tint": {
+      "description": "green (positive) to magenta (negative)",
+      "title": "Tint",
+      "type": "number"
+     },
+     "warmth": {
+      "description": "warm, neutral, cool or unknown",
+      "title": "Warmth",
+      "type": "string"
+     }
+    },
+    "required": [
+     "cct",
+     "tint",
+     "mean_luma",
+     "spread",
+     "clipped",
+     "crushed",
+     "warmth",
+     "exposure",
+     "confidence"
+    ],
+    "title": "LightOut",
+    "type": "object"
+   },
    "LookIn": {
     "additionalProperties": false,
     "properties": {
@@ -3830,6 +3899,17 @@
       "title": "Left",
       "type": "boolean"
      },
+     "light": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/LightOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "the light it was taken in; none for a black shot or an older result"
+     },
      "start": {
       "description": "seconds on the tape",
       "title": "Start",
@@ -3847,6 +3927,7 @@
      "end",
      "grade",
      "frames",
+     "light",
      "left"
     ],
     "title": "ShotColour",

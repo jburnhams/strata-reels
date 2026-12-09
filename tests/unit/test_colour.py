@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import pytest
 from fastapi.testclient import TestClient
-from probes import TAPE, answer
+from probes import STILL, TAPE, answer
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
@@ -221,3 +221,65 @@ def test_a_tape_with_no_grades_lists_none(client: TestClient, engine, tmp_path):
         src, _ = sources.add(s, str(f), probe=answer(TAPE))
         sid = src.id
     assert client.get(f"/api/sources/{sid}/colour").json() == []
+
+
+def test_each_shot_keeps_the_light_strata_models_read_and_the_route_shows_it(
+    client: TestClient, engine, tmp_path, tape_models
+):
+    sid = analysed(engine, tmp_path)
+    got = client.get(f"/api/sources/{sid}/colour").json()
+    assert [x["light"]["warmth"] for x in got] == ["warm", "neutral", "cool"]  # each shot has its own
+    assert got[0]["light"]["cct"] == 4200
+    assert set(got[0]["light"]) >= {"tint", "mean_luma", "exposure", "confidence"}
+    with Session(engine) as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        r = colour.current(s, src)
+        assert r is not None
+        r.payload["shots"][0].pop("light")  # a result from before the light was read
+        assert colour.shots_of(s, src)[0].light is None
+
+
+def still(engine: Engine, tmp_path, name: str = "photo.png") -> int:
+    f = tmp_path / name
+    f.write_bytes(name.encode() * 1000)
+    with Session(engine, expire_on_commit=False) as s:
+        source, _ = sources.add(s, str(f), probe=answer(STILL))
+        source.sha256 = (name.encode().hex() * 64)[:64]
+        s.commit()
+        return source.id
+
+
+def test_a_still_is_graded_from_its_own_file_once_and_the_route_lists_it(
+    client: TestClient, engine, tmp_path, tape_models
+):
+    sid = still(engine, tmp_path)
+    with Session(engine) as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        assert colour.shots_of(s, src) == []  # not graded yet
+        r, new = colour.find_still(s, src)
+        again, new_again = colour.find_still(s, src)
+        assert (new, new_again, again.id) == (True, False, r.id)
+        assert r.payload["frames"] == 1
+        assert r.payload["light"]["warmth"] == "neutral"
+    jobs_asked = [j for j in tape_models.jobs if j["role"] == "colour-estimate"]
+    assert len(jobs_asked) == 1
+    assert jobs_asked[0]["params"]["shots"] == [[str(tmp_path / "photo.png")]]
+    got = client.get(f"/api/sources/{sid}/colour").json()
+    assert [(x["start_frame"], x["frames"], x["left"], x["light"]["cct"]) for x in got] == [(0, 1, False, 5700)]
+    assert client.put(f"/api/sources/{sid}/colour/0", json={"leave": True}).status_code == 404  # no shots to leave
+
+
+def test_only_a_hashed_still_is_graded_by_find_still(engine, tmp_path, tape_models):
+    sid = analysed(engine, tmp_path)
+    other = still(engine, tmp_path, "b.png")
+    with Session(engine) as s:
+        tape, photo = s.get(Source, sid), s.get(Source, other)
+        assert tape is not None
+        assert photo is not None
+        with pytest.raises(ValueError, match="not a still"):
+            colour.find_still(s, tape)
+        photo.sha256 = None
+        with pytest.raises(ValueError, match="no content hash"):
+            colour.find_still(s, photo)

@@ -1,7 +1,7 @@
 """Footage in: add a file as a source, and list them (milestone R1 step 1, docs/implementation-plan.md).
 
 A source is a video, a sound recording or a still picture (`kind_of`), told apart by what ffprobe finds in it, never by the file's
-extension. The tape pipeline is built for video: a sound runs only the stages that read sound, and a still only the hash (jobs.py).
+extension. The tape pipeline is built for video: a sound runs only the stages that read sound, and a still only the hash and its own colour (jobs.py).
 
 Adding reads the file and never writes it: the fingerprint (size and SHA-256 of both ends, seconds even for a tape of several GB) says which
 footage it is, and ffprobe says what is in it. A file whose fingerprint is already a source is that source: its path is brought up to date

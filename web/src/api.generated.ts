@@ -2171,6 +2171,55 @@ export interface components {
             /** Leave */
             leave: boolean;
         };
+        /**
+         * LightOut
+         * @description What a picture says about the light it was taken in (strata-models' `colour-estimate`, classical numbers, not yet measured on footage
+         *     from several cameras): its colour, how light and contrasty, and plain words for them.
+         */
+        LightOut: {
+            /**
+             * Cct
+             * @description colour temperature in kelvin, none where the light is far from a black body
+             */
+            cct: number | null;
+            /**
+             * Clipped
+             * @description the share of the lit picture that is clipped
+             */
+            clipped: number;
+            /**
+             * Confidence
+             * @description 0 to 1: lower where one hue fills the picture or few pixels speak of the light
+             */
+            confidence: number;
+            /**
+             * Crushed
+             * @description the share that is crushed to black
+             */
+            crushed: number;
+            /**
+             * Exposure
+             * @description low-key, normal or high-key
+             */
+            exposure: string;
+            /** Mean Luma */
+            mean_luma: number;
+            /**
+             * Spread
+             * @description the lightness range between the 5th and 95th percentile
+             */
+            spread: number;
+            /**
+             * Tint
+             * @description green (positive) to magenta (negative)
+             */
+            tint: number;
+            /**
+             * Warmth
+             * @description warm, neutral, cool or unknown
+             */
+            warmth: string;
+        };
         /** LookIn */
         LookIn: {
             /** Look */
@@ -3036,6 +3085,8 @@ export interface components {
              * @description the person left this shot as it was: the render applies no fix to it
              */
             left: boolean;
+            /** @description the light it was taken in; none for a black shot or an older result */
+            light: components["schemas"]["LightOut"] | null;
             /**
              * Start
              * @description seconds on the tape

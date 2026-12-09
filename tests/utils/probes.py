@@ -89,7 +89,10 @@ def COLOUR(params):
     """One grade per shot, different for each of SHOTS' three (by the shot its first frame is in), so a test can tell which shot's grade a cut got."""
     out = []
     for paths in params["shots"]:
-        n = (0 if _frame(paths[0]) < 100 else 1 if _frame(paths[0]) < 250 else 2) if paths else 0
+        try:
+            n = (0 if _frame(paths[0]) < 100 else 1 if _frame(paths[0]) < 250 else 2) if paths else 0
+        except ValueError:  # a still picture's own file, named for itself, not a frame number
+            n = 1
         out.append(
             {
                 "grade": {
@@ -100,6 +103,17 @@ def COLOUR(params):
                 },
                 "frames": len(paths),
                 "dominant": 0.1,
+                "light": {
+                    "cct": 4200 + 1500 * n,
+                    "tint": 0.01,
+                    "mean_luma": 0.4,
+                    "spread": 0.6,
+                    "clipped": 0.0,
+                    "crushed": 0.02,
+                    "warmth": ("warm", "neutral", "cool")[n],
+                    "exposure": "normal",
+                    "confidence": 0.9,
+                },
             }
         )
     return {"shots": out, "version": 1}
