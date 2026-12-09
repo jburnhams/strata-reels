@@ -381,8 +381,15 @@ def match_set(
     results.release(db)
     answer: dict[str, Any] = sm.run(SET_MATCH_ROLE, params, shots.APP, priority="high")
     raw_members: list[dict[str, Any]] = list(answer.get("members") or [])
-    if len(raw_members) != len(req_members):
-        raise sm.JobFailed(f"strata-models matched {len(raw_members)} of {len(req_members)} sources")
+    returned_ids = [int(item["id"]) for item in raw_members if "id" in item]
+    if (
+        len(raw_members) != len(req_members)
+        or len(returned_ids) != len(req_members)
+        or set(returned_ids) != set(frames_by_id)
+    ):
+        raise sm.JobFailed(
+            f"strata-models returned unexpected member ids ({returned_ids!r} != {sorted(frames_by_id)!r})"
+        )
 
     out_members: list[MatchedMemberOut] = []
     colours: dict[int, Lab] = {}

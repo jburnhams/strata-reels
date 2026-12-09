@@ -228,9 +228,9 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
                 variant="outline"
                 phase={runMatch.phase}
                 error={runMatch.error}
-                disabled={pickedIds.length === 0}
+                disabled={pickedWithPic.length === 0}
                 labels={{ idle: 'Match set', pending: 'Matching…', done: 'Matched' }}
-                onPress={() => void runMatch.run(pickedIds)}
+                onPress={() => void runMatch.run(pickedWithPic)}
               />
             </div>
           </div>
