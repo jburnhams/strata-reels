@@ -28,7 +28,7 @@ function Probe({ shots, enabled = true }: { shots: DocShot[]; enabled?: boolean 
 }
 
 describe('The picture under a filter', () => {
-  it('is a keyframe of the shot with the tape size, read once the shot is known', async () => {
+  it('is a keyframe URL with a size, read once the shot is known', async () => {
     renderWithStrata(<Probe shots={[shot]} />)
     await waitFor(() => expect(screen.getByText(/^\d+x\d+ .*thumbnails/)).toBeInTheDocument())
   })

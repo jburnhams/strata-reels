@@ -9,7 +9,7 @@
 // any length uses `single` with the windows named by order, and the preview is left out.
 //
 // Everything else the filter has (the way it moves between points, handheld) is the generic form's, drawn below this editor.
-// With no picture to show (the tape has no keyframes yet) the windows are drawn on a plain frame of the tape's own shape, so the path can
+// With no picture to show (the tape has no keyframes yet) the windows are drawn on a plain 16:9 frame (the render's shape; the tape's own size is only known with a keyframe), so the path can
 // still be set; the picture is only what makes it easy to place.
 import { useMemo } from 'react'
 import { Button, type EditableRegion, EmptyState, Field, NativeSelect, NumberField, RegionEditor } from 'strata-react'

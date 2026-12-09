@@ -55,19 +55,24 @@ export function waypointOf(box: Box, base: Pick<Waypoint, 't' | 'ease'>, src: re
   }
 }
 
-/** Where a waypoint added by drawing goes in time: halfway through the last stretch (after the last waypoint if there is room, else between
- *  the last two), so it never lands on top of another. */
+/** Where a waypoint added by drawing goes in time: halfway through the widest gap between the existing times (and the ends 0 and 1),
+ *  so it lands on top of another only when there is no room at all. */
 export function newTime(path: readonly Waypoint[]): number {
   if (path.length === 0) return 0
-  const last = path[path.length - 1]
-  if (last.t < 1) return (last.t + 1) / 2
-  const before = path.length > 1 ? path[path.length - 2].t : 0
-  return (before + 1) / 2
+  const ts = [0, ...path.map(w => w.t), 1].sort((x, y) => x - y)
+  let best = 0
+  for (let i = 1; i < ts.length; i++) if (ts[i] - ts[i - 1] > ts[best + 1] - ts[best]) best = i - 1
+  return (ts[best] + ts[best + 1]) / 2
 }
 
-/** The path with one waypoint's time changed, kept in order. */
-export const retime = (path: readonly Waypoint[], i: number, t: number): Waypoint[] =>
-  path.map((w, k) => (k === i ? { ...w, t: clamp(t, 0, 1) } : w)).sort((a, b) => a.t - b.t)
+/** The path with one waypoint's time changed, kept in order and kept off its neighbours' times (so no two points share a time). */
+export const retime = (path: readonly Waypoint[], i: number, t: number): Waypoint[] => {
+  const others = path.filter((_, k) => k !== i).map(w => w.t)
+  const step = t >= 0.5 ? -0.005 : 0.005
+  let at = clamp(t, 0, 1)
+  while (others.some(o => Math.abs(o - at) < 0.0025)) at += step
+  return path.map((w, k) => (k === i ? { ...w, t: at } : w)).sort((x, y) => x.t - y.t)
+}
 
 /** A slow push in: the whole frame, then a window a quarter smaller on its centre. Where someone starts who has drawn nothing yet. */
 export const slowPush = (): Waypoint[] => [

@@ -54,4 +54,15 @@ describe('camera path list', () => {
     const p = retime(slowPush(), 0, 0.8)
     expect(p.map(w => w.t)).toEqual([0.8, 1])
   })
+  it('retiming never lands on a neighbour', () => {
+    const p = retime(slowPush(), 0, 1)
+    expect(new Set(p.map(w => w.t)).size).toBe(2)
+    const q = retime(slowPush(), 1, 0)
+    expect(new Set(q.map(w => w.t)).size).toBe(2)
+  })
+  it('puts a new waypoint in the widest gap, never on a duplicate pair', () => {
+    const at = (t: number) => ({ t, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' as const })
+    expect(newTime([at(0), at(0.2), at(1)])).toBe(0.6)
+    expect(newTime([at(0), at(1), at(1)])).toBe(0.5)
+  })
 })

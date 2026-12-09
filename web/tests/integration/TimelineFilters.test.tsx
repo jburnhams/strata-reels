@@ -99,7 +99,7 @@ describe('Filters on the timeline', { timeout: 20_000 }, () => {
     await waitFor(() => expect(doc().filters[0]?.params).toEqual({ static_mono: false }))
   })
 
-  it('draws the camera path editor: starts a slow push, saves a time and an ease as one edit, and removes a point', async () => {
+  it('draws the camera path editor: starts a slow push, saves an ease, and removes a point', async () => {
     const { user } = await withScene()
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Filter to add' }), 'camera')
     await user.click(await screen.findByRole('button', { name: 'Add filter' }))
