@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Timeline render: two focus filters meeting at a cut blend (branch `claude/timeline-focus-blend`).** The renderer blends a focus pull across a cut only when its halves are the cuts' own effects; on the whole edit they blurred and cut hard.
+- `src/app/timeline_render.py`: `_focus_pairs` moves such a pair to the two pieces either side (`Piece.fx`, in the key only when there is one, given to `render.Cut`); everything else stays on the output. A half is confined to its piece, so a short piece, or a colour fix splitting the shot, shortens the breath.
+- `tests/unit/test_timeline_render.py`, `tests/integration/test_cli.py` (real ffmpeg: no frame jumps at the cut); `docs/overview.md` §6d.
+
 **Timeline render and preview: one pipeline, two settings (branch `claude/timeline-render`).** Jonathan: render and preview should both use the full modular pipeline, the preview with quicker settings and lower resolution, skipping some steps entirely. strata-python's `render.Gap` (black and silence between cuts, PR #165) lets the file's time be the timeline's.
 - `src/app/timeline_render.py` **new**: `Profile` (`FULL`, `PREVIEW`), the named steps (`colour`, `look`, `effects`, `stems`), `plan` (the newest revision, or a window of it, into pieces, gaps and effects in the file's time), `output_of`, `key_of`, `request` (finds a finished or queued render of the same key), `make` and the `timeline-render` job, with the manifest recording the profile, skipped steps, window and origin.
 - The preview's encode uses `render.Output(encoder="auto", bitrate="2M")` (strata-python's `hwenc`: VideoToolbox on macOS, NVENC on Windows when a test encode works, else x264; Jonathan: same as strata-360); the full render stays software. `STRATA_ENCODER=software` forces it off.

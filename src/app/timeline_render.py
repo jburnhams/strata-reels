@@ -10,6 +10,11 @@
 - **A window.** `start`/`end` (timeline seconds) render only that stretch: shots are cut to it, filters are clipped and moved to
   it, so a short real render shows a filter at work without rendering the project. A filter that is only partly inside the window
   runs over the part that is, so it is a close look, not a bit-exact slice of the full render.
+- **Two focus filters meeting at a cut are a transition.** `strata_python.render` blends a focus pull across a cut only when
+  the two halves are effects of the cuts themselves, so a `focus` filter that ends where a piece does and one with side `in`
+  that starts where the next piece does (no gap between) go on those two pieces (`_focus_pairs`); every other filter is on
+  the whole edit. Each half is then confined to its one piece: a breath longer than the piece is shortened, and a colour fix
+  that splits a shot shortens it to the last (or first) part.
 - **The file's time is the timeline's.** A gap between shots is black and silence (`render.Gap`), so a filter placed at 12 s on the
   timeline is at 12 s in the file. The render begins at its first shot (the render needs picture to take its size from): a timeline
   that starts with a gap, or a window that does, is shifted by that much, and the manifest says by how much (`origin`).
@@ -24,7 +29,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from fractions import Fraction
 from typing import Any
 
@@ -93,6 +98,7 @@ class Piece:
     stem_key: str = (
         ""  # the stems' combined cache key: new files under the same names (a corrected speaker) change the render
     )
+    fx: tuple[effects.Applied, ...] = ()  # its half of a focus transition, in its own time (not `effects`: the module)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -165,7 +171,8 @@ def plan(
     if origin is None:
         raise ValueError("there is nothing on the timeline in that stretch to render")
     total = cursor - origin
-    return Plan(tuple(items), _effects(doc, prof, origin, total), origin, total)
+    placed, rest = _focus_pairs(items, _effects(doc, prof, origin, total))
+    return Plan(placed, rest, origin, total)
 
 
 def _effects(doc: dict[str, Any], prof: Profile, origin: Fraction, total: Fraction) -> tuple[effects.Applied, ...]:
@@ -181,6 +188,54 @@ def _effects(doc: dict[str, Any], prof: Profile, origin: Fraction, total: Fracti
             continue
         out.append(effects.Applied(f["kind"], f.get("params") or {}, int(f.get("seed") or 0), a, b))
     return tuple(out)
+
+
+#: How near a filter's edge must be to a cut to be at it: half a frame at 25 fps.
+_AT_A_CUT = Fraction(1, 50)
+
+
+def _focus_pairs(
+    items: Sequence[Piece | Fraction], filters: tuple[effects.Applied, ...]
+) -> tuple[tuple[Piece | Fraction, ...], tuple[effects.Applied, ...]]:
+    """Move each pair of focus filters that meet at a cut onto the two pieces either side of it, where the renderer
+    blends them: the one leaving runs to the end of the piece before (`end` None), the one arriving from the start of
+    the piece after. Returns the items and the filters left for the whole edit. A half with no partner stays where it is."""
+    out = list(items)
+    left = list(filters)
+    cursor = Fraction(0)
+    for i in range(len(out) - 1):
+        before, after = out[i], out[i + 1]  # read now: the piece may carry the half that arrived at the last cut
+        if isinstance(before, Fraction):
+            cursor += before
+            continue
+        start, cut = cursor, cursor + before.end - before.start
+        cursor = cut
+        if isinstance(after, Fraction):
+            continue
+        leaving = _focus(left, "out", lambda f, c=cut: f.end is not None and abs(f.end - c) <= _AT_A_CUT)
+        arriving = _focus(left, "in", lambda f, c=cut: abs(f.start - c) <= _AT_A_CUT)
+        if leaving is None or arriving is None:
+            continue
+        length = after.end - after.start
+        head = length if arriving.end is None else arriving.end - cut
+        tail = dataclasses.replace(leaving, start=max(Fraction(0), leaving.start - start), end=None)
+        out[i] = dataclasses.replace(before, fx=(*before.fx, tail))
+        out[i + 1] = dataclasses.replace(
+            after,
+            fx=(dataclasses.replace(arriving, start=Fraction(0), end=None if head >= length - _AT_A_CUT else head),),
+        )
+        left.remove(leaving)
+        left.remove(arriving)
+    return tuple(out), tuple(left)
+
+
+def _focus(
+    filters: Sequence[effects.Applied], side: str, there: Callable[[effects.Applied], bool]
+) -> effects.Applied | None:
+    return next(
+        (f for f in filters if f.effect == "focus" and f.params["side"] == side and f.params["blend"] and there(f)),
+        None,
+    )
 
 
 def output_of(db: Session, project: Project, prof: Profile, p: Plan) -> render.Output:
@@ -209,17 +264,18 @@ def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render
         if source is None or source.sha256 is None:
             raise ValueError(f"a shot's tape (source {it.source_id}) is not hashed yet: render it after the hash step")
         shas[str(source.id)] = source.sha256
-        body.append(
-            [
-                it.source_id,
-                mediatime.text(it.start),
-                mediatime.text(it.end),
-                it.gain_db,
-                None if it.grade is None else it.grade.to_json(),
-                [[n, g, m] for n, _, g, m in it.stems],
-                it.stem_key,
-            ]
-        )
+        entry: list[Any] = [
+            it.source_id,
+            mediatime.text(it.start),
+            mediatime.text(it.end),
+            it.gain_db,
+            None if it.grade is None else it.grade.to_json(),
+            [[n, g, m] for n, _, g, m in it.stems],
+            it.stem_key,
+        ]
+        if it.fx:  # only where there are some: a key without them is unchanged
+            entry.append([e.to_json() for e in it.fx])
+        body.append(entry)
     out = dataclasses.replace(output, look=None).to_json()
     look = renders._look_key(output, project)  # pyright: ignore[reportPrivateUsage]
     data = {"items": body, "sources": shas, "recipe": render.RECIPE, "output": out, "look": look}
@@ -422,7 +478,12 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
             stem_labels[path] = f"stem:{src.id}:{name}"
         cuts.append(
             render.Cut(
-                src.path, mediatime.Span.of(it.start, it.end), gain_db=it.gain_db, audio_stems=audio, grade=it.grade
+                src.path,
+                mediatime.Span.of(it.start, it.end),
+                gain_db=it.gain_db,
+                audio_stems=audio,
+                grade=it.grade,
+                effects=it.fx,
             )
         )
     total = float(p.length)

@@ -350,3 +350,64 @@ def test_the_timeline_renders_with_a_gap_and_a_preview_is_a_smaller_window_of_it
     ).stdout  # fmt: skip
     numbers = [round((float(x.split("=")[1]) - 16) / 2) for x in stats.splitlines() if "YAVG" in x]
     assert numbers == [*range(25), *([0] * 10), *range(50, 75)]  # black is 16: frame "0"
+
+
+def test_two_focus_filters_meeting_at_a_cut_render_as_one_transition(cli: Cli, tmp_path):
+    """With the real ffmpeg: two shots of two different colours side by side on the timeline. Plain, the picture jumps
+    at the cut; with a focus filter ending there and one starting there it turns from one colour to the other over the
+    frames either side, and no frame jumps."""
+    import itertools
+    import subprocess
+
+    from sqlalchemy import select
+
+    from app import db, jobs, timeline_doc, timeline_render
+    from app.models import Project, Timeline, TimelineRender, TimelineRevision
+
+    tape = tmp_path / "tape.mkv"
+    subprocess.run(
+        [
+            *("ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:size=320x240:rate=25:d=6"),
+            *("-vf", "geq=lum='if(lt(N,75),60,180)':cb='if(lt(N,75),90,170)':cr='if(lt(N,75),170,100)'"),
+            *("-c:v", "ffv1", str(tape)),
+        ],
+        check=True,
+    )
+    cli("add", str(tape))
+    cli("work")
+    doc = timeline_doc.empty()
+    doc["shots"] = [
+        {"id": "s1", "source_id": 1, "start": "0", "end": "3", "at": "0", "gain_db": 0.0, "stems": []},
+        {"id": "s2", "source_id": 1, "start": "3", "end": "6", "at": "3", "gain_db": 0.0, "stems": []},
+    ]
+    doc["filters"] = [
+        {"id": "f1", "kind": "focus", "at": "1", "length": "2", "lane": 0, "seed": 0, "params": {"side": "out"}},
+        {"id": "f2", "kind": "focus", "at": "3", "length": "3", "lane": 0, "seed": 0, "params": {"side": "in"}},
+    ]
+    with db.session() as s:
+        project = s.scalars(select(Project)).first()
+        assert project is not None
+        tl = Timeline(project_id=project.id)
+        s.add(tl)
+        s.flush()
+        s.add(TimelineRevision(timeline_id=tl.id, base_id=None, author="test", label="pair", doc=doc, duration="6"))
+        s.commit()
+        q = jobs.queue(jobs.records())
+        asked = timeline_render.request(s, q, project, profile="full", skip=["colour"]).id
+    jobs.work(q)
+    with db.session() as s:
+        made = timeline_render.out(s, q, s.get(TimelineRender, asked))  # type: ignore[arg-type]
+    assert made.state == "done", made.error
+    assert made.manifest is not None
+    assert [c["effects"][0]["effect"] for c in made.manifest["cuts"]] == ["focus", "focus"]
+    key = made.manifest["app"]["key"]
+    path = os.path.join(settings.SETTINGS.home(), "timeline-renders", key, "timeline.mp4")
+    stats = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", path, "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+         "-f", "null", "-"],
+        check=True, capture_output=True, text=True,
+    ).stdout  # fmt: skip
+    light = [float(x.split("=")[1]) for x in stats.splitlines() if "YAVG" in x]
+    steps = [abs(b - a) for a, b in itertools.pairwise(light)]
+    assert light[75] - light[0] < 0.75 * (light[-1] - light[0])  # the first frame after the cut is still on the way
+    assert max(steps) < 0.2 * (light[-1] - light[0]), max(steps)
