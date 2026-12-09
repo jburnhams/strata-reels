@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-09
+
+**Timeline filters as render effects: the pure mapping (branch `claude/timeline-effects-mapping`, for the timeline render to take in).** Filters have to reach `strata_python.render` in the right place: a focus pair blends only as effects on the two cuts, not on the joined output.
+- `src/app/timeline_effects.py` **new**: `plan` (each filter to a cut's effects or the output's, lane order kept, the transitions found and what did not work as placed), `window` (the cuts a preview needs so no filter is split), `cues`.
+- `tests/unit/test_timeline_effects.py`, `tests/integration/test_timeline_effects_ffmpeg.py` **new** (the second renders a focus pair and checks there is no jump at the cut).
+- `pyproject.toml`, `uv.lock`: strata-python 0.5.12 (the focus blend and the VHS transition).
+- Not done: nothing calls it yet; no route.
+
 ## 2026-12-08, evening
 
 **Timeline: CodeRabbit's findings on #67.** Fixed: a trim past the end of its tape is refused (`timelines._within_source`, 400, test); deleting a selection that holds a group and lone shots is one action, so a refusal stops the rest and shows its sentence; a restore clears the chosen shots; the Sound panel lists a stem the shot plays that the tape no longer has, so it can be taken off; the mock server answers the project it was asked about, keeps a 404 for a missing shot and expands a scene or chapter into its shots as the server does. Not done (said in `docs/overview.md` §6d): linking the playhead and the preview, measuring the width for Fit to view.
