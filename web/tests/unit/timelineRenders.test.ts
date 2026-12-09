@@ -17,7 +17,7 @@ describe('the window of a preview', () => {
 })
 
 describe('what a render is doing, in words', () => {
-  const r = { state: 'done', error: null, bytes: null, profile: 'full', skip: [] } as const
+  const r: Parameters<typeof describeTimelineRender>[0] = { state: 'done', error: null, bytes: null, profile: 'full', skip: [] }
 
   it('names the file only when its size is known, and what was left out only when something was', () => {
     expect(describeTimelineRender(r)).toBe('Rendered.')
