@@ -134,9 +134,13 @@ describe('Colour tab', () => {
     expect(await screen.findByText(/Matched \(0\.\d+ stops\)/)).toBeInTheDocument()
     expect(screen.getByText(/lower is closer/).textContent).toContain('with the look 4.2')
 
-    // Tagging commits per-source matched looks via apply-set
+    // Tagging commits per-source matched looks via apply-set (pictured sources get ref looks; picture-less has none)
+    const nonAudio = mock.projects[0]!.sourceIds.filter(id => mock.sources.find(s => s.id === id)?.kind !== 'audio')
+    const expectedLooks = Object.fromEntries(
+      nonAudio.filter((_, i) => i !== 2).map(id => [id, { look: `ref:${String(id).padStart(16, 'a')}`, strength: 1 }]),
+    )
     await user.click(await screen.findByRole('button', { name: /Tag \d+\ssources/ }))
-    await waitFor(() => expect(Object.keys(mock.projects[0]?.sourceLooks ?? {}).length).toBeGreaterThan(0))
+    await waitFor(() => expect(mock.projects[0]?.sourceLooks).toEqual(expectedLooks))
 
     // Choosing a look and changing strength clears the match; matching again includes the shared look
     await user.click(await screen.findByRole('radio', { name: /Warm slide/ }))

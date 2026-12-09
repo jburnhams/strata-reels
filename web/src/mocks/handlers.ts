@@ -506,7 +506,9 @@ export const handlers = [
       match?: number
       look?: string | null
     }
-    const ids = (body.source_ids?.length ? body.source_ids : p.sourceIds).filter((id, i) => sourceOf(id)?.kind !== 'audio' && i !== 2)
+    const nonAudio = p.sourceIds.filter(id => sourceOf(id)?.kind !== 'audio')
+    const noPicId = nonAudio[2]
+    const ids = (body.source_ids?.length ? body.source_ids : nonAudio).filter(id => sourceOf(id)?.kind !== 'audio' && id !== noPicId)
     return HttpResponse.json({
       members: ids.map((id, i) => ({
         source_id: id,
@@ -519,7 +521,7 @@ export const handlers = [
       exposure: body.exposure ?? 0.7,
       match: body.match ?? 0,
       target_luma: 0.18,
-      spread: 4.2,
+      spread: ids.length > 1 ? 4.2 : null,
     })
   }),
   http.put(at(paths.colourStudioApplySet), async ({ params, request }) => {
