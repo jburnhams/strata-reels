@@ -148,6 +148,12 @@ def test_the_studio_measures_stills_against_their_median_and_a_look_brings_them_
     warm = client.get(f"/api/projects/{pid}/colour-studio", params={"look": "builtin:black-white"}).json()
     assert warm["spread"]["shot"] == plain["spread"]["shot"]
     assert 0 < warm["spread"]["look"] < warm["spread"]["shot"]  # the look is a draft that only moves the third way
+    for way in ("shot", "fixed", "look"):
+        r = client.get(f"/api/projects/{pid}/colour-studio/{ids[0]}/{way}", params={"look": "builtin:black-white"})
+        assert r.status_code == 200
+        assert r.content.endswith(b"jpeg")
+    other = client.post("/api/projects", json={"name": "Elsewhere"}).json()["id"]
+    assert client.get(f"/api/projects/{other}/colour-studio/{ids[0]}/shot").status_code == 404  # not in that project
 
 
 def test_export_cube_at_full_and_partial_strength(client: TestClient, engine):
@@ -258,12 +264,6 @@ def test_fit_reference_registers_ref_look_and_tags_and_exports(
         ).status_code
         == 404
     )
-    for way in ("shot", "fixed", "look"):
-        r = client.get(f"/api/projects/{pid}/colour-studio/{ids[0]}/{way}", params={"look": "builtin:black-white"})
-        assert r.status_code == 200
-        assert r.content.endswith(b"jpeg")
-    other = client.post("/api/projects", json={"name": "Elsewhere"}).json()["id"]
-    assert client.get(f"/api/projects/{other}/colour-studio/{ids[0]}/shot").status_code == 404  # not in that project
 
 
 def test_a_tape_is_shown_by_its_middle_thumbnail(client: TestClient, engine, tmp_path, pictures, made):

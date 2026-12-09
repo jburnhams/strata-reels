@@ -409,8 +409,8 @@ def hide_looks(arg: str, project_look: str | None) -> str:
 
 
 def hide_cut_looks(arg: str) -> str:
-    """A command argument with the file of a cut's look named `look:cut`."""
-    return re.sub(r"file='(?!look:)[^']*'", "file='look:cut'", arg)
+    """A command argument with the file of a cut's look named `look:cut`; non-look `file=` options are untouched."""
+    return re.sub(r"lut3d=file='(?!look:)[^']*'", "lut3d=file='look:cut'", arg)
 
 
 def _shown(arg: str, sources: dict[int, Source], target: str, stem_labels: dict[str, str] | None = None) -> str:

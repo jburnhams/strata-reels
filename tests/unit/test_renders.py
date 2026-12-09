@@ -223,3 +223,15 @@ def test_reel_render_reads_source_look_and_sanitizes_manifest(engine, tmp_path, 
         projects.set_source_look(s, project, src, None, 1.0)
         s.commit()
         assert renders.key_of(s, rev) == plain_key
+
+
+def test_hide_looks_separates_cut_and_project_looks():
+    graph = (
+        "[0:v]lut3d=file='/home/ada/.reels/looks/a.cube',drawtext=file='/tmp/t.txt'[v0];"
+        "[vj]lut3d=file='/home/ada/.reels/looks/a.cube'[vout]"
+    )
+    out = renders.hide_looks(graph, "look:builtin:warm-slide")
+    assert "[0:v]lut3d=file='look:cut',drawtext=file='/tmp/t.txt'[v0]" in out
+    assert "[vj]lut3d=file='look:builtin:warm-slide'[vout]" in out
+    assert "/home/ada" not in out
+    assert "lut3d=file='look:cut'" in renders.hide_looks("[0:v]lut3d=file='/x/y.cube'[v0]", None)
