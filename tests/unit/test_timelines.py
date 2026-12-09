@@ -245,6 +245,7 @@ def test_a_preset_adds_the_picture_filter_with_its_sound_as_linked_items(
     assert [(f["kind"], f["domain"]) for f in items] == [("pause", "picture"), ("gain", "audio"), ("hiss", "audio")]
     assert items[0]["params"]["audio_mode"] == "keep" and items[0]["params"]["hiss"] == 0  # noqa: PT018 (the sound is theirs)
     assert items[1]["params"]["mute"] is True and items[0]["link"] == [items[1]["id"], items[2]["id"]]  # noqa: PT018
+    assert [f["lane"] for f in items[1:]] == [0, 1]  # the hiss stacks over the mute, whatever their ids sort as
     unknown = client.post(
         f"{base}/edit",
         json={"base": got.json()["revision"], "op": "filter_preset", "preset": "nope", "at": "0", "length": "1"},

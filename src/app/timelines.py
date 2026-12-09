@@ -326,7 +326,7 @@ def _edit_filter(doc: dict[str, Any], op: str, change: dict[str, Any]) -> tuple[
 
 def _add_preset(doc: dict[str, Any], change: dict[str, Any]) -> tuple[dict[str, Any], str]:
     """`filter_preset`: the picture filter of a preset and its sound companions, added together and linked. The picture filter takes
-    `lane` and each companion the audio lane `audio_lane` (0 by default); `params` overrides the picture filter's settings."""
+    `lane` and the companions the audio lanes from `audio_lane` (0 by default) upward, in the preset's order, so the hiss stacks over the mute; `params` overrides the picture filter's settings."""
     from . import filter_presets
 
     preset = filter_presets.get(_need(change, "preset"))
@@ -339,10 +339,10 @@ def _add_preset(doc: dict[str, Any], change: dict[str, Any]) -> tuple[dict[str, 
         doc, kind, at=at, length=length, params=params, seed=seed, lane=int(change.get("lane") or 0), shot=one,
         label=preset["label"],
     )  # fmt: skip
-    for companion, settings, label in preset["companions"]:
+    for n, (companion, settings, label) in enumerate(preset["companions"]):  # each a lane higher: the mute, then the hiss over it
         new, _ = timeline_doc.add_filter(
             new, companion, at=at, length=length, params=_check_effect(companion, settings, seed), seed=seed,
-            lane=int(change.get("audio_lane") or 0), shot=one, label=label, link=[head_id],
+            lane=int(change.get("audio_lane") or 0) + n, shot=one, label=label, link=[head_id],
         )  # fmt: skip
     return new, f"Added a {preset['label']} filter with its sound"
 
