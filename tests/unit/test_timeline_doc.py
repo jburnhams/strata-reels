@@ -300,3 +300,12 @@ def test_a_linked_move_stops_at_zero_for_the_whole_group_and_keeps_the_spacing()
     assert {x["id"]: x["at"] for x in out["filters"]} == {f: "1", g: "0"}
     out = td.move_filter(doc, f, at="4")
     assert {x["id"]: x["at"] for x in out["filters"]} == {f: "4", g: "3"}
+
+
+def test_two_cameras_may_not_overlap_but_touching_ones_and_other_filters_may():
+    doc, _, _ = with_filter()
+    one, _ = td.add_filter(doc, "camera", at="0", length="4", params={"waypoints": [{"t": 0, "zoom": 1}]})
+    with pytest.raises(ValueError, match="same moment"):
+        td.add_filter(one, "camera", at="3", length="4", params={"waypoints": [{"t": 0, "zoom": 1}]})
+    td.add_filter(one, "camera", at="4", length="2", params={"waypoints": [{"t": 0, "zoom": 1}]})
+    td.add_filter(one, "focus", at="1", length="2")

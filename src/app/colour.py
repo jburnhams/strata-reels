@@ -6,6 +6,10 @@ span with one fix, and the fix belongs to the footage, not to any project that u
 project's (`looks.py`). The frames are the shot's keyframes (`shots.keyframes`: one per `every_s` of the shot, so a long shot has several and
 a short one has one), no new pictures are made. A black shot is not asked about and has no grade.
 
+Each answer also says what the picture tells of the light it was taken in (`light`: colour temperature, tint, how light and contrasty, how much
+clipped or crushed, two plain words and a confidence), which the colour studio reads to group pictures taken under alike light. A still picture
+is one such "shot" with the file itself as its only frame (`find_still`, kept as its own kind of result, since it has no shots or keyframes).
+
 The person can say "leave this shot as it was" (an override on the tape, `LEAVE`), and the render then uses no fix for it; the stored result
 is not touched, so a re-run of the estimator never loses the person's word.
 
@@ -23,13 +27,14 @@ from strata_python import mediatime
 from strata_python.clients import models as sm
 from strata_python.contracts import ApiModel
 
-from app import derived, overrides, results, shots
+from app import derived, overrides, results, shots, sources
 from app.models import Override, Result, Source
 
 ROLE = "colour-estimate"
 VERSION = (
-    "1"  # this module's own recipe (how frames are chosen and the answer stored); the estimator's is in its provenance
+    "2"  # this module's own recipe (how frames are chosen and the answer stored); the estimator's is in its provenance
 )
+STILL = "colour-still"  # the result kind of a still picture
 LEAVE = "colour-leave"  # an override on the tape: {"at": a shot's start frame, "leave": True}: no fix for that shot
 IDENTITY = {"black": 0.0, "white": 1.0, "gain": [1.0, 1.0, 1.0], "saturation": 1.0}
 
@@ -76,6 +81,7 @@ def find_grades(db: Session, source: Source, *, job_id: int | None = None) -> tu
                 "grade": _grade(by_start.get(int(a["shot"]["start_frame"]))),
                 "frames": int(by_start.get(int(a["shot"]["start_frame"]), {}).get("frames", 0)),
                 "dominant": by_start.get(int(a["shot"]["start_frame"]), {}).get("dominant"),
+                "light": _light(by_start.get(int(a["shot"]["start_frame"]))),
             }
             for a in asked
         ]
@@ -89,6 +95,71 @@ def find_grades(db: Session, source: Source, *, job_id: int | None = None) -> tu
         parameters=params,
         payload=payload,
         job_id=job_id,
+    )
+
+
+def find_still(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Result, bool]:
+    """The grade and light of a still picture, asked of strata-models unless the same request is stored. ValueError for a source that
+    is not a still or has no content hash yet. A picture strata-models cannot read keeps the identity grade (and says so in `error`)."""
+    if sources.kind(source) != "image":
+        raise ValueError(f"{source.name} is not a still picture")
+    if source.sha256 is None:
+        raise ValueError(f"{source.name} has no content hash yet")
+    params = {"version": VERSION, "still": True}
+    now = sm.role_settings(ROLE)
+    if now is not None:
+        planned = results.Provenance(role=ROLE, model=now.model, settings_hash=now.settings_hash)
+        stored = results.find(db, results.cache_key(STILL, [source.sha256], planned, params))
+        if stored is not None:
+            return stored, False
+    path = source.path
+    results.release(db)
+    answer, served = sm.run_with_provenance(ROLE, {"shots": [[path]]}, shots.APP, priority="low")
+    each = list(answer.get("shots", []))
+    if len(each) != 1:
+        raise sm.JobFailed(f"strata-models graded {len(each)} of 1 pictures")
+    item = each[0]
+    payload = {
+        "grade": _grade(item),
+        "frames": int(item.get("frames", 0)),
+        "dominant": item.get("dominant"),
+        "light": _light(item),
+        "error": item.get("error"),
+    }
+    return results.record(
+        db,
+        source,
+        STILL,
+        results.Provenance.of(ROLE, dataclasses.asdict(served)),
+        inputs=[source.sha256],
+        parameters=params,
+        payload=payload,
+        job_id=job_id,
+    )
+
+
+def still_of(db: Session, source: Source) -> dict[str, Any] | None:
+    """A still picture's stored grade and light (this recipe's), None before the step has run or after the recipe changed."""
+    return next(
+        (r.payload for r in results.current(db, source, STILL) if r.parameters.get("version") == VERSION),
+        None,
+    )
+
+
+class LightOut(ApiModel):
+    """What a picture says about the light it was taken in (strata-models' `colour-estimate`, classical numbers, not yet measured on footage
+    from several cameras): its colour, how light and contrasty, and plain words for them."""
+
+    cct: int | None = Field(description="colour temperature in kelvin, none where the light is far from a black body")
+    tint: float = Field(description="green (positive) to magenta (negative)")
+    mean_luma: float
+    spread: float = Field(description="the lightness range between the 5th and 95th percentile")
+    clipped: float = Field(description="the share of the lit picture that is clipped")
+    crushed: float = Field(description="the share that is crushed to black")
+    warmth: str = Field(description="warm, neutral, cool or unknown")
+    exposure: str = Field(description="low-key, normal or high-key")
+    confidence: float = Field(
+        description="0 to 1: lower where one hue fills the picture or few pixels speak of the light"
     )
 
 
@@ -108,11 +179,31 @@ class ShotColour(ApiModel):
     end: float
     grade: GradeOut
     frames: int = Field(description="how many keyframes the estimate was made from")
+    light: LightOut | None = Field(
+        default=None, description="the light it was taken in; none for a black shot or an older result"
+    )
     left: bool = Field(description="the person left this shot as it was: the render applies no fix to it")
 
 
 def shots_of(db: Session, source: Source) -> list[ShotColour]:
-    """The tape's colour fixes in time order (none before the colour step has run), with the person's word on each."""
+    """The tape's colour fixes in time order (none before the colour step has run), with the person's word on each. A still
+    picture has one, spanning frame 0 to 0."""
+    if sources.kind(source) == "image":
+        still = still_of(db, source)
+        if still is None:
+            return []
+        return [
+            ShotColour(
+                start_frame=0,
+                end_frame=0,
+                start=0.0,
+                end=0.0,
+                grade=GradeOut(**still["grade"]),
+                frames=int(still["frames"]),
+                light=_as_light(still.get("light")),
+                left=False,
+            )
+        ]
     found = shots.current(db, source)
     graded = current(db, source)
     if found is None or graded is None:
@@ -127,10 +218,28 @@ def shots_of(db: Session, source: Source) -> list[ShotColour]:
             end=float(rate.time_of(int(x["end_frame"]))),
             grade=GradeOut(**x["grade"]),
             frames=int(x["frames"]),
+            light=_as_light(x.get("light")),
             left=int(x["start_frame"]) in skip,
         )
         for x in graded.payload["shots"]
     ]
+
+
+_LIGHT_FIELDS = ("cct", "tint", "mean_luma", "spread", "clipped", "crushed", "warmth", "exposure", "confidence")
+
+
+def _light(item: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The light strata-models read for a shot, as stored: its fields only, none when it gave none or one that does not read."""
+    if item is None or not isinstance(item.get("light"), dict):
+        return None
+    try:
+        return LightOut(**{k: item["light"][k] for k in _LIGHT_FIELDS}).model_dump()
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _as_light(stored: dict[str, Any] | None) -> LightOut | None:
+    return None if stored is None else LightOut(**stored)
 
 
 def _grade(item: dict[str, Any] | None) -> dict[str, Any]:
