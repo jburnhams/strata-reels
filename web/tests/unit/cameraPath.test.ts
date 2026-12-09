@@ -58,6 +58,10 @@ describe('camera path list', () => {
     const p = retime(slowPush(), 0, 1)
     expect(new Set(p.map(w => w.t)).size).toBe(2)
     const q = retime(slowPush(), 1, 0)
+    const crowded = Array.from({ length: 251 }, (_, n) => ({ t: n * 0.004, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' as const }))
+    const r = retime(crowded, 125, 1)
+    expect(Math.min(...r.map(w => w.t))).toBeGreaterThanOrEqual(0)
+    expect(Math.max(...r.map(w => w.t))).toBeLessThanOrEqual(1)
     expect(new Set(q.map(w => w.t)).size).toBe(2)
   })
   it('puts a new waypoint in the widest gap, never on a duplicate pair', () => {

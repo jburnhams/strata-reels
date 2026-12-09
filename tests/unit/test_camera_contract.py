@@ -25,8 +25,11 @@ def test_the_effect_describes_a_waypoints_setting() -> None:
 
 
 def test_the_slow_push_the_editor_starts_with_is_accepted() -> None:
+    body = re.search(r"slowPush = \(\): Waypoint\[\] => \[(.*?)\n\]", SRC, re.S)
+    assert body is not None
     push = [
-        {"t": 0, "cx": 0.5, "cy": 0.5, "zoom": 1, "ease": "inout"},
-        {"t": 1, "cx": 0.5, "cy": 0.5, "zoom": 1.33, "ease": "inout"},
+        {k: (v.strip("'") if v.startswith("'") else float(v)) for k, v in re.findall(r"(\w+): ('?[\w.]+'?)", point)}
+        for point in re.findall(r"\{([^}]*)\}", body.group(1))
     ]
+    assert len(push) == 2
     assert effects.Applied("camera", {"waypoints": push}).params["waypoints"]

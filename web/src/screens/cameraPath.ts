@@ -68,9 +68,11 @@ export function newTime(path: readonly Waypoint[]): number {
 /** The path with one waypoint's time changed, kept in order and kept off its neighbours' times (so no two points share a time). */
 export const retime = (path: readonly Waypoint[], i: number, t: number): Waypoint[] => {
   const others = path.filter((_, k) => k !== i).map(w => w.t)
-  const step = t >= 0.5 ? -0.005 : 0.005
-  let at = clamp(t, 0, 1)
-  while (others.some(o => Math.abs(o - at) < 0.0025)) at += step
+  const free = (v: number) => v >= 0 && v <= 1 && !others.some(o => Math.abs(o - v) < 0.0025)
+  const want = clamp(t, 0, 1)
+  // the nearest free time to the one asked for, searched outward both ways so it never leaves [0, 1]
+  let at = want
+  for (let k = 0; k <= 200 && !free(at); k++) at = [want + k * 0.005, want - k * 0.005].find(free) ?? at
   return path.map((w, k) => (k === i ? { ...w, t: at } : w)).sort((x, y) => x.t - y.t)
 }
 
