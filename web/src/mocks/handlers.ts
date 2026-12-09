@@ -236,7 +236,9 @@ export const paths = {
   lookSample: '/api/projects/:id/look/samples/:n',
   colourStudio: '/api/projects/:id/colour-studio',
   colourStudioApply: '/api/projects/:id/colour-studio/apply',
+  colourStudioApplySet: '/api/projects/:id/colour-studio/apply-set',
   colourStudioFitReference: '/api/projects/:id/colour-studio/fit-reference',
+  colourStudioMatchSet: '/api/projects/:id/colour-studio/match-set',
   colourStudioPicture: '/api/projects/:id/colour-studio/:source/:way',
   projectSource: '/api/projects/:id/sources/:source',
   source: '/api/sources/:id',
@@ -494,6 +496,42 @@ export const handlers = [
       shift: { L: 0.0, a: 2.1, b: -3.4 },
       scale: 1.0,
     })
+  }),
+  http.post(at(paths.colourStudioMatchSet), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const body = (await request.json()) as {
+      source_ids?: number[]
+      exposure?: number
+      match?: number
+      look?: string | null
+    }
+    const ids = (body.source_ids?.length ? body.source_ids : p.sourceIds).filter((id, i) => sourceOf(id)?.kind !== 'audio' && i !== 2)
+    return HttpResponse.json({
+      members: ids.map((id, i) => ({
+        source_id: id,
+        look_id: `ref:${String(id).padStart(16, 'a')}`,
+        stops: i === 0 ? 0.18 : -0.14,
+        shift: { L: 0, a: i === 0 ? -1.2 : 1.1, b: 0.4 },
+        scale: 1,
+      })),
+      exposure: body.exposure ?? 0.7,
+      match: body.match ?? 0,
+      target_luma: 0.18,
+      spread: 4.2,
+    })
+  }),
+  http.put(at(paths.colourStudioApplySet), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const body = (await request.json()) as { items: { source_id: number; look?: string | null; strength?: number }[] }
+    p.sourceLooks ??= {}
+    for (const it of body.items) {
+      if (!p.sourceIds.includes(it.source_id)) return notFound(`source ${it.source_id} is not in the project ${p.name}`)
+      if (it.look) p.sourceLooks[it.source_id] = { look: it.look, strength: it.strength ?? 1 }
+      else delete p.sourceLooks[it.source_id]
+    }
+    return HttpResponse.json(projectOut(p))
   }),
   http.get(at(paths.lookSamples), ({ params }) =>
     projectOf(params.id)

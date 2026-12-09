@@ -273,6 +273,88 @@ def test_fit_reference_registers_ref_look_and_tags_and_exports(
     )
 
 
+def test_match_set_and_apply_set(client: TestClient, engine, tmp_path, pictures, tape_models, fake_models):
+    from strata_python import grade
+
+    ids = []
+    with Session(engine, expire_on_commit=False) as s:
+        pid = projects.create(s, "Studio").id
+        for i, rgb in enumerate(((220, 120, 60), (60, 120, 220))):
+            f = tmp_path / f"m{i}.png"
+            f.write_bytes(bytes(rgb) + b"x" * 100)
+            src, _ = sources.add(s, str(f), probe=answer(STILL))
+            src.sha256 = f"{i + 10:02x}" * 32
+            projects.add_source(s, projects.get(s, pid), src)
+            colour.find_still(s, src)
+            ids.append(src.id)
+        s.commit()
+
+    seen: list[dict] = []
+
+    def set_match_answer(params):
+        seen.append(dict(params))
+        out_members = []
+        for idx, m in enumerate(params["members"]):
+            cube = tmp_path / f"matched-{idx}.cube"
+            grade.write_cube(
+                str(cube),
+                lambda r, g, b, k=idx: (min(1.0, r * (0.9 + 0.05 * k)), g, b),
+                size=4,
+                title=f"m{idx}",
+            )
+            out_members.append(
+                {
+                    "id": m["id"],
+                    "cube": str(cube),
+                    "stops": 0.2 if idx == 0 else -0.15,
+                    "shift": {"L": 0.0, "a": -1.5, "b": 1.2},
+                    "scale": 1.0,
+                }
+            )
+        return {
+            "members": out_members,
+            "target_luma": 0.18,
+            "exposure": params["exposure"],
+            "match": params["match"],
+            "version": 1,
+        }
+
+    fake_models.results["colour-set-match"] = set_match_answer
+
+    res = client.post(
+        f"/api/projects/{pid}/colour-studio/match-set",
+        json={"exposure": 0.7, "match": 0.5, "look": "builtin:warm-slide", "strength": 0.8},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["exposure"] == 0.7
+    assert body["match"] == 0.5
+    assert body["spread"] is not None
+    assert len(body["members"]) == 2
+    assert all(m["look_id"].startswith("ref:") for m in body["members"])
+    assert seen[0]["base_strength"] == 0.8
+    assert seen[0]["base_cube"].endswith(".cube")
+
+    items = [{"source_id": m["source_id"], "look": m["look_id"], "strength": 1.0} for m in body["members"]]
+    applied = client.put(f"/api/projects/{pid}/colour-studio/apply-set", json={"items": items})
+    assert applied.status_code == 200
+    got_looks = {x["source_id"]: x["look"] for x in applied.json()["source_looks"]}
+    assert got_looks == {m["source_id"]: m["look_id"] for m in body["members"]}
+
+    # Bad parameters and unknown source are refused cleanly without mutating anything.
+    assert client.post(f"/api/projects/{pid}/colour-studio/match-set", json={"exposure": 2.0}).status_code == 400
+    assert client.post(f"/api/projects/{pid}/colour-studio/match-set", json={"match": -0.1}).status_code == 400
+    assert client.post(f"/api/projects/{pid}/colour-studio/match-set", json={"max_shift": 0}).status_code == 400
+    assert client.post(f"/api/projects/{pid}/colour-studio/match-set", json={"source_ids": [9999]}).status_code == 404
+    assert (
+        client.put(
+            f"/api/projects/{pid}/colour-studio/apply-set",
+            json={"items": [{"source_id": 9999, "look": None, "strength": 1.0}]},
+        ).status_code
+        == 404
+    )
+
+
 def test_a_tape_is_shown_by_its_middle_thumbnail(client: TestClient, engine, tmp_path, pictures, made):
     from app import derived
 

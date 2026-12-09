@@ -1961,6 +1961,138 @@
     "title": "MarksIn",
     "type": "object"
    },
+   "MatchSetIn": {
+    "additionalProperties": false,
+    "properties": {
+     "exposure": {
+      "default": 0.7,
+      "title": "Exposure",
+      "type": "number"
+     },
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Look"
+     },
+     "match": {
+      "default": 0.0,
+      "title": "Match",
+      "type": "number"
+     },
+     "max_shift": {
+      "default": 12.0,
+      "title": "Max Shift",
+      "type": "number"
+     },
+     "source_ids": {
+      "default": [],
+      "items": {
+       "type": "integer"
+      },
+      "title": "Source Ids",
+      "type": "array"
+     },
+     "strength": {
+      "default": 1.0,
+      "title": "Strength",
+      "type": "number"
+     }
+    },
+    "title": "MatchSetIn",
+    "type": "object"
+   },
+   "MatchSetOut": {
+    "description": "Per-source matched looks for a project's chosen sources and their resulting Lab spread.",
+    "properties": {
+     "exposure": {
+      "title": "Exposure",
+      "type": "number"
+     },
+     "match": {
+      "title": "Match",
+      "type": "number"
+     },
+     "members": {
+      "items": {
+       "$ref": "#/components/schemas/MatchedMemberOut"
+      },
+      "title": "Members",
+      "type": "array"
+     },
+     "spread": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "mean Lab distance to the set's median after applying each member's matched look, none with < 2 pictures",
+      "title": "Spread"
+     },
+     "target_luma": {
+      "title": "Target Luma",
+      "type": "number"
+     }
+    },
+    "required": [
+     "members",
+     "exposure",
+     "match",
+     "target_luma",
+     "spread"
+    ],
+    "title": "MatchSetOut",
+    "type": "object"
+   },
+   "MatchedMemberOut": {
+    "description": "One member's per-source `.cube` produced by `colour-set-match` (exposure roll-off, optional MKL match, optional look).",
+    "properties": {
+     "look_id": {
+      "description": "the registered `ref:<hash>` look id for this source",
+      "title": "Look Id",
+      "type": "string"
+     },
+     "scale": {
+      "description": "shift cap scale applied by MKL matching (1.0 when the cap did not bite)",
+      "title": "Scale",
+      "type": "number"
+     },
+     "shift": {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "description": "mean Lab chroma shift (L, a, b) from optional set colour matching",
+      "title": "Shift",
+      "type": "object"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     },
+     "stops": {
+      "description": "exposure offset applied in stops (bounded to +-0.5, +0.25 for dark shots)",
+      "title": "Stops",
+      "type": "number"
+     }
+    },
+    "required": [
+     "source_id",
+     "look_id",
+     "stops",
+     "shift",
+     "scale"
+    ],
+    "title": "MatchedMemberOut",
+    "type": "object"
+   },
    "Member": {
     "description": "One track of a group, as the person sees it: a still to recognise it by, so a group that holds two people can\nbe split (the answer goes to the tracks chosen, the rest stay a group).",
     "properties": {
@@ -4954,6 +5086,23 @@
     "title": "StudioApplyIn",
     "type": "object"
    },
+   "StudioApplySetIn": {
+    "additionalProperties": false,
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/StudioTagItemIn"
+      },
+      "title": "Items",
+      "type": "array"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "StudioApplySetIn",
+    "type": "object"
+   },
    "StudioOut": {
     "description": "The project's pictures, ready to compare, and how far apart they are.",
     "properties": {
@@ -4985,6 +5134,36 @@
      "spread"
     ],
     "title": "StudioOut",
+    "type": "object"
+   },
+   "StudioTagItemIn": {
+    "additionalProperties": false,
+    "properties": {
+     "look": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Look"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     },
+     "strength": {
+      "default": 1.0,
+      "title": "Strength",
+      "type": "number"
+     }
+    },
+    "required": [
+     "source_id"
+    ],
+    "title": "StudioTagItemIn",
     "type": "object"
    },
    "Suggestion": {
@@ -6992,6 +7171,55 @@
     "summary": "Put Colour Studio Apply"
    }
   },
+  "/api/projects/{project_id}/colour-studio/apply-set": {
+   "put": {
+    "operationId": "put_colour_studio_apply_set_api_projects__project_id__colour_studio_apply_set_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StudioApplySetIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Colour Studio Apply Set"
+   }
+  },
   "/api/projects/{project_id}/colour-studio/fit-reference": {
    "post": {
     "operationId": "post_colour_studio_fit_reference_api_projects__project_id__colour_studio_fit_reference_post",
@@ -7039,6 +7267,55 @@
      }
     },
     "summary": "Post Colour Studio Fit Reference"
+   }
+  },
+  "/api/projects/{project_id}/colour-studio/match-set": {
+   "post": {
+    "operationId": "post_colour_studio_match_set_api_projects__project_id__colour_studio_match_set_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MatchSetIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MatchSetOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Colour Studio Match Set"
    }
   },
   "/api/projects/{project_id}/colour-studio/{source_id}/{way}": {

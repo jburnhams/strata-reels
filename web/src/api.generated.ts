@@ -277,6 +277,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/colour-studio/apply-set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Colour Studio Apply Set */
+        put: operations["put_colour_studio_apply_set_api_projects__project_id__colour_studio_apply_set_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/colour-studio/fit-reference": {
         parameters: {
             query?: never;
@@ -288,6 +305,23 @@ export interface paths {
         put?: never;
         /** Post Colour Studio Fit Reference */
         post: operations["post_colour_studio_fit_reference_api_projects__project_id__colour_studio_fit_reference_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio/match-set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Colour Studio Match Set */
+        post: operations["post_colour_studio_match_set_api_projects__project_id__colour_studio_match_set_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2418,6 +2452,85 @@ export interface components {
                 string
             ][];
         };
+        /** MatchSetIn */
+        MatchSetIn: {
+            /**
+             * Exposure
+             * @default 0.7
+             */
+            exposure: number;
+            /** Look */
+            look?: string | null;
+            /**
+             * Match
+             * @default 0
+             */
+            match: number;
+            /**
+             * Max Shift
+             * @default 12
+             */
+            max_shift: number;
+            /**
+             * Source Ids
+             * @default []
+             */
+            source_ids: number[];
+            /**
+             * Strength
+             * @default 1
+             */
+            strength: number;
+        };
+        /**
+         * MatchSetOut
+         * @description Per-source matched looks for a project's chosen sources and their resulting Lab spread.
+         */
+        MatchSetOut: {
+            /** Exposure */
+            exposure: number;
+            /** Match */
+            match: number;
+            /** Members */
+            members: components["schemas"]["MatchedMemberOut"][];
+            /**
+             * Spread
+             * @description mean Lab distance to the set's median after applying each member's matched look, none with < 2 pictures
+             */
+            spread: number | null;
+            /** Target Luma */
+            target_luma: number;
+        };
+        /**
+         * MatchedMemberOut
+         * @description One member's per-source `.cube` produced by `colour-set-match` (exposure roll-off, optional MKL match, optional look).
+         */
+        MatchedMemberOut: {
+            /**
+             * Look Id
+             * @description the registered `ref:<hash>` look id for this source
+             */
+            look_id: string;
+            /**
+             * Scale
+             * @description shift cap scale applied by MKL matching (1.0 when the cap did not bite)
+             */
+            scale: number;
+            /**
+             * Shift
+             * @description mean Lab chroma shift (L, a, b) from optional set colour matching
+             */
+            shift: {
+                [key: string]: number;
+            };
+            /** Source Id */
+            source_id: number;
+            /**
+             * Stops
+             * @description exposure offset applied in stops (bounded to +-0.5, +0.25 for dark shots)
+             */
+            stops: number;
+        };
         /**
          * Member
          * @description One track of a group, as the person sees it: a still to recognise it by, so a group that holds two people can
@@ -3617,6 +3730,11 @@ export interface components {
              */
             strength: number;
         };
+        /** StudioApplySetIn */
+        StudioApplySetIn: {
+            /** Items */
+            items: components["schemas"]["StudioTagItemIn"][];
+        };
         /**
          * StudioOut
          * @description The project's pictures, ready to compare, and how far apart they are.
@@ -3631,6 +3749,18 @@ export interface components {
             spread: {
                 [key: string]: number | null;
             };
+        };
+        /** StudioTagItemIn */
+        StudioTagItemIn: {
+            /** Look */
+            look?: string | null;
+            /** Source Id */
+            source_id: number;
+            /**
+             * Strength
+             * @default 1
+             */
+            strength: number;
         };
         /** Suggestion */
         Suggestion: {
@@ -4539,6 +4669,41 @@ export interface operations {
             };
         };
     };
+    put_colour_studio_apply_set_api_projects__project_id__colour_studio_apply_set_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudioApplySetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_colour_studio_fit_reference_api_projects__project_id__colour_studio_fit_reference_post: {
         parameters: {
             query?: never;
@@ -4561,6 +4726,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FitReferenceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_colour_studio_match_set_api_projects__project_id__colour_studio_match_set_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatchSetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchSetOut"];
                 };
             };
             /** @description Validation Error */
