@@ -291,3 +291,12 @@ def test_deleting_a_shot_scrubs_the_links_of_the_filters_that_stay():
     assert [x["id"] for x in after["filters"]] == [free]
     assert after["filters"][0]["link"] == []
     td.check(after)  # no dangling link, so it saves
+
+
+def test_a_linked_move_stops_at_zero_for_the_whole_group_and_keeps_the_spacing():
+    doc, _ids, f = with_filter()  # vhs at 1
+    doc, g = td.add_filter(doc, "gain", at="0", length="1", link=[f])
+    out = td.move_filter(doc, f, at="0")  # delta -1 would put the gain below 0, so neither moves
+    assert {x["id"]: x["at"] for x in out["filters"]} == {f: "1", g: "0"}
+    out = td.move_filter(doc, f, at="4")
+    assert {x["id"]: x["at"] for x in out["filters"]} == {f: "4", g: "3"}

@@ -20,8 +20,8 @@ start moves its `at`, and its attached filters with it. The document keeps `para
 against the effect); times are on the timeline, so a render maps them to the edit.
 
 A filter is a *picture* or an *audio* filter (`domain`, from its kind: `gain` and `hiss` are sound, every other kind is picture), and
-the two have lanes of their own (picture lanes sit above the video, audio lanes by the sound). Lane order is stack order: where items
-overlap, a higher lane is applied after a lower one, so reordering is moving an item to another lane. A picture filter can come with
+they share one set of lanes (any non-negative number; the screen draws picture and sound items in their own bands). Lane order is
+stack order across both: where items overlap, a higher lane is applied after a lower one, so reordering is moving an item to another lane. A picture filter can come with
 audio filters (the pause with a mute and a hiss), kept as separate items so each can be tuned, moved or removed alone; `link`
 ties such items together (a list of the other items' ids, both ways), and a *move* of one carries the items linked to it by the same
 amount, while a trim, a setting change or a delete touches only that item (a deleted item just leaves the links of the others)."""
@@ -421,8 +421,12 @@ def move_filter(
     f = _filter(out, filter_id)
     if at is not None:
         delta = _t(at) - _t(f["at"])
-        for item in _linked(out, f):  # items linked to it, however far round, keep their place relative to it
-            item["at"] = mediatime.text(max(Fraction(0), _t(item["at"]) + delta))
+        items = list(_linked(out, f))  # items linked to it, however far round, keep their place relative to it
+        delta = max(
+            delta, -min(_t(i["at"]) for i in items)
+        )  # one clamp for the group, so none passes 0 and spacing holds
+        for item in items:
+            item["at"] = mediatime.text(_t(item["at"]) + delta)
             if item.get("attach") is not None:
                 item["attach"]["offset"] = mediatime.text(_t(item["at"]) - _t(by_id(out, item["attach"]["shot"])["at"]))
     if lane is not None:
