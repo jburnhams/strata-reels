@@ -414,14 +414,17 @@ def test_skipped_groups_can_be_listed_and_reanswered(engine, tmp_path, tape_face
     one = added(engine, tmp_path, "one.mkv", "ab")
     with Session(engine) as s:
         tracked(s, one)
-        people.answer(s, one, ["1", "2"], "skip", author="person")
+        # Skip a shorter group (track 2) first, then a longer group (track 1): skipped_groups stays longest-first.
+        people.answer(s, one, ["2"], "skip", author="person")
+        people.answer(s, one, ["1"], "skip", author="person")
         s.commit()
         after_skip = people.people_of(s, one, done=False)
         assert after_skip.skipped == 2
-        assert len(after_skip.skipped_groups) == 1
-        assert set(after_skip.skipped_groups[0].tracks) == {"1", "2"}
+        assert len(after_skip.skipped_groups) == 2
+        assert after_skip.skipped_groups[0].seconds >= after_skip.skipped_groups[1].seconds
+        assert {t for g in after_skip.skipped_groups for t in g.tracks} == {"1", "2"}
 
-        # Re-answering one track removes only that track from skipped_groups; naming the rest clears it.
+        # Re-answering one track removes only that track from skipped_groups; marking the rest clears it.
         people.answer(s, one, ["1"], "name", author="person", name="Ann")
         s.commit()
         partial = people.people_of(s, one, done=False)

@@ -210,26 +210,43 @@ describe('the people on a tape', () => {
     expect(screen.queryByRole('button', { name: 'Skip the rest' })).toBeNull()
   })
 
-  it('says when the people named before cannot be read, rather than silently hiding them', async () => {
+  it('says when the people named before cannot be read and offers retry, or when nobody else is named', async () => {
     startNaming()
-    server.use(http.get('*/api/people', () => new HttpResponse(null, { status: 503 })))
-    openApp('/sources/5?view=people')
+    let fail = true
+    server.use(
+      http.get('*/api/people', () =>
+        fail ? new HttpResponse(null, { status: 503 }) : HttpResponse.json([{ id: 4, name: 'Uncle Pete', faces: 12 }]),
+      ),
+    )
+    const { user } = openApp('/sources/5?view=people')
     const asked = await group()
     expect(await within(asked).findByText('Could not load people named before.')).toBeInTheDocument()
+    fail = false
+    await user.click(within(asked).getByRole('button', { name: 'Try again' }))
+    expect(await within(asked).findByText('Nobody else is named on any tape yet.')).toBeInTheDocument()
   })
 
-  it('supports keyboard navigation in the person combobox and closes on Escape', async () => {
+  it('supports keyboard navigation in the person combobox, exposes aria-activedescendant, and selects the arrowed option', async () => {
     startNaming()
     const { user } = openApp('/sources/5?view=people')
     const asked = await group()
     const combo = await within(asked).findByRole('combobox', { name: 'Someone else' })
     await user.click(combo)
-    expect(await within(asked).findByRole('listbox', { name: 'People named before' })).toBeInTheDocument()
-    await user.keyboard('{ArrowDown}{ArrowUp}{Escape}')
+    const listbox = await within(asked).findByRole('listbox', { name: 'People named before' })
+    const opts = within(listbox).getAllByRole('option')
+    expect(combo).toHaveAttribute('aria-activedescendant', opts[0]!.id)
+    await user.keyboard('{ArrowDown}')
+    expect(combo).toHaveAttribute('aria-activedescendant', opts[1]!.id)
+    expect(opts[1]).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{ArrowUp}')
+    expect(combo).toHaveAttribute('aria-activedescendant', opts[0]!.id)
+    await user.keyboard('{Escape}')
     expect(within(asked).queryByRole('listbox')).toBeNull()
-    await user.type(combo, 'El')
-    expect(await within(asked).findByRole('listbox', { name: 'People named before' })).toBeInTheDocument()
-    await user.keyboard('{Enter}')
+    await user.clear(combo)
+    await user.type(combo, 'a')
+    await user.clear(combo)
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(combo).toHaveValue('Tom')
     expect(within(asked).getByRole('button', { name: 'Add to' })).toBeInTheDocument()
   })
 

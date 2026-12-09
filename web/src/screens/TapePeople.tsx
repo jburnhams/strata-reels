@@ -22,7 +22,7 @@
 // - The people named on the tape are listed under it, longest on screen first, each with a face to recognise them by.
 import { useQueryClient } from '@tanstack/react-query'
 import { Play, RotateCw } from 'lucide-react'
-import { type FormEvent, useEffect, useId, useMemo, useState } from 'react'
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   AsyncButton,
   Button,
@@ -498,9 +498,11 @@ function GroupAnswer({
         </div>
       )}
       <PersonCombobox
+        key={members.map(m => m.track).join(',')}
         label={suggested ? 'Someone else' : 'Their name'}
         others={others}
-        loadError={known.status === 'error' ? 'Could not load people named before.' : undefined}
+        knownStatus={known.status}
+        onRetryKnown={known.status === 'error' ? () => void known.retry() : undefined}
         primary={!suggested}
         disabled={none}
         onAnswer={answerFor}
@@ -523,14 +525,16 @@ function GroupAnswer({
 function PersonCombobox({
   label,
   others,
-  loadError,
+  knownStatus,
+  onRetryKnown,
   primary,
   disabled,
   onAnswer,
 }: {
   label: string
   others: Known[]
-  loadError?: string
+  knownStatus: 'loading' | 'ready' | 'error'
+  onRetryKnown?: () => void
   primary: boolean
   disabled: boolean
   onAnswer: (said: Answer) => void
@@ -541,6 +545,7 @@ function PersonCombobox({
   const [active, setActive] = useState(0)
   const [problem, setProblem] = useState<string>()
   const listId = useId()
+  const activeOptionRef = useRef<HTMLButtonElement | null>(null)
 
   const trimmed = query.trim()
   const filtered = useMemo(() => {
@@ -573,12 +578,25 @@ function PersonCombobox({
 
   const showList = open && filtered.length > 0
   const activeIdx = Math.min(active, Math.max(0, filtered.length - 1))
+  const activeOptId = showList ? `${listId}-opt-${filtered[activeIdx]!.id}` : undefined
+
+  useEffect(() => {
+    if (showList) activeOptionRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [showList, activeIdx])
+
+  const hint =
+    knownStatus === 'loading'
+      ? 'Loading people named before…'
+      : knownStatus === 'ready' && others.length === 0
+        ? 'Nobody else is named on any tape yet.'
+        : undefined
 
   return (
-    <form onSubmit={submit} noValidate>
+    <form onSubmit={submit} noValidate className="grid gap-1.5">
       <Field
         label={label}
-        error={problem ?? loadError}
+        hint={hint}
+        error={problem ?? (knownStatus === 'error' ? 'Could not load people named before.' : undefined)}
         action={
           <Button type="submit" variant={primary ? 'default' : 'outline'}>
             {selected ? 'Add to' : 'Create person'}
@@ -591,6 +609,7 @@ function PersonCombobox({
             aria-expanded={showList}
             aria-controls={listId}
             aria-autocomplete="list"
+            aria-activedescendant={activeOptId}
             placeholder="Search people or type a new name"
             value={query}
             autoComplete="off"
@@ -626,29 +645,41 @@ function PersonCombobox({
               aria-label="People named before"
               className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-surface border border-border bg-popover p-1 shadow-md"
             >
-              {filtered.map((k, i) => (
-                <button
-                  key={k.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected?.id === k.id}
-                  tabIndex={-1}
-                  onMouseDown={e => {
-                    e.preventDefault()
-                    pick(k)
-                  }}
-                  className={`flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left type-body-sm transition-state ${
-                    i === activeIdx ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'
-                  }`}
-                >
-                  <span>{personName(k)}</span>
-                  <span className="type-caption text-muted-foreground">{format.count(k.faces, 'face')}</span>
-                </button>
-              ))}
+              {filtered.map((k, i) => {
+                const isActive = i === activeIdx
+                return (
+                  <button
+                    key={k.id}
+                    id={`${listId}-opt-${k.id}`}
+                    ref={isActive ? activeOptionRef : null}
+                    type="button"
+                    role="option"
+                    aria-selected={isActive}
+                    tabIndex={-1}
+                    onMouseDown={e => {
+                      e.preventDefault()
+                      pick(k)
+                    }}
+                    className={`flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left type-body-sm transition-state ${
+                      isActive ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'
+                    }`}
+                  >
+                    <span>{personName(k)}</span>
+                    <span className="type-caption text-muted-foreground">{format.count(k.faces, 'face')}</span>
+                  </button>
+                )
+              })}
             </div>
           )}
         </div>
       </Field>
+      {onRetryKnown && (
+        <div>
+          <Button size="sm" variant="outline" onClick={onRetryKnown}>
+            Try again
+          </Button>
+        </div>
+      )}
     </form>
   )
 }
