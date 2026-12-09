@@ -99,6 +99,27 @@ describe('Filters on the timeline', { timeout: 20_000 }, () => {
     await waitFor(() => expect(doc().filters[0]?.params).toEqual({ static_mono: false }))
   })
 
+  it('draws the camera path editor: starts a slow push, saves an ease, and removes a point', async () => {
+    const { user } = await withScene()
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Filter to add' }), 'camera')
+    await user.click(await screen.findByRole('button', { name: 'Add filter' }))
+    await waitFor(() => expect(doc().filters).toHaveLength(1))
+    await user.click(await screen.findByRole('button', { name: /^camera/ }))
+    const form = await screen.findByRole('region', { name: 'Settings of camera' })
+    expect(within(form).getByText('The camera is holding still')).toBeInTheDocument()
+    await user.click(within(form).getByRole('button', { name: 'Start a slow push in' }))
+    await waitFor(() => expect(doc().filters[0]?.params.waypoints).toHaveLength(2))
+    expect(doc().filters[0]?.params.waypoints).toEqual([
+      { t: 0, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' },
+      { t: 1, cx: 0.5, cy: 0.5, zoom: 1.33, ease: 'inout' },
+    ])
+    const list = await within(form).findByRole('list', { name: 'Waypoints' })
+    await user.selectOptions(within(list).getByRole('combobox', { name: 'Ease into End' }), 'linear')
+    await waitFor(() => expect(((doc().filters[0]?.params.waypoints ?? []) as { ease: string }[])[1]?.ease).toBe('linear'))
+    await user.click(within(list).getByRole('button', { name: 'Remove End' }))
+    await waitFor(() => expect(doc().filters[0]?.params.waypoints).toHaveLength(1))
+  })
+
   it('unlinks the items of a pair, so each moves alone', async () => {
     const { user } = await withScene()
     await addFilter(user)

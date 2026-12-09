@@ -1,0 +1,83 @@
+// The camera's path as the editor draws it: waypoints (strata-python `effects.camera.Waypoint`: `t` a share of the item, `cx`, `cy` the window's
+// centre as fractions of the source, `zoom` 1 for the largest window of the output's shape, `ease` into it from the one before) turned into the
+// rectangles a person drags on the picture, and back. The rule for the window is the server's (`camera.windows`): the biggest window of the
+// output's shape that fits the source is zoom 1, a window of zoom z is 1/z of its width, and a window never leaves the frame. Doing the same
+// arithmetic here is what makes a rectangle drawn on the picture the window that is rendered.
+
+export type Waypoint = { t: number; cx: number; cy: number; zoom: number; ease: string }
+export type Box = { x: number; y: number; w: number; h: number }
+
+/** The output's shape when none is known: the render's own (16:9). */
+export const OUTPUT_ASPECT = 16 / 9
+export const EASES = ['inout', 'in', 'out', 'linear', 'hold'] as const
+/** The zoom the server allows (`camera.MAX_ZOOM`). */
+export const MAX_ZOOM = 8
+
+const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), hi)
+
+/** The waypoints in a filter's params, read leniently (a value the server would refuse is mended here, never thrown at). */
+export function readWaypoints(value: unknown): Waypoint[] {
+  if (!Array.isArray(value)) return []
+  const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d)
+  return value
+    .filter((w): w is Record<string, unknown> => typeof w === 'object' && w !== null)
+    .map(w => ({
+      t: clamp(num(w.t, 0), 0, 1),
+      cx: clamp(num(w.cx, 0.5), 0, 1),
+      cy: clamp(num(w.cy, 0.5), 0, 1),
+      zoom: clamp(num(w.zoom, 1), 1, MAX_ZOOM),
+      ease: typeof w.ease === 'string' && (EASES as readonly string[]).includes(w.ease) ? w.ease : 'inout',
+    }))
+    .sort((a, b) => a.t - b.t)
+}
+
+/** The width of the zoom-1 window of the output's shape, in the source's pixels. */
+const baseWidth = (src: readonly [number, number], aspect: number): number => Math.min(src[0], src[1] * aspect)
+
+/** The window a waypoint is, in source pixels, kept inside the frame as the server keeps it. */
+export function boxOf(w: Waypoint, src: readonly [number, number], aspect = OUTPUT_ASPECT): Box {
+  const [sw, sh] = src
+  // zoom 1 is the largest window that fits, so a window of zoom 1 or more always does (a zoom below 1 is held at 1, as the server does).
+  const bw = baseWidth(src, aspect) / Math.max(w.zoom, 1)
+  const bh = bw / aspect
+  return { x: clamp(w.cx * sw - bw / 2, 0, sw - bw), y: clamp(w.cy * sh - bh / 2, 0, sh - bh), w: bw, h: bh }
+}
+
+/** The waypoint a window drawn on the picture stands for (its centre, and how much of the frame it is). */
+export function waypointOf(box: Box, base: Pick<Waypoint, 't' | 'ease'>, src: readonly [number, number], aspect = OUTPUT_ASPECT): Waypoint {
+  const [sw, sh] = src
+  return {
+    t: base.t,
+    ease: base.ease,
+    cx: clamp((box.x + box.w / 2) / sw, 0, 1),
+    cy: clamp((box.y + box.h / 2) / sh, 0, 1),
+    zoom: clamp(baseWidth(src, aspect) / Math.max(box.w, 1e-6), 1, MAX_ZOOM),
+  }
+}
+
+/** Where a waypoint added by drawing goes in time: halfway through the widest gap between the existing times (and the ends 0 and 1),
+ *  so it lands on top of another only when there is no room at all. */
+export function newTime(path: readonly Waypoint[]): number {
+  if (path.length === 0) return 0
+  const ts = [0, ...path.map(w => w.t), 1].sort((x, y) => x - y)
+  let best = 0
+  for (let i = 1; i < ts.length; i++) if (ts[i] - ts[i - 1] > ts[best + 1] - ts[best]) best = i - 1
+  return (ts[best] + ts[best + 1]) / 2
+}
+
+/** The path with one waypoint's time changed, kept in order and kept off its neighbours' times (so no two points share a time). */
+export const retime = (path: readonly Waypoint[], i: number, t: number): Waypoint[] => {
+  const others = path.filter((_, k) => k !== i).map(w => w.t)
+  const free = (v: number) => v >= 0 && v <= 1 && !others.some(o => Math.abs(o - v) < 0.0025)
+  const want = clamp(t, 0, 1)
+  // the nearest free time to the one asked for, searched outward both ways so it never leaves [0, 1]
+  let at = want
+  for (let k = 0; k <= 200 && !free(at); k++) at = [want + k * 0.005, want - k * 0.005].find(free) ?? at
+  return path.map((w, k) => (k === i ? { ...w, t: at } : w)).sort((x, y) => x.t - y.t)
+}
+
+/** A slow push in: the whole frame, then a window a quarter smaller on its centre. Where someone starts who has drawn nothing yet. */
+export const slowPush = (): Waypoint[] => [
+  { t: 0, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' },
+  { t: 1, cx: 0.5, cy: 0.5, zoom: 1.33, ease: 'inout' },
+]
