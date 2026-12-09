@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from probes import TAPE, answer
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
+from strata_python import effects
 
 from app import (
     chapters,
@@ -409,3 +410,68 @@ def test_the_projects_look_is_in_a_full_render_not_a_preview_and_the_manifest_na
         assert shown.manifest["output"]["look"]["id"] == looks.BUILTIN + "cool-day"
         assert bare.manifest["output"]["look"] is None
         assert not any(".cube" in a for a in shown.manifest["command"])
+
+
+def _piece(shot: str, length: int) -> timeline_render.Piece:
+    return timeline_render.Piece(shot, 1, Fraction(0), Fraction(length), 0.0, None)
+
+
+def _focus(side: str, start: str, end: str, **params) -> effects.Applied:
+    return effects.Applied("focus", {"side": side, **params}, 0, Fraction(start), Fraction(end))
+
+
+def test_focus_filters_meeting_at_a_cut_go_on_the_pieces_either_side():
+    items = (_piece("a", 4), _piece("b", 3), _piece("c", 5))
+    vhs = effects.Applied("vhs", {}, 0, Fraction(1), Fraction(9))
+    filters = (_focus("out", "2", "4"), vhs, _focus("in", "4", "6"), _focus("out", "5", "7"), _focus("in", "7", "12"))
+    placed, rest = timeline_render._focus_pairs(items, filters)  # pyright: ignore[reportPrivateUsage]
+    assert rest == (vhs,)
+    a, b, c = placed
+    assert isinstance(a, timeline_render.Piece) and isinstance(b, timeline_render.Piece)  # noqa: PT018
+    assert isinstance(c, timeline_render.Piece)
+    assert [(f.params["side"], f.start, f.end) for f in a.fx] == [("out", 2, None)]
+    # the middle piece takes the half that arrives at its start and the half that leaves at its end
+    assert [(f.params["side"], f.start, f.end) for f in b.fx] == [("in", 0, 2), ("out", 1, None)]
+    assert [(f.params["side"], f.start, f.end) for f in c.fx] == [("in", 0, None)]
+
+
+def test_a_focus_filter_with_no_partner_across_the_cut_stays_on_the_whole_edit():
+    for items, filters in (
+        ((_piece("a", 4), _piece("b", 3)), (_focus("out", "2", "4"),)),
+        ((_piece("a", 4), _piece("b", 3)), (_focus("out", "2", "4"), _focus("in", "5", "7"))),
+        ((_piece("a", 4), _piece("b", 3)), (_focus("out", "2", "4", blend=0), _focus("in", "4", "6"))),
+        ((_piece("a", 4), Fraction(1), _piece("b", 3)), (_focus("out", "2", "4"), _focus("in", "4", "6"))),
+    ):
+        assert timeline_render._focus_pairs(items, filters) == (items, filters)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_half_that_does_not_reach_across_its_cut_is_left_on_the_whole_edit():
+    items = (_piece("a", 4), _piece("b", 3))
+    for filters in (
+        (_focus("out", "2", "4"), _focus("in", "3.985", "3.995")),  # the arriving one ends before the cut
+        (_focus("out", "4", "4.005"), _focus("in", "4", "6")),  # the leaving one starts at the cut
+        (_focus("out", "3.99", "4.01"), _focus("in", "4", "6")),  # and this is no longer than the cut's tolerance
+    ):
+        assert timeline_render._focus_pairs(items, filters) == (items, filters)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_blended_pair_is_in_the_plan_the_key_and_what_is_rendered(engine, tmp_path, tape_models, made):
+    sid, pid = analysed(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        one = timelines.add(s, project, None, source_id=sid, kind="shot", index=0, at=None, author="a")
+        two = timelines.add(s, project, one.id, source_id=sid, kind="shot", index=1, at=None, author="a")
+        cut = Fraction(two.doc["shots"][1]["at"])
+        base = two.id
+        for side, at in (("out", cut - 1), ("in", cut)):
+            change = {"op": "filter_add", "kind": "focus", "at": str(at), "length": "1", "shots": [], "seed": 0,
+                      "params": {"side": side}}  # fmt: skip
+            base = timelines.edit(s, project, base, change, author="a").id
+        doc = timelines.get(s, project).doc
+        full = timeline_render.profile_of("full", ["colour"])
+        p = timeline_render.plan(s, project, doc, full)
+        assert p.effects == () and [len(i.fx) for i in p.items if isinstance(i, timeline_render.Piece)] == [1, 1]  # noqa: PT018
+        key = timeline_render.key_of(s, project, full, p, timeline_render.output_of(s, project, full, p))
+        bare = timeline_render.profile_of("full", ["colour", "effects"])
+        q = timeline_render.plan(s, project, doc, bare)
+        assert key != timeline_render.key_of(s, project, bare, q, timeline_render.output_of(s, project, bare, q))
