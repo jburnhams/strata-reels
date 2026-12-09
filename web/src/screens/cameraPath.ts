@@ -82,18 +82,63 @@ export const slowPush = (): Waypoint[] => [
   { t: 1, cx: 0.5, cy: 0.5, zoom: 1.33, ease: 'inout' },
 ]
 
-/** Easing curve matching strata-python's camera effect (`inout`, `in`, `out`, `linear`, `hold`). */
+/** Easing curve matching strata-python's camera effect (`inout` smoothstep, `in`, `out`, `linear`, `hold`). */
 export function easeValue(u: number, ease: string): number {
   const x = clamp(u, 0, 1)
   if (ease === 'linear') return x
   if (ease === 'in') return x * x
   if (ease === 'out') return 1 - (1 - x) * (1 - x)
   if (ease === 'hold') return x < 1 ? 0 : 1
-  return x * x * x * (x * (x * 6 - 15) + 10) // inout: smootherstep
+  return x * x * (3 - 2 * x) // inout: smoothstep, matching strata-python effects/camera.py
+}
+
+/** Fritsch-Carlson monotone cubic (PCHIP) evaluation, matching strata-python's `effects.camera._pchip`. */
+function pchip(ts: readonly number[], ys: readonly number[], at: number, seg: number): number {
+  const n = ts.length
+  const h = (i: number) => Math.max((ts[i + 1] as number) - (ts[i] as number), 1e-6)
+  const d = Array.from({ length: n - 1 }, (_, i) => ((ys[i + 1] as number) - (ys[i] as number)) / h(i))
+  const m = new Array<number>(n).fill(0)
+  if (n === 2) {
+    m[0] = d[0] as number
+    m[1] = d[0] as number
+  } else {
+    const endSlope = (h0: number, h1: number, d0: number, d1: number): number => {
+      const s = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
+      if (Math.sign(s) !== Math.sign(d0)) return 0
+      return Math.sign(d0) !== Math.sign(d1) && Math.abs(s) > Math.abs(3 * d0) ? 3 * d0 : s
+    }
+    m[0] = endSlope(h(0), h(1), d[0] as number, d[1] as number)
+    m[n - 1] = endSlope(h(n - 2), h(n - 3), d[n - 2] as number, d[n - 3] as number)
+    for (let i = 1; i < n - 1; i += 1) {
+      const d0 = d[i - 1] as number
+      const d1 = d[i] as number
+      if (d0 * d1 > 0) {
+        const w1 = 2 * h(i) + h(i - 1)
+        const w2 = h(i) + 2 * h(i - 1)
+        m[i] = (w1 + w2) / (w1 / d0 + w2 / d1)
+      }
+    }
+  }
+  const hi = h(seg)
+  const u = clamp((at - (ts[seg] as number)) / hi, 0, 1)
+  const u2 = u * u
+  const u3 = u2 * u
+  return (
+    (2 * u3 - 3 * u2 + 1) * (ys[seg] as number) +
+    (u3 - 2 * u2 + u) * hi * (m[seg] as number) +
+    (-2 * u3 + 3 * u2) * (ys[seg + 1] as number) +
+    (u3 - u2) * hi * (m[seg + 1] as number)
+  )
 }
 
 /** Sample the camera window at normalized time `t` (0..1) along a path of any length (>= 1), with log-space zoom interpolation. */
-export function sampleBox(path: readonly Waypoint[], t: number, src: readonly [number, number], aspect = OUTPUT_ASPECT): Box {
+export function sampleBox(
+  path: readonly Waypoint[],
+  t: number,
+  src: readonly [number, number],
+  aspect = OUTPUT_ASPECT,
+  interpolation = 'eased',
+): Box {
   const at = clamp(t, 0, 1)
   const first = path[0] as Waypoint
   const last = path[path.length - 1] as Waypoint
@@ -101,6 +146,30 @@ export function sampleBox(path: readonly Waypoint[], t: number, src: readonly [n
   if (at >= last.t) return boxOf(last, src, aspect)
   let seg = 0
   while (seg < path.length - 2 && (path[seg + 1] as Waypoint).t < at) seg += 1
+  if (interpolation === 'smooth') {
+    const ts = path.map(w => w.t)
+    const cx = pchip(
+      ts,
+      path.map(w => w.cx),
+      at,
+      seg,
+    )
+    const cy = pchip(
+      ts,
+      path.map(w => w.cy),
+      at,
+      seg,
+    )
+    const zoom = Math.exp(
+      pchip(
+        ts,
+        path.map(w => Math.log(Math.max(w.zoom, 1))),
+        at,
+        seg,
+      ),
+    )
+    return boxOf({ t: at, cx, cy, zoom, ease: 'inout' }, src, aspect)
+  }
   const a = path[seg] as Waypoint
   const b = path[seg + 1] as Waypoint
   const span = Math.max(b.t - a.t, 1e-6)

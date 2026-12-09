@@ -109,8 +109,11 @@ export function startNaming() {
   mock.runs[tapeId] = tapeRunNaming
 }
 
+const mockMotion = new Map<number, Record<string, unknown>>()
+
 /** Back to the healthy state: call between tests and stories. */
 export function resetMock() {
+  mockMotion.clear()
   mock.sources = [...initialSources]
   mock.projects = initialProjects()
   mock.jobs = structuredClone(jobsPage.items)
@@ -578,11 +581,9 @@ export const handlers = [
     if (!p) return noProject(params.id)
     const videos = p.sourceIds.flatMap(id => sourceOf(id) ?? []).filter(s => s.kind === 'video')
     return HttpResponse.json(
-      videos.map((s, i) => ({
-        source_id: s.id,
-        name: s.name,
-        measured: i === 0,
-        motion:
+      videos.map((s, i) => {
+        const stored = mockMotion.get(s.id)
+        const fallback =
           i === 0
             ? {
                 source_id: s.id,
@@ -595,14 +596,16 @@ export const handlers = [
                 clipped: false,
                 track: { rate: 25, dx: [0, 0.01], dy: [0, -0.01], zoom: [0, 0], roll: [0, 0.2] },
               }
-            : null,
-      })),
+            : null
+        const m = stored ?? fallback
+        return { source_id: s.id, name: s.name, measured: m !== null, motion: m }
+      }),
     )
   }),
   http.post(at(paths.sourceMotion), ({ params }) => {
     const s = sourceOf(params.id)
     if (!s) return notFound(`no source ${String(params.id)}`)
-    return HttpResponse.json({
+    const res = {
       source_id: s.id,
       source_name: s.name,
       frames: 75,
@@ -612,7 +615,9 @@ export const handlers = [
       lost: 0,
       clipped: false,
       track: { rate: 25, dx: [0, 0.012], dy: [0, -0.009], zoom: [0, 0.001], roll: [0, 0.3] },
-    })
+    }
+    mockMotion.set(s.id, res)
+    return HttpResponse.json(res)
   }),
   // src/app/timelines.py: a project's one timeline, saved as a revision per edit; an edit on an older revision is a 409.
   http.get(at(paths.timeline), ({ params }) => {

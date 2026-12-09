@@ -12,10 +12,11 @@
 // With no picture to show (the tape has no keyframes yet) the windows are drawn on a plain 16:9 frame (the render's shape; the tape's own size is only known with a keyframe), so the path can
 // still be set; the picture is only what makes it easy to place.
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AsyncButton,
   Button,
+  DataView,
   type EditableRegion,
   EmptyState,
   Field,
@@ -23,6 +24,7 @@ import {
   NativeSelect,
   NumberField,
   RegionEditor,
+  Skeleton,
   useAsyncAction,
   useLoad,
 } from 'strata-react'
@@ -47,16 +49,18 @@ function WatchPreview({
   path,
   size,
   aspect,
+  interpolation,
   picture,
   t,
 }: {
   path: readonly Waypoint[]
   size: readonly [number, number]
   aspect: number
+  interpolation: string
   picture?: { src: string; width: number; height: number } | null
   t: number
 }) {
-  const box = sampleBox(path, t, size, aspect)
+  const box = sampleBox(path, t, size, aspect, interpolation)
   const scaleX = size[0] / Math.max(box.w, 1e-6)
   const scaleY = size[1] / Math.max(box.h, 1e-6)
   const tx = -(box.x / size[0]) * 100
@@ -81,6 +85,11 @@ function WatchPreview({
   )
 }
 
+function sameTrack(a: MotionTrack, b: Record<string, unknown>): boolean {
+  const parsed = readMotion(b)
+  return parsed !== null && parsed.rate === a.rate && parsed.dx.length === a.dx.length && parsed.dx.every((v, i) => v === a.dx[i])
+}
+
 function MotionPicker({
   projectId,
   motion,
@@ -93,65 +102,79 @@ function MotionPicker({
   disabled?: boolean
 }) {
   const queryClient = useQueryClient()
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
   const load = useLoad({
     queryKey: keys.projectMotion(projectId),
     queryFn: () => api.get('/api/projects/{project_id}/motion', { path: { project_id: projectId } }),
   })
-  const [picked, setPicked] = useState('')
+  const [picked, setPicked] = useState<string | null>(null)
   const measure = useAsyncAction(async (sourceId: number) => {
     const res = await api.post('/api/sources/{source_id}/motion', {
       path: { source_id: sourceId },
       json: { start: 0, seconds: 30, highpass: 1 },
     })
     await queryClient.invalidateQueries({ queryKey: keys.projectMotion(projectId) })
-    onChange({ motion: res.track })
+    onChangeRef.current({ motion: res.track })
   })
-  const items = load.status === 'ready' ? load.data : []
-  const selected = items.find(x => String(x.source_id) === picked) ?? null
 
   return (
-    <div className="grid gap-2">
-      <Field label="Motion of a clip">
-        <NativeSelect
-          value={picked}
-          disabled={disabled || load.status !== 'ready'}
-          onChange={e => {
-            const val = e.target.value
-            setPicked(val)
-            if (!val) {
-              onChange({ motion: null })
-              return
-            }
-            const found = items.find(x => String(x.source_id) === val)
-            if (found?.motion) onChange({ motion: found.motion.track })
-          }}
-        >
-          <option value="">None</option>
-          {items.map(s => (
-            <option key={s.source_id} value={String(s.source_id)}>
-              {s.name} ({s.motion ? `${format.decimal(s.motion.seconds)} s` : 'not measured'})
-            </option>
-          ))}
-        </NativeSelect>
-      </Field>
-      {selected && !selected.measured && (
-        <div>
-          <AsyncButton
-            variant="outline"
-            disabled={disabled}
-            phase={measure.phase}
-            error={measure.error}
-            labels={{ idle: 'Measure motion', pending: 'Measuring…', done: 'Measured' }}
-            onPress={() => void measure.run(selected.source_id)}
-          />
-        </div>
-      )}
-      {motion && (
-        <p className="type-caption text-muted-foreground">
-          Clip motion active: {format.count(motion.dx.length, 'frame')} at {format.decimal(motion.rate)} fps.
-        </p>
-      )}
-    </div>
+    <DataView
+      state={load}
+      isEmpty={list => list.length === 0}
+      skeleton={<Skeleton className="h-10 w-full" />}
+      empty={<EmptyState title="No video sources">Add a video tape to measure its camera motion.</EmptyState>}
+    >
+      {items => {
+        const inferred = motion ? (items.find(x => x.motion && sameTrack(motion, x.motion.track))?.source_id ?? null) : null
+        const value = picked ?? (inferred !== null ? String(inferred) : '')
+        const selected = items.find(x => String(x.source_id) === value) ?? null
+        return (
+          <div className="grid gap-2">
+            <Field label="Motion of a clip">
+              <NativeSelect
+                value={value}
+                disabled={disabled}
+                onChange={e => {
+                  const val = e.target.value
+                  setPicked(val)
+                  if (!val) {
+                    onChangeRef.current({ motion: null })
+                    return
+                  }
+                  const found = items.find(x => String(x.source_id) === val)
+                  onChangeRef.current({ motion: found?.motion ? found.motion.track : null })
+                }}
+              >
+                <option value="">None</option>
+                {items.map(s => (
+                  <option key={s.source_id} value={String(s.source_id)}>
+                    {s.name} ({s.motion ? `${format.decimal(s.motion.seconds)} s` : 'not measured'})
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+            {selected && !selected.measured && (
+              <div>
+                <AsyncButton
+                  variant="outline"
+                  disabled={disabled}
+                  phase={measure.phase}
+                  error={measure.error}
+                  labels={{ idle: 'Measure motion', pending: 'Measuring…', done: 'Measured' }}
+                  onPress={() => void measure.run(selected.source_id)}
+                />
+              </div>
+            )}
+            {motion && (
+              <p className="type-caption text-muted-foreground">
+                Clip motion active: {format.count(motion.dx.length, 'frame')} at {format.decimal(motion.rate)} fps.
+              </p>
+            )}
+          </div>
+        )
+      }}
+    </DataView>
   )
 }
 
@@ -222,7 +245,16 @@ export function CameraEditor({ values, onChange, picture, disabled, projectId, o
                   {watching ? 'Stop' : 'Watch'}
                 </Button>
               </div>
-              {watching && <WatchPreview path={path} size={size} aspect={aspect} picture={picture} t={playT} />}
+              {watching && (
+                <WatchPreview
+                  path={path}
+                  size={size}
+                  aspect={aspect}
+                  interpolation={typeof values.interpolation === 'string' ? values.interpolation : 'eased'}
+                  picture={picture}
+                  t={playT}
+                />
+              )}
             </div>
           )}
           <ul className="grid gap-2" aria-label="Waypoints">

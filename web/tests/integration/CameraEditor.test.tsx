@@ -142,7 +142,7 @@ describe('The camera path editor', () => {
       <CameraEditor
         filter={filter}
         settings={[]}
-        values={{ waypoints: three }}
+        values={{ waypoints: three, interpolation: 'smooth' }}
         onChange={() => undefined}
         picture={{ src: '/k.jpg', width: 1000, height: 500 }}
         outputAspect={4 / 3}
@@ -151,7 +151,9 @@ describe('The camera path editor', () => {
     await user.click(screen.getByRole('button', { name: 'Watch' }))
     const preview = screen.getByLabelText('Camera path preview')
     expect(preview).toBeInTheDocument()
-    expect(within(preview).getByRole('img', { name: 'Camera move preview' })).toBeInTheDocument()
+    const img = within(preview).getByRole('img', { name: 'Camera move preview' })
+    // 1000x500 source at 4:3 output aspect: zoom-1 window is 666.67x500 -> scaleX = 1.5, scaleY = 1
+    expect(img.style.transform).toContain('scale(1.5, 1)')
     await user.click(screen.getByRole('button', { name: 'Stop' }))
     expect(screen.queryByLabelText('Camera path preview')).not.toBeInTheDocument()
 
@@ -161,11 +163,11 @@ describe('The camera path editor', () => {
     expect(screen.getByLabelText('Camera path preview')).toHaveTextContent('%')
   })
 
-  it('picks a measured clip motion source or measures an unmeasured tape', async () => {
+  it('picks a measured clip motion source, clears when switching to an unmeasured tape, and measures it', async () => {
     const user = userEvent.setup()
     const patches: Record<string, unknown>[] = []
     function MotionHarness() {
-      const [motion, setMotion] = useState<unknown>({})
+      const [motion, setMotion] = useState<unknown>({ rate: 25, dx: [0, 0.01], dy: [0, -0.01], zoom: [0, 0], roll: [0, 0.2] })
       return (
         <CameraEditor
           filter={filter}
@@ -181,26 +183,57 @@ describe('The camera path editor', () => {
     }
     const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    renderWithStrata(
+    const { unmount } = renderWithStrata(
       <QueryClientProvider client={qc}>
         <MotionHarness />
       </QueryClientProvider>,
     )
-    const select = await screen.findByRole('combobox', { name: 'Motion of a clip' })
+    const select = (await screen.findByRole('combobox', { name: 'Motion of a clip' })) as HTMLSelectElement
     await waitFor(() => expect(within(select).getAllByRole('option').length).toBeGreaterThan(2))
     const options = within(select).getAllByRole('option') as HTMLOptionElement[]
+    // Inferred initial selection matches the already-active track
+    expect(select.value).toBe(options[1]!.value)
 
-    // Select the first (already measured) tape
+    // Switching directly to an unmeasured tape clears the previous clip's motion track
+    await user.selectOptions(select, options[2]!.value)
+    expect(patches.at(-1)).toEqual({ motion: null })
+
+    // Measure the unmeasured tape; mock stores it so refetched project motion marks it measured
+    await user.click(await screen.findByRole('button', { name: 'Measure motion' }))
+    expect(await screen.findByText(/Clip motion active: 2\sframes at 25 fps/)).toBeInTheDocument()
+
+    // Select the first measured tape again, then clear back to None
     await user.selectOptions(select, options[1]!.value)
-    expect(await screen.findByText(/Clip motion active: 2 frames at 25 fps/)).toBeInTheDocument()
-
-    // Clear back to None
+    expect(await screen.findByText(/Clip motion active: 2\sframes at 25 fps/)).toBeInTheDocument()
     await user.selectOptions(select, '')
     expect(patches.at(-1)).toEqual({ motion: null })
 
-    // Select an unmeasured tape and click Measure motion
-    await user.selectOptions(select, options[2]!.value)
-    await user.click(await screen.findByRole('button', { name: 'Measure motion' }))
-    expect(await screen.findByText(/Clip motion active: 2 frames at 25 fps/)).toBeInTheDocument()
+    // Re-mounting with an unmatched motion track opens on None while showing the active track caption
+    unmount()
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const r2 = renderWithStrata(
+      <QueryClientProvider client={qc2}>
+        <CameraEditor
+          filter={filter}
+          settings={[]}
+          values={{ waypoints: PUSH, motion: { rate: 30, dx: [0, 0.05] } }}
+          onChange={() => undefined}
+          projectId={1}
+        />
+      </QueryClientProvider>,
+    )
+    const fresh = (await screen.findByRole('combobox', { name: 'Motion of a clip' })) as HTMLSelectElement
+    expect(fresh.value).toBe('')
+    r2.unmount()
+
+    // Re-mounting with no active motion opens on None
+    const qc3 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderWithStrata(
+      <QueryClientProvider client={qc3}>
+        <CameraEditor filter={filter} settings={[]} values={{ waypoints: PUSH }} onChange={() => undefined} projectId={1} />
+      </QueryClientProvider>,
+    )
+    const emptySel = (await screen.findByRole('combobox', { name: 'Motion of a clip' })) as HTMLSelectElement
+    expect(emptySel.value).toBe('')
   })
 })
