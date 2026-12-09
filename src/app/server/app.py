@@ -26,6 +26,9 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
     POST /api/projects/{id}/timeline/edit {base, op, ...}   group, ungroup, move, trim, delete, audio or restore; and filter_add, filter_move,
                                       filter_trim, filter_set, filter_attach or filter_delete (effects on the timeline); saved as a new revision
                                       (409 when `base` is no longer the newest)
+    GET /api/projects/{id}/colour-studio?look=&strength=   the project's sources as shot, fixed and with the look, and how far apart they are
+    GET /api/projects/{id}/colour-studio/{source_id}/{shot|fixed|look}?look=&strength=   one such picture (JPEG)
+    PUT /api/projects/{id}/colour-studio/apply {source_ids, look, strength}   tag the chosen sources with the look in this project
     PUT /api/projects/{id}/sources/{source_id}/look {look, strength}   this source's own look in this project (None clears it): laid on its
                                       cuts after the shot's colour fix, before the project's look; another project keeps its own
     POST /api/projects/{id}/timeline/render {profile: full|preview, skip?: [colour|look|effects|stems], start?, end?}   render the
@@ -135,6 +138,7 @@ from app import (
     chapters,
     clips,
     colour,
+    colourstudio,
     dates,
     db,
     filter_kinds,
@@ -193,6 +197,14 @@ class SourceLookIn(BaseModel):
     model_config = ConfigDict(extra="forbid")  # a misspelt key must not read as "no look" and clear the source's look
 
     look: str | None = None  # the id of a look from /api/looks, None clears this source's look in the project
+    strength: float = 1.0
+
+
+class StudioApplyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_ids: list[int]  # the sources to tag; the look is laid on each of them in this project
+    look: str | None = None  # the id of a look from /api/looks, None clears the chosen sources' looks
     strength: float = 1.0
 
 
@@ -461,6 +473,30 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     def put_source_look(project_id: int, source_id: int, b: SourceLookIn, s: DbSession) -> projects.ProjectDetail:
         project = projects.get(s, project_id)
         projects.set_source_look(s, project, one(s, source_id), b.look, b.strength)
+        s.commit()
+        return projects.detail(s, project)
+
+    # The colour studio (`colourstudio`): one look tried on several of the project's sources and tagged onto the chosen ones.
+    @app.get("/api/projects/{project_id}/colour-studio")
+    def get_colour_studio(
+        project_id: int, s: DbSession, look: str | None = None, strength: float = 1.0
+    ) -> colourstudio.StudioOut:
+        out = colourstudio.studio(s, projects.get(s, project_id), look or None, strength)
+        results.release(s)
+        return out
+
+    @app.get("/api/projects/{project_id}/colour-studio/{source_id}/{way}", response_class=FileResponse)
+    def get_colour_studio_picture(
+        project_id: int, source_id: int, way: str, s: DbSession, look: str | None = None, strength: float = 1.0
+    ) -> FileResponse:
+        path = colourstudio.picture(s, projects.get(s, project_id), one(s, source_id), way, look or None, strength)
+        results.release(s)
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": REVALIDATE})
+
+    @app.put("/api/projects/{project_id}/colour-studio/apply")
+    def put_colour_studio_apply(project_id: int, b: StudioApplyIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.get(s, project_id)
+        colourstudio.apply(s, project, b.source_ids, b.look, b.strength)
         s.commit()
         return projects.detail(s, project)
 
