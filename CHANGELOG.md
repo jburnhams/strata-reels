@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Flagship built-in looks: well-preserved 1990s family film (A/B/C) and consistent modern documentary (N1/N2) (branch `built-in-film-modern-looks`).** Jonathan: support the two main looks from the 2026-12-09 colour design briefs as built-in looks.
+- `src/app/film_looks.py` **new**: pure-Python OKLab / OKLCh transforms with Fritsch–Carlson monotonic cubic (PCHIP) luminance curves, hue-preserving gamut bisection, extreme-tone chroma roll-off, selective foliage/blue hue shaping, and selective red/blue density with skin and neutral protection.
+- `src/app/looks.py`: registered five flagship looks at the top of `_BUILTINS` under `"Family film"` (`builtin:family-film-cinema`, `builtin:family-film-reversal`, `builtin:family-film-print`) and `"Modern"` (`builtin:modern-documentary`, `builtin:modern-bright-family`).
+- `tests/unit/test_film_looks.py` **new**: verifies grey-ramp endpoints, 40–60 IRE local slopes, monotonicity, zero neutral drift, skin hue change ≤ 5° across complexions, foliage/blue hue shifts, selective density, and `.cube` generation.
+
 **Camera editor: measured motion tracks on tapes, Watch preview for multi-point paths, and timeline output aspect (branch `camera-motion-watch-aspect`).** Jonathan: store a measured motion track as a tape result in reels and offer it as the camera's motion source, add a Watch preview for paths with more than two points, and use the timeline's output aspect.
 - `src/app/motion.py` **new**: `measure` (calls strata-models' `camera-motion` role, validates against `strata_python.effects.camera.MotionTrack`, stores as append-only tape `Result` of kind `"motion"`), `current`, `out`, `project_sources`.
 - `src/app/server/app.py`: `GET /api/sources/{id}/motion`, `POST /api/sources/{id}/motion`, `GET /api/projects/{id}/motion`; `web/openapi.json` and `web/src/api.generated.ts` regenerated.
