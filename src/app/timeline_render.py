@@ -465,6 +465,20 @@ def out(db: Session, q: Queue, r: TimelineRender) -> TimelineRenderOut:
 # --- the job ---------------------------------------------------------------------------------------------------------------------
 
 
+def hide_looks(arg: str, project_look: str | None) -> str:
+    """A command argument with every look's file named, not placed: the whole edit's look (the segment fed by the joined picture,
+    `[vj`) as `project_look`, each cut's own (any other segment of the filter graph) as `look:cut`. They are told apart by where
+    they sit in the graph, since the two can be the same file."""
+    out: list[str] = []
+    for seg in arg.split(";"):
+        if seg.startswith("[vj") and project_look is not None:
+            seg = re.sub(r"file='[^']*'", f"file='{project_look}'", seg)
+        elif not seg.startswith("[vj"):
+            seg = hide_cut_looks(seg)
+        out.append(seg)
+    return ";".join(out)
+
+
 def hide_cut_looks(arg: str) -> str:
     """A command argument with the file of a cut's look (a table on this machine) named `look:cut`; the project's look, already
     shown by its id, is left."""
@@ -545,17 +559,15 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
         **made.manifest(),
     }
     manifest["command"] = [renders._shown(a, sources, target, stem_labels) for a in manifest["command"]]  # pyright: ignore[reportPrivateUsage]
+    shown = None
     if output.look is not None:
         look_key = renders._look_key(output, project)  # pyright: ignore[reportPrivateUsage]
         if look_key is not None:
             manifest["output"]["look"] = look_key
             shown = f"look:{look_key['id']}"
-            manifest["command"] = [
-                re.sub(r"file='[^']*'", f"file='{shown}'", a.replace(output.look.path, shown))
-                for a in manifest["command"]
-            ]
+            manifest["command"] = [a.replace(output.look.path, shown) for a in manifest["command"]]
     cut_looks = iter(it for it in p.items if isinstance(it, Piece) and it.look is not None and it.look.strength > 0.0)
-    manifest["command"] = [hide_cut_looks(a) for a in manifest["command"]]
+    manifest["command"] = [hide_looks(a, shown) for a in manifest["command"]]
     for cut in manifest["cuts"]:
         if (
             "look" in cut
