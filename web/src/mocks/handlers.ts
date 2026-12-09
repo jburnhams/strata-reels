@@ -381,6 +381,8 @@ const lookTint = (id: unknown) => mockLooks.find(l => l.id === id)?.tint ?? '#7a
 const sampleSvg = (look: unknown, strength: number, fix: boolean) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360"><rect width="480" height="360" fill="${fix ? '#a3a9a0' : '#9aa59a'}"/><rect y="220" width="480" height="140" fill="#6f7a5e"/><circle cx="330" cy="110" r="44" fill="#e8dcb4"/>${look ? `<rect width="480" height="360" fill="${lookTint(look)}" opacity="${(0.45 * strength).toFixed(2)}"/>` : ''}</svg>`
 
+const isValidLook = (id: string) => mockLooks.some(l => l.id === id) || /^ref:[0-9a-f]{16}$/.test(id)
+
 export const handlers = [
   http.get(at(paths.health), () => HttpResponse.json({ ok: true, version: systemStatus.version, commit: systemStatus.commit })),
   http.get(at(paths.system), () => HttpResponse.json({ ...systemStatus, sources: mock.sources.length })),
@@ -390,7 +392,7 @@ export const handlers = [
   http.get(at(paths.lookExport), ({ request }) => {
     const q = new URL(request.url).searchParams
     const look = q.get('look') ?? ''
-    if (!look || (!mockLooks.some(l => l.id === look) && !look.startsWith('ref:'))) return notFound(`there is no look ${look}`)
+    if (!look || !isValidLook(look)) return notFound(`there is no look ${look}`)
     return new HttpResponse('TITLE "Mock"\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n', {
       headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="mock.cube"' },
     })
@@ -399,7 +401,7 @@ export const handlers = [
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)
     const body = (await request.json()) as { look?: string | null; strength?: number; neutralise?: boolean | null }
-    if (body.look && !mockLooks.some(l => l.id === body.look))
+    if (body.look && !isValidLook(body.look))
       return new HttpResponse(JSON.stringify({ detail: `there is no look ${body.look}` }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' },
@@ -463,8 +465,7 @@ export const handlers = [
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)
     const body = (await request.json()) as { source_ids: number[]; look?: string | null; strength?: number }
-    if (body.look && !mockLooks.some(l => l.id === body.look) && !body.look.startsWith('ref:'))
-      return refused(`there is no look ${body.look}`)
+    if (body.look && !isValidLook(body.look)) return refused(`there is no look ${body.look}`)
     const bad = body.source_ids.find(id => !p.sourceIds.includes(id))
     if (bad !== undefined) return notFound(`source ${bad} is not in the project ${p.name}`)
     p.sourceLooks ??= {}

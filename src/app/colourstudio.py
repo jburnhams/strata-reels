@@ -265,7 +265,8 @@ def fit_reference(
         src_pics.append(looks.preview(path, None, 1.0, fix))
     if not src_pics:
         raise ValueError("none of the chosen sources have a picture yet")
-    ref_pic = looks.preview(ref_frame[0], None, 1.0, None)
+    ref_fix = _fix(db, ref_source, ref_frame[1]) if project.neutralise else None
+    ref_pic = looks.preview(ref_frame[0], None, 1.0, ref_fix)
     results.release(db)
     answer: dict[str, Any] = sm.run(
         TRANSFER_ROLE,

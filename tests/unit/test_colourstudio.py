@@ -218,8 +218,15 @@ def test_fit_reference_registers_ref_look_and_tags_and_exports(
     assert body["reference_source_id"] == ids[0]
     assert body["shift"] == {"L": 0.0, "a": 2.5, "b": -3.1}
     assert len(seen_params) == 1
+    assert seen_params[0]["method"] == "mkl"
+    assert seen_params[0]["luma"] == "keep"
+    assert seen_params[0]["max_shift"] == 12.0
     assert len(seen_params[0]["source"]) == 1
     assert len(seen_params[0]["reference"]) == 1
+    # Verify source and reference were not swapped (s0 is warm (220,120,60), s1 is cool (60,120,220))
+    with open(seen_params[0]["reference"][0], "rb") as rf, open(seen_params[0]["source"][0], "rb") as sf:
+        assert rf.read(3) == bytes((220, 120, 60))
+        assert sf.read(3) == bytes((60, 120, 220))
 
     # The registered ref look works in studio preview, tagging, and .cube export.
     ref_id = body["look_id"]
