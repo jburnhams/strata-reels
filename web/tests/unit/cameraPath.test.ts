@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import { boxOf, newTime, OUTPUT_ASPECT, readWaypoints, retime, slowPush, waypointOf } from '../../src/screens/cameraPath'
+
+const SRC = [4000, 3000] as const // a 4:3 photo: the 16:9 window at zoom 1 is as wide as the photo
+
+describe('camera path geometry', () => {
+  it('zoom 1 is the largest window of the output shape that fits', () => {
+    const b = boxOf({ t: 0, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' }, SRC)
+    expect(b.w).toBeCloseTo(4000)
+    expect(b.h).toBeCloseTo(4000 / OUTPUT_ASPECT)
+    expect(b.x).toBeCloseTo(0)
+    expect(b.y).toBeCloseTo((3000 - b.h) / 2)
+  })
+  it('zoom 2 is half the width, and a window never leaves the frame', () => {
+    const b = boxOf({ t: 0, cx: 1, cy: 0, zoom: 2, ease: 'inout' }, SRC)
+    expect(b.w).toBeCloseTo(2000)
+    expect(b.x + b.w).toBeCloseTo(4000)
+    expect(b.y).toBeCloseTo(0)
+  })
+  it('a picture wider than the output is limited by its height', () => {
+    const b = boxOf({ t: 0, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' }, [4000, 1000])
+    expect(b.h).toBeCloseTo(1000)
+    expect(b.w).toBeCloseTo(1000 * OUTPUT_ASPECT)
+  })
+  it('a window drawn on the picture reads back as the waypoint it came from', () => {
+    const w = { t: 0.4, cx: 0.3, cy: 0.6, zoom: 3, ease: 'out' }
+    const back = waypointOf(boxOf(w, SRC), w, SRC)
+    expect(back.cx).toBeCloseTo(0.3)
+    expect(back.cy).toBeCloseTo(0.6)
+    expect(back.zoom).toBeCloseTo(3)
+    expect(back.t).toBe(0.4)
+    expect(back.ease).toBe('out')
+  })
+  it('zoom is held to what the server allows', () => {
+    expect(waypointOf({ x: 0, y: 0, w: 10, h: 5 }, { t: 0, ease: 'inout' }, SRC).zoom).toBe(8)
+    expect(waypointOf({ x: 0, y: 0, w: 9000, h: 5000 }, { t: 0, ease: 'inout' }, SRC).zoom).toBe(1)
+  })
+})
+
+describe('camera path list', () => {
+  it('reads params leniently and in time order', () => {
+    const p = readWaypoints([{ t: 2, zoom: 99, ease: 'wobble' }, { t: 0.5 }, 'x', null])
+    expect(p.map(w => w.t)).toEqual([0.5, 1])
+    expect(p[1]).toMatchObject({ zoom: 8, ease: 'inout', cx: 0.5 })
+    expect(readWaypoints(undefined)).toEqual([])
+  })
+  it('puts a new waypoint where there is room', () => {
+    expect(newTime([])).toBe(0)
+    expect(newTime([{ t: 0, cx: 0, cy: 0, zoom: 1, ease: 'inout' }])).toBe(0.5)
+    expect(newTime(slowPush())).toBe(0.5)
+    expect(newTime([{ t: 1, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' }])).toBe(0.5)
+  })
+  it('retiming keeps the order', () => {
+    const p = retime(slowPush(), 0, 0.8)
+    expect(p.map(w => w.t)).toEqual([0.8, 1])
+  })
+})

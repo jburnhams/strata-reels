@@ -14,9 +14,11 @@ export type FilterEditorProps = {
   /** Set some of the filter's params; the rest stay as they are. */
   onChange: (patch: Record<string, unknown>) => void
   disabled?: boolean
+  /** A picture of the shot under the filter (a keyframe and the tape's size), for an editor registered with `picture: true`; null while there is none. */
+  picture?: { src: string; width: number; height: number } | null
 }
 
-export type FilterEditor = { Editor: ComponentType<FilterEditorProps>; replaces?: boolean }
+export type FilterEditor = { Editor: ComponentType<FilterEditorProps>; replaces?: boolean; picture?: boolean }
 
 const editors = new Map<string, FilterEditor>()
 

@@ -260,6 +260,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
       </section>
       <FilterPanel
         filters={filters}
+        shots={doc.shots}
         chosen={filterChosen.length === 1 ? filterChosen[0] : undefined}
         shot={one?.id}
         position={position}

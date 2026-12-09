@@ -25,14 +25,17 @@ import {
 } from 'strata-react'
 import { api, type FilterKinds, keys, type TimelineEdit } from '../api'
 import { changedParams, type DocFilter, type FilterDomain, filterLabel, type Setting, valuesOf } from './filterDoc'
+import './CameraEditor'
 import { filterEditorFor } from './filterEditors'
 import { ParamForm } from './ParamForm'
-import { seconds, text } from './timelineDoc'
+import { usePictureUnder } from './pictureUnder'
+import { type DocShot, seconds, text } from './timelineDoc'
 
 type Edit = (edit: TimelineEdit) => void
 
 export function FilterPanel({
   filters,
+  shots,
   chosen,
   shot,
   position,
@@ -41,6 +44,8 @@ export function FilterPanel({
   onChoose,
 }: {
   filters: readonly DocFilter[]
+  /** The timeline's shots, for the picture an editor draws on. */
+  shots: readonly DocShot[]
   /** The chosen filter's id, if one is. */
   chosen: string | undefined
   /** The one chosen shot, to attach a new filter to. */
@@ -82,6 +87,7 @@ export function FilterPanel({
                   kinds={kinds}
                   filter={found}
                   filters={filters}
+                  shots={shots}
                   onEdit={editChosen}
                   onChoose={onChoose}
                 />
@@ -203,12 +209,14 @@ function Chosen({
   kinds,
   filter: f,
   filters,
+  shots,
   onEdit,
   onChoose,
 }: {
   kinds: FilterKinds
   filter: DocFilter
   filters: readonly DocFilter[]
+  shots: readonly DocShot[]
   onEdit: Edit
   onChoose: (id: string) => void
 }) {
@@ -244,7 +252,7 @@ function Chosen({
           aria-label="Name"
         />
       </Field>
-      {custom && <custom.Editor filter={f} settings={settings} values={values} onChange={patch} />}
+      {custom && <Editing editor={custom} filter={f} settings={settings} values={values} shots={shots} onChange={patch} />}
       {generic && <ParamForm settings={settings} values={values} onChange={(n, v) => save({ ...values, [n]: v })} />}
       {f.domain === 'picture' && (
         <div>
@@ -311,5 +319,27 @@ function Chosen({
         </Button>
       </div>
     </section>
+  )
+}
+
+/** A kind's own editor, given the picture of the shot under the filter when it asks for one (the read is made only then). */
+function Editing({
+  editor,
+  filter,
+  settings,
+  values,
+  shots,
+  onChange,
+}: {
+  editor: NonNullable<ReturnType<typeof filterEditorFor>>
+  filter: DocFilter
+  settings: readonly Setting[]
+  values: Record<string, unknown>
+  shots: readonly DocShot[]
+  onChange: (patch: Record<string, unknown>) => void
+}) {
+  const picture = usePictureUnder(filter, shots, editor.picture === true)
+  return (
+    <editor.Editor filter={filter} settings={settings} values={values} onChange={onChange} picture={editor.picture ? picture : undefined} />
   )
 }
