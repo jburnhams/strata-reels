@@ -8,7 +8,7 @@
 // - Every change is one saved edit through `onEdit` (the timeline panel's, which names the revision): a slider reports on
 //   release, a switch or a choice at once, so a drag is one saved state in History.
 // - Linked items move together (the server carries them); here they are listed with a way to unlink or to link another.
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   AsyncButton,
   Button,
@@ -185,7 +185,7 @@ function Chosen({
   kinds,
   filter: f,
   filters,
-  onEdit,
+  onEdit: send,
   onChoose,
 }: {
   kinds: FilterKinds
@@ -194,6 +194,14 @@ function Chosen({
   onEdit: Edit
   onChoose: (id: string) => void
 }) {
+  // Once this filter is deleted nothing more is sent for it: a slider value still waiting when the form unmounts
+  // would otherwise be saved to an id the server no longer has (404, a false "not saved" alert).
+  const deleted = useRef(false)
+  const onEdit: Edit = e => {
+    if (deleted.current) return
+    if (e.op === 'filter_delete') deleted.current = true
+    send(e)
+  }
   const kind = kinds.kinds.find(k => k.kind === f.kind)
   const settings = useMemo(() => (kind?.settings ?? []) as unknown as Setting[], [kind])
   const values = useMemo(() => valuesOf(settings, f.params), [settings, f.params])

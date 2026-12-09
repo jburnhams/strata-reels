@@ -12,6 +12,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `web/src/screens/TimelinePanel.tsx`: the filter lanes and bars on the Timeline, a filter chosen like a shot, Delete selection and the Delete key take filters too, a move of a linked bar moves the rest (the server does it).
 - `web/src/api.ts`, `web/src/mocks/filters.ts` **new**, `web/src/mocks/handlers.ts`, `web/src/mocks/timeline.ts`: the kinds route and every filter edit in the mock server, as the server does them (links carried by a move, a preset's three linked items).
 - `web/tests/unit/filterDoc.test.ts` **new**, `web/tests/integration/TimelineFilters.test.tsx` **new**, `web/stories/project.stories.tsx` (`TimelineFilters`) and its visual baselines.
+- A deleted filter sends nothing more (a slider still moving is dropped) and leaves the selection.
 - `docs/overview.md` §6d: the panel and the hook.
 
 **Colour studio stage 1: a source's own look in a project (branch `claude/project-thread-qsqk8k`).** Jonathan: a colour studio at project level that gives chosen clips and stills the same look, with the look tagged on the source so every pipeline that uses it applies it; he then decided the tag is per project and source (the same tape can be graded differently in two projects). Plan: `colour/colour-studio-plan.md` in the project files. This stage is the tagging path and the timeline render; the studio screen, stills' colour stage, exposure matching and reference looks follow.

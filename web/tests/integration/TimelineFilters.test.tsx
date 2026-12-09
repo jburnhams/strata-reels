@@ -235,6 +235,18 @@ describe('The settings form', { timeout: 20_000 }, () => {
     await waitFor(() => expect(doc().filters[0]?.params).toEqual({ scratches: 3 }))
   })
 
+  it('sends nothing for a filter after it is deleted, even with a slider still moving, and drops it from the selection', async () => {
+    const { user, form } = await open('vhs')
+    within(form).getByRole('slider', { name: 'Scratches' }).focus()
+    await user.keyboard('{ArrowRight}')
+    await user.click(screen.getByRole('button', { name: 'Delete filter' }))
+    await waitFor(() => expect(doc().filters).toHaveLength(0))
+    const revisions = mock.timelines[1]?.length
+    await new Promise(r => setTimeout(r, 800)) // past the slider's rest
+    expect(mock.timelines[1]?.length).toBe(revisions) // no filter_set for the dead id
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('draws a number field where a setting has no ends, and a choice as a select', async () => {
     const { user, form } = await open('blur')
     const sigma = within(form).getByRole('textbox', { name: 'Blur (px)' })

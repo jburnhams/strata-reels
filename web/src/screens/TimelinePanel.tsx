@@ -261,7 +261,11 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         shot={one?.id}
         position={position}
         phase={send.phase}
-        onEdit={e => void send.run(e)}
+        onEdit={e => {
+          // a deleted filter must not stay selected, or Delete selection would delete it a second time
+          if (e.op === 'filter_delete') setSelected(new Set([...selected].filter(i => i !== `fx:${e.filter}`)))
+          void send.run(e)
+        }}
         onChoose={id => setSelected(new Set([`fx:${id}`]))}
       />
       <TimelineRenders tl={tl} span={windowOf(doc.shots, selected)} empty={doc.shots.length === 0} />
