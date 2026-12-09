@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 from strata_python import files, grade, media, mediatime
 from strata_python.contracts import ApiModel
 
-from app import browse, settings
+from app import browse, film_looks, settings
 from app.models import Project, Source
 
 RGB = tuple[float, float, float]
@@ -150,6 +150,41 @@ class _Builtin:
 
 
 _BUILTINS = (
+    _Builtin(
+        "family-film-cinema",
+        "Period cinema (1990s EXR)",
+        "Family film",
+        "Well-preserved 1990s negative and print rendering: tactile midtone separation, forgiving highlights, selective colour density.",
+        film_looks.family_film_cinema,
+    ),
+    _Builtin(
+        "family-film-reversal",
+        "Period reversal (slide film)",
+        "Family film",
+        "Kodachrome and Ektachrome inspired: steeper contrast, dense colour and crisp daylight separation.",
+        film_looks.family_film_reversal,
+    ),
+    _Builtin(
+        "family-film-print",
+        "Consumer print (1990s photo)",
+        "Family film",
+        "Gentler contrast, lifted blacks and a warm, forgiving palette for domestic interiors and portraits.",
+        film_looks.family_film_print,
+    ),
+    _Builtin(
+        "modern-documentary",
+        "Modern documentary",
+        "Modern",
+        "Clean, naturalistic documentary master: defined blacks, gradual highlight shoulder, neutral shadows and stable skin.",
+        film_looks.modern_documentary,
+    ),
+    _Builtin(
+        "modern-bright-family",
+        "Bright family",
+        "Modern",
+        "Naturalistic documentary with slightly brighter faces and more open shadows, without synthetic HDR.",
+        film_looks.modern_bright_family,
+    ),
     _Builtin(
         "warm-slide",
         "Warm slide",
