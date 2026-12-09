@@ -19,7 +19,7 @@ from strata_python.contracts import ApiModel
 from strata_python.db.writes import lock_row
 from strata_python.tasks import Conflict
 
-from app import chapters, projects, scenes, shots, timeline_doc
+from app import chapters, projects, scenes, shots, sources, timeline_doc
 from app.models import Project, Source, Timeline, TimelineRevision
 
 Kind = Literal["chapter", "scene", "shot"]
@@ -80,6 +80,16 @@ def get(db: Session, project: Project) -> TimelineOut:
         duration_seconds=float(timeline_doc.duration(doc)),
         doc=doc,
     )
+
+
+def rate_of(db: Session, doc: dict[str, Any]) -> mediatime.Rate:
+    """The timeline's frame rate: that of its first shot's tape (v1 conforms nothing), 25 before there is one."""
+    for shot in doc["shots"]:
+        source = db.get(Source, int(shot["source_id"]))
+        video = None if source is None else sources.Described.of(source).video
+        if video is not None and video.rate:
+            return mediatime.Rate.parse(video.rate)
+    return mediatime.Rate.parse(25)
 
 
 def revisions(db: Session, project: Project) -> list[StepOut]:

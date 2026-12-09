@@ -228,3 +228,19 @@ def test_the_routes_add_move_set_and_delete_filters_and_refuse_bad_settings(
     assert attached["doc"]["filters"][0]["attach"]["shot"] == shot
     gone = client.post(f"{base}/edit", json={"base": attached["revision"], "op": "filter_delete", "filter": fid}).json()
     assert gone["doc"]["filters"] == []
+
+
+def test_a_filters_cues_are_served_without_a_render(engine, client: TestClient, tmp_path, tape_models):
+    sid, pid = analysed(engine, tmp_path)
+    url = f"/api/projects/{pid}/timeline"
+    added = client.post(f"{url}/add", json={"base": None, "source_id": sid, "kind": "shot", "index": 0}).json()
+    made = client.post(
+        f"{url}/edit",
+        json={"base": added["revision"], "op": "filter_add", "kind": "focus", "at": "0", "length": "6"},
+    )
+    assert made.status_code == 200, made.text
+    fid = made.json()["doc"]["filters"][0]["id"]
+    shown = client.get(f"{url}/filters/{fid}/cues").json()
+    assert shown["filter"] == fid and shown["rate"] == "25"
+    assert [c["kind"] for c in shown["cues"]][-1] == "cut"
+    assert client.get(f"{url}/filters/nope/cues").status_code == 404

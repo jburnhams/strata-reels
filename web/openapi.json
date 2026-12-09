@@ -981,6 +981,61 @@
     "title": "ConstraintOut",
     "type": "object"
    },
+   "CueOut": {
+    "description": "One event of a filter: what, and from when to when on the timeline (exact seconds).",
+    "properties": {
+     "end": {
+      "title": "End",
+      "type": "string"
+     },
+     "intensity": {
+      "title": "Intensity",
+      "type": "number"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "t": {
+      "title": "T",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "t",
+     "end",
+     "intensity"
+    ],
+    "title": "CueOut",
+    "type": "object"
+   },
+   "CuesOut": {
+    "properties": {
+     "cues": {
+      "items": {
+       "$ref": "#/components/schemas/CueOut"
+      },
+      "title": "Cues",
+      "type": "array"
+     },
+     "filter": {
+      "title": "Filter",
+      "type": "string"
+     },
+     "rate": {
+      "title": "Rate",
+      "type": "string"
+     }
+    },
+    "required": [
+     "filter",
+     "rate",
+     "cues"
+    ],
+    "title": "CuesOut",
+    "type": "object"
+   },
    "Cut": {
     "description": "One shot of a scene (a run between two cuts of the camcorder): where it is, its keyframe, and the person's word\non whether a scene starts at it.",
     "properties": {
@@ -6541,6 +6596,54 @@
      }
     },
     "summary": "Post Timeline Edit"
+   }
+  },
+  "/api/projects/{project_id}/timeline/filters/{filter_id}/cues": {
+   "get": {
+    "operationId": "get_filter_cues_api_projects__project_id__timeline_filters__filter_id__cues_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "filter_id",
+      "required": true,
+      "schema": {
+       "title": "Filter Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CuesOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Filter Cues"
    }
   },
   "/api/projects/{project_id}/timeline/revisions": {

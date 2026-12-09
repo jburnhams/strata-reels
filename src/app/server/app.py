@@ -19,6 +19,7 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
                                       order; PUT {name} renames; POST /api/projects/{id}/sources {source_id} adds a source
                                       (201, or 200 when it was there) and DELETE /api/projects/{id}/sources/{source_id}
                                       takes it out (400 while a reel of the project is cut from it)
+    GET /api/projects/{id}/timeline/filters/{filter}/cues   when a filter's events happen, on the timeline, without a render
     GET /api/projects/{id}/timeline   the project's one timeline: its newest revision's document (empty before the first edit) and the
                                       revision to name as `base`; GET .../timeline/revisions lists every saved state, newest first
     POST /api/projects/{id}/timeline/add {base, source_id, kind: chapter|scene|shot, index, at?}   put a chapter, scene or shot of one
@@ -145,6 +146,7 @@ from app import (
     speech,
     stems,
     system,
+    timeline_effects,
     timelines,
     uploads,
 )
@@ -389,6 +391,11 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.get("/api/projects/{project_id}/timeline/revisions")
     def get_timeline_revisions(project_id: int, s: DbSession) -> list[timelines.StepOut]:
         return timelines.revisions(s, projects.get(s, project_id))
+
+    @app.get("/api/projects/{project_id}/timeline/filters/{filter_id}/cues")
+    def get_filter_cues(project_id: int, filter_id: str, s: DbSession) -> timeline_effects.CuesOut:
+        doc = timelines.get(s, projects.get(s, project_id)).doc
+        return timeline_effects.cues_of(doc, filter_id, timelines.rate_of(s, doc))
 
     @app.post("/api/projects/{project_id}/timeline/add", status_code=201)
     def post_timeline_add(project_id: int, b: TimelineAddIn, s: DbSession) -> timelines.TimelineOut:

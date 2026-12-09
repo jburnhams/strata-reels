@@ -379,6 +379,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/timeline/filters/{filter_id}/cues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Filter Cues */
+        get: operations["get_filter_cues_api_projects__project_id__timeline_filters__filter_id__cues_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/timeline/revisions": {
         parameters: {
             query?: never;
@@ -1800,6 +1817,29 @@ export interface components {
             kind: "pin" | "ban" | "lock";
             /** Start Seconds */
             start_seconds: number;
+        };
+        /**
+         * CueOut
+         * @description One event of a filter: what, and from when to when on the timeline (exact seconds).
+         */
+        CueOut: {
+            /** End */
+            end: string;
+            /** Intensity */
+            intensity: number;
+            /** Kind */
+            kind: string;
+            /** T */
+            t: string;
+        };
+        /** CuesOut */
+        CuesOut: {
+            /** Cues */
+            cues: components["schemas"]["CueOut"][];
+            /** Filter */
+            filter: string;
+            /** Rate */
+            rate: string;
         };
         /**
          * Cut
@@ -4227,6 +4267,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TimelineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_filter_cues_api_projects__project_id__timeline_filters__filter_id__cues_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                filter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CuesOut"];
                 };
             };
             /** @description Validation Error */
