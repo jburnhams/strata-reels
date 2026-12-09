@@ -221,6 +221,7 @@ class FitReferenceIn(BaseModel):
     method: str = "mkl"  # mkl | reinhard | quantile
     luma: str = "keep"  # keep | match
     max_shift: float = 12.0  # Lab cap on any colour move
+    fix: bool | None = None  # override project.neutralise for draft studio previews
 
 
 class MatchSetIn(BaseModel):
@@ -232,6 +233,7 @@ class MatchSetIn(BaseModel):
     look: str | None = None  # optional shared look composed after exposure and set match
     strength: float = 1.0
     max_shift: float = 12.0
+    fix: bool | None = None  # override project.neutralise for draft studio previews
 
 
 class StudioTagItemIn(BaseModel):
@@ -631,6 +633,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             method=b.method,
             luma=b.luma,
             max_shift=b.max_shift,
+            fix=b.fix,
         )
 
     @app.post("/api/projects/{project_id}/colour-studio/match-set")
@@ -644,6 +647,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             look=b.look or None,
             strength=b.strength,
             max_shift=b.max_shift,
+            fix=b.fix,
         )
 
     @app.put("/api/projects/{project_id}/colour-studio/apply-set")

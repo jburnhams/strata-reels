@@ -9,7 +9,7 @@
 // - video clips offer a "Preview video" button that renders and plays a short MP4 slice with the active fix and look;
 // - per-source tagging ("Tag N sources") writes the chosen (or set-matched) look onto the ticked sources in this project.
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   AsyncButton,
   Button,
@@ -129,6 +129,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
   const [matched, setMatched] = useState<MatchedSet | null>(null)
   const [comparing, setComparing] = useState<CompareTarget | null>(null)
   const [compareMode, setCompareMode] = useState<CompareMode>('swipe')
+  const draftGen = useRef(0)
 
   const query = { ...(chosen === NONE ? {} : { look: chosen }), strength, fix }
   const studio = useLoad({
@@ -138,25 +139,29 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
   const names = new Map((looks.status === 'ready' ? looks.data : []).map(l => [l.id, l.name]))
   if (fitted) names.set(fitted.id, fitted.label)
 
+  const invalidateMatch = () => {
+    draftGen.current += 1
+    setMatched(null)
+  }
   const pickLook = (next: string) => {
     setChosen(next)
-    setMatched(null)
+    invalidateMatch()
   }
   const pickStrength = (next: number) => {
     setStrength(next)
-    setMatched(null)
+    invalidateMatch()
   }
   const pickFix = (next: boolean) => {
     setFix(next)
-    setMatched(null)
+    invalidateMatch()
   }
   const pickExposure = (next: number) => {
     setExposure(next)
-    setMatched(null)
+    invalidateMatch()
   }
   const pickMatch = (next: number) => {
     setMatchStrength(next)
-    setMatched(null)
+    invalidateMatch()
   }
 
   const projectChanged =
@@ -207,6 +212,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
         method: 'mkl',
         luma: 'keep',
         max_shift: 12,
+        fix,
       },
     })
     const shiftText = Object.entries(res.shift)
@@ -221,6 +227,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
   })
 
   const runMatch = useAsyncAction(async (ids: number[]) => {
+    const gen = draftGen.current
     const res = await api.post('/api/projects/{project_id}/colour-studio/match-set', {
       path: { project_id: project.id },
       json: {
@@ -230,8 +237,10 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
         look: chosen === NONE ? null : chosen,
         strength,
         max_shift: 12,
+        fix,
       },
     })
+    if (draftGen.current !== gen) return
     setMatched({
       bySource: new Map(res.members.map(m => [m.source_id, { look_id: m.look_id, stops: m.stops, distance: m.distance }])),
       spread: res.spread,

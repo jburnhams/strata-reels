@@ -1323,6 +1323,17 @@
    "FitReferenceIn": {
     "additionalProperties": false,
     "properties": {
+     "fix": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fix"
+     },
      "luma": {
       "default": "keep",
       "title": "Luma",
@@ -1968,6 +1979,17 @@
       "default": 0.7,
       "title": "Exposure",
       "type": "number"
+     },
+     "fix": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fix"
      },
      "look": {
       "anyOf": [

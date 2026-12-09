@@ -93,3 +93,46 @@ def test_a_picture_is_a_jpeg_in_one_of_the_three_ways(three):
             assert f.read(3) == b"\xff\xd8\xff"
     with pytest.raises(KeyError, match="no way"):
         colourstudio.picture(s, project, made[0], "other", None, 1.0)
+
+
+def test_preview_video_encodes_a_playable_mp4(db_env: str, tmp_path):
+    from strata_python import media
+
+    from app import looks
+
+    clip = tmp_path / "sample.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0xD08040:size=320x241:duration=2:rate=25",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-vf",
+            "scale=320:240",
+            str(clip),
+        ],
+        check=True,
+    )
+    engine = jobs.records()
+    with Session(engine, expire_on_commit=False) as s:
+        project = projects.create(s, "VideoPreview")
+        source, _ = sources.add(s, str(clip))
+        source.sha256 = "ab" * 32
+        projects.add_source(s, project, source)
+        s.commit()
+        out = colourstudio.preview_video(s, project, source, LOOK, 1.0, fix=False, seconds=1.5)
+
+    mp4_path = looks.video_preview_path(out.key)
+    probed = media.probe(mp4_path)
+    assert probed.video is not None
+    assert probed.video.width % 2 == 0
+    assert probed.video.height % 2 == 0
+    assert out.duration == 1.5

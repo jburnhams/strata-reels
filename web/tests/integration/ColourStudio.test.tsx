@@ -171,21 +171,10 @@ describe('Colour tab', () => {
     await waitFor(() => expect(screen.queryByText(/Matched \(0\.\d+ stops\)/)).not.toBeInTheDocument())
   })
 
-  it('applies look and colour-fix toggle to the project, compares pictures up close, and previews a video clip', async () => {
+  it('applies project-wide look and colour-fix toggle from the unified Colour tab', async () => {
     const { user } = openApp('/projects/1?tab=colour')
     await screen.findByRole('list', { name: 'Sources' })
 
-    // Generate a preview video with no look first, then with Warm slide
-    const previewBtns = screen.getAllByRole('button', { name: 'Preview video' })
-    await user.click(previewBtns[0]!)
-    const videoDialog = await screen.findByRole('dialog')
-    const video = videoDialog.querySelector('video')
-    expect(video).not.toBeNull()
-    expect(video?.getAttribute('src')).toContain('/api/looks/video-previews/')
-    await user.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-
-    // Project-wide look + neutralise switch
     const applyProject = screen.getByRole('button', { name: 'Apply to project' })
     expect(applyProject).toBeDisabled()
     await user.click(screen.getByRole('switch', { name: /Fix each shot's colour first/ }))
@@ -195,14 +184,12 @@ describe('Colour tab', () => {
     await user.click(await screen.findByRole('radio', { name: /Warm slide/ }))
     await user.click(screen.getByRole('button', { name: /Apply to project|Applied/ }))
     await waitFor(() => expect(mock.projects[0]?.look).toBe('builtin:warm-slide'))
+  })
 
-    // Preview video with Warm slide active
-    await user.click(screen.getAllByRole('button', { name: /Preview video|Ready/ })[0]!)
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
-    await user.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  it('opens a full-size strata-react Compare dialog when clicking any source picture', async () => {
+    const { user } = openApp('/projects/1?tab=colour')
+    await screen.findByRole('list', { name: 'Sources' })
 
-    // Click an image to open the full-size strata-react Compare dialog, switch pairs, and close
     const asShotImgs = await screen.findAllByRole('img', { name: /as shot/ })
     await user.click(asShotImgs[0]!)
     const dialog = await screen.findByRole('dialog')
@@ -211,18 +198,62 @@ describe('Colour tab', () => {
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
-    // Click the Fixed image and With-the-look image to exercise their default comparison pairs
     const fixedImgs = await screen.findAllByRole('img', { name: /colour fixed/ })
     await user.click(fixedImgs[0]!)
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
-    await user.click(screen.getByRole('switch', { name: /Fix each shot's colour first/ }))
     const lookImgs = await screen.findAllByRole('img', { name: /with the look/ })
     await user.click(lookImgs[0]!)
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('generates and plays a preview video of a clip with or without a look', async () => {
+    const { user } = openApp('/projects/1?tab=colour')
+    await screen.findByRole('list', { name: 'Sources' })
+
+    const previewBtns = screen.getAllByRole('button', { name: 'Preview video' })
+    await user.click(previewBtns[0]!)
+    const videoDialog = await screen.findByRole('dialog')
+    const video = videoDialog.querySelector('video')
+    expect(video).not.toBeNull()
+    expect(video?.getAttribute('src')).toContain('/api/looks/video-previews/')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    await user.click(await screen.findByRole('radio', { name: /Warm slide/ }))
+    await user.click(screen.getAllByRole('button', { name: /Preview video|Ready/ })[0]!)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('ignores a stale match-set response when draft settings change mid-flight', async () => {
+    let release!: () => void
+    server.use(
+      http.post('*/api/projects/1/colour-studio/match-set', async () => {
+        await new Promise<void>(r => {
+          release = r
+        })
+        return HttpResponse.json({
+          members: [{ source_id: 1, look_id: 'ref:aaaaaaaaaaaaaaaa', stops: 0.2, shift: { L: 0, a: 0, b: 0 }, scale: 1, distance: 3.1 }],
+          exposure: 0.7,
+          match: 0,
+          target_luma: 0.18,
+          spread: null,
+        })
+      }),
+    )
+    const { user } = openApp('/projects/1?tab=colour')
+    await screen.findByRole('list', { name: 'Sources' })
+    await user.click(await screen.findByRole('button', { name: 'Match set' }))
+    await waitFor(() => expect(release).toBeDefined())
+    await user.click(screen.getByRole('switch', { name: /Fix each shot's colour first/ }))
+    release()
+    await waitFor(() => expect(screen.getByRole('button', { name: /Match set|Matched/ })).toBeEnabled())
+    expect(screen.queryByText(/Matched \(0\.\d+ stops\)/)).not.toBeInTheDocument()
   })
 })

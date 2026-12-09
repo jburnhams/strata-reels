@@ -236,6 +236,7 @@ export const paths = {
   timelineRenderFile: '/api/projects/:id/timeline/renders/:render/file',
   looks: '/api/looks',
   lookExport: '/api/looks/export',
+  lookVideoPreview: '/api/looks/video-previews/:key.mp4',
   projectLook: '/api/projects/:id/look',
   lookSamples: '/api/projects/:id/look/samples',
   lookSample: '/api/projects/:id/look/samples/:n',
@@ -454,7 +455,11 @@ export const handlers = [
               },
         distance:
           shown.length > 1 && i !== 2
-            ? { shot: far(i, 9), fixed: far(i, 6), look: far(i, look ? 3 : 6) }
+            ? {
+                shot: far(i, 9),
+                fixed: far(i, 6),
+                look: far(i, look ? 3 : (q.get('fix') !== null ? q.get('fix') === 'true' : p.neutralise) ? 6 : 9),
+              }
             : { shot: null, fixed: null, look: null },
       }
     })
@@ -463,8 +468,8 @@ export const handlers = [
   }),
   http.get(at(paths.colourStudioPicture), ({ params, request }) => {
     const q = new URL(request.url).searchParams
-    // The real third picture lays the fix only when the project has it on (`colourstudio.picture`).
-    const fixed = params.way === 'fixed' || (params.way === 'look' && (projectOf(params.id)?.neutralise ?? true))
+    const useFix = q.get('fix') !== null ? q.get('fix') === 'true' : (projectOf(params.id)?.neutralise ?? true)
+    const fixed = params.way === 'fixed' || (params.way === 'look' && useFix)
     return new HttpResponse(sampleSvg(params.way === 'look' ? q.get('look') : null, Number(q.get('strength') ?? 1), fixed), {
       headers: { 'Content-Type': 'image/svg+xml' },
     })
@@ -558,6 +563,7 @@ export const handlers = [
       duration: body.seconds ?? 5,
     })
   }),
+  http.get(at(paths.lookVideoPreview), () => new HttpResponse(new Uint8Array([0, 0, 0, 24]), { headers: { 'Content-Type': 'video/mp4' } })),
   http.get(at(paths.lookSamples), ({ params }) =>
     projectOf(params.id)
       ? HttpResponse.json(

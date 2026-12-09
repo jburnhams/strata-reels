@@ -420,6 +420,8 @@ def preview_video(
     fix: grade.Grade | None = None,
     *,
     source_sha: str | None = None,
+    colour_family: str | None = None,
+    interlaced: bool = False,
 ) -> tuple[str, str]:
     """Render (or reuse) a short MP4 clip of `source_path` from `[start, start + duration)` with `fix` and `look_id`
     applied through the same filter graph as renders. Returns `(key, file_path)`."""
@@ -427,8 +429,8 @@ def preview_video(
         raise ValueError("source file is missing")
     if not math.isfinite(start) or start < 0.0:
         raise ValueError("start must be 0 or more")
-    if not math.isfinite(duration) or not 0.5 <= duration <= 30.0:
-        raise ValueError("duration must be between 0.5 and 30 seconds")
+    if not math.isfinite(duration) or not 0.0 < duration <= 30.0:
+        raise ValueError("duration must be above 0 and at most 30 seconds")
     look = resolve(look_id, strength)
     fix = None if fix is not None and fix.is_identity else fix
     file_sig = source_sha or files.sha256_hex(source_path)
@@ -442,6 +444,8 @@ def preview_video(
                 shown,
                 VIDEO_PREVIEW_HEIGHT,
                 RECIPE,
+                colour_family,
+                interlaced,
                 None if fix is None else fix.to_json(),
             )
         ).encode()
@@ -450,10 +454,16 @@ def preview_video(
     out = os.path.join(folder(), "video-previews", f"{key}.mp4")
     if os.path.isfile(out):
         return key, out
-    pre = f"scale=w=-2:h='min(ih,{VIDEO_PREVIEW_HEIGHT})',format=yuv420p"
+    pre_parts: list[str] = []
+    if interlaced:
+        pre_parts.append("yadif=mode=0:parity=-1:deint=1")
+    pre_parts.append(f"scale=w=-2:h='trunc(min(ih,{VIDEO_PREVIEW_HEIGHT})/2)*2'")
+    pre_parts.extend(grade.to_709(colour_family))
+    pre_parts.append("format=yuv420p")
     fixed = grade.fix_filters(fix)
     if fixed:
-        pre = ",".join([pre, *fixed, "format=yuv420p"])
+        pre_parts.extend([*fixed, "format=yuv420p"])
+    pre = ",".join(pre_parts)
     extra: list[str] = []
     if look is None or look.strength == 0.0:
         graph = f"[0:v]{pre}[out]"
@@ -487,6 +497,12 @@ def preview_video(
                 "23",
                 "-pix_fmt",
                 "yuv420p",
+                "-colorspace",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-color_primaries",
+                "bt709",
                 "-c:a",
                 "aac",
                 "-b:a",

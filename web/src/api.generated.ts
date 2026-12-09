@@ -2227,6 +2227,8 @@ export interface components {
         };
         /** FitReferenceIn */
         FitReferenceIn: {
+            /** Fix */
+            fix?: boolean | null;
             /**
              * Luma
              * @default keep
@@ -2528,6 +2530,8 @@ export interface components {
              * @default 0.7
              */
             exposure: number;
+            /** Fix */
+            fix?: boolean | null;
             /** Look */
             look?: string | null;
             /**
