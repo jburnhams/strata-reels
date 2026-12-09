@@ -81,3 +81,30 @@ export const slowPush = (): Waypoint[] => [
   { t: 0, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' },
   { t: 1, cx: 0.5, cy: 0.5, zoom: 1.33, ease: 'inout' },
 ]
+
+/** Easing curve matching strata-python's camera effect (`inout`, `in`, `out`, `linear`, `hold`). */
+export function easeValue(u: number, ease: string): number {
+  const x = clamp(u, 0, 1)
+  if (ease === 'linear') return x
+  if (ease === 'in') return x * x
+  if (ease === 'out') return 1 - (1 - x) * (1 - x)
+  if (ease === 'hold') return x < 1 ? 0 : 1
+  return x * x * x * (x * (x * 6 - 15) + 10) // inout: smootherstep
+}
+
+/** Sample the camera window at normalized time `t` (0..1) along a path of any length (>= 1), with log-space zoom interpolation. */
+export function sampleBox(path: readonly Waypoint[], t: number, src: readonly [number, number], aspect = OUTPUT_ASPECT): Box {
+  const at = clamp(t, 0, 1)
+  const first = path[0] as Waypoint
+  const last = path[path.length - 1] as Waypoint
+  if (path.length === 1 || at <= first.t) return boxOf(first, src, aspect)
+  if (at >= last.t) return boxOf(last, src, aspect)
+  let seg = 0
+  while (seg < path.length - 2 && (path[seg + 1] as Waypoint).t < at) seg += 1
+  const a = path[seg] as Waypoint
+  const b = path[seg + 1] as Waypoint
+  const span = Math.max(b.t - a.t, 1e-6)
+  const u = easeValue((at - a.t) / span, b.ease)
+  const zoom = Math.exp(Math.log(Math.max(a.zoom, 1)) + u * (Math.log(Math.max(b.zoom, 1)) - Math.log(Math.max(a.zoom, 1))))
+  return boxOf({ t: at, cx: a.cx + (b.cx - a.cx) * u, cy: a.cy + (b.cy - a.cy) * u, zoom, ease: b.ease }, src, aspect)
+}

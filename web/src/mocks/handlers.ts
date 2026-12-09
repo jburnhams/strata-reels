@@ -221,6 +221,8 @@ export const paths = {
   projectUploads: '/api/projects/:id/uploads',
   projectPeople: '/api/projects/:id/people',
   projectSongs: '/api/projects/:id/songs',
+  projectMotion: '/api/projects/:id/motion',
+  sourceMotion: '/api/sources/:id/motion',
   filterKinds: '/api/filter-kinds',
   timeline: '/api/projects/:id/timeline',
   timelineAdd: '/api/projects/:id/timeline/add',
@@ -571,6 +573,47 @@ export const handlers = [
   }),
   // src/app/filter_kinds.py: what a timeline can hold as filters, each with its settings, and the presets.
   http.get(at(paths.filterKinds), () => HttpResponse.json(filterKinds)),
+  http.get(at(paths.projectMotion), ({ params }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const videos = p.sourceIds.flatMap(id => sourceOf(id) ?? []).filter(s => s.kind === 'video')
+    return HttpResponse.json(
+      videos.map((s, i) => ({
+        source_id: s.id,
+        name: s.name,
+        measured: i === 0,
+        motion:
+          i === 0
+            ? {
+                source_id: s.id,
+                source_name: s.name,
+                frames: 50,
+                rate: 25,
+                seconds: 2,
+                peak: { dx: 0.01, dy: 0.008, zoom: 0.002, roll: 0.3 },
+                lost: 0,
+                clipped: false,
+                track: { rate: 25, dx: [0, 0.01], dy: [0, -0.01], zoom: [0, 0], roll: [0, 0.2] },
+              }
+            : null,
+      })),
+    )
+  }),
+  http.post(at(paths.sourceMotion), ({ params }) => {
+    const s = sourceOf(params.id)
+    if (!s) return notFound(`no source ${String(params.id)}`)
+    return HttpResponse.json({
+      source_id: s.id,
+      source_name: s.name,
+      frames: 75,
+      rate: 25,
+      seconds: 3,
+      peak: { dx: 0.012, dy: 0.009, zoom: 0.003, roll: 0.4 },
+      lost: 0,
+      clipped: false,
+      track: { rate: 25, dx: [0, 0.012], dy: [0, -0.009], zoom: [0, 0.001], roll: [0, 0.3] },
+    })
+  }),
   // src/app/timelines.py: a project's one timeline, saved as a revision per edit; an edit on an older revision is a 409.
   http.get(at(paths.timeline), ({ params }) => {
     const p = projectOf(params.id)

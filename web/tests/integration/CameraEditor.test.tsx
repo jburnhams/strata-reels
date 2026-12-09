@@ -134,4 +134,73 @@ describe('The camera path editor', () => {
     expect(screen.getByRole('button', { name: 'Remove Start' })).toBeDisabled()
     expect(screen.getByRole('combobox', { name: 'Ease into Start' })).toBeDisabled()
   })
+
+  it('watches a 3-point path at the output aspect and stops cleanly', async () => {
+    const user = userEvent.setup()
+    const three = [PUSH[0]!, { t: 0.5, cx: 0.4, cy: 0.5, zoom: 1.5, ease: 'out' }, PUSH[1]!]
+    const { rerender } = renderWithStrata(
+      <CameraEditor
+        filter={filter}
+        settings={[]}
+        values={{ waypoints: three }}
+        onChange={() => undefined}
+        picture={{ src: '/k.jpg', width: 1000, height: 500 }}
+        outputAspect={4 / 3}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Watch' }))
+    const preview = screen.getByLabelText('Camera path preview')
+    expect(preview).toBeInTheDocument()
+    expect(within(preview).getByRole('img', { name: 'Camera move preview' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(screen.queryByLabelText('Camera path preview')).not.toBeInTheDocument()
+
+    // Also covers watch without a picture
+    rerender(<CameraEditor filter={filter} settings={[]} values={{ waypoints: three }} onChange={() => undefined} picture={null} />)
+    await user.click(screen.getByRole('button', { name: 'Watch' }))
+    expect(screen.getByLabelText('Camera path preview')).toHaveTextContent('%')
+  })
+
+  it('picks a measured clip motion source or measures an unmeasured tape', async () => {
+    const user = userEvent.setup()
+    const patches: Record<string, unknown>[] = []
+    function MotionHarness() {
+      const [motion, setMotion] = useState<unknown>({})
+      return (
+        <CameraEditor
+          filter={filter}
+          settings={[]}
+          values={{ waypoints: PUSH, motion }}
+          onChange={p => {
+            patches.push(p)
+            if ('motion' in p) setMotion(p.motion)
+          }}
+          projectId={1}
+        />
+      )
+    }
+    const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderWithStrata(
+      <QueryClientProvider client={qc}>
+        <MotionHarness />
+      </QueryClientProvider>,
+    )
+    const select = await screen.findByRole('combobox', { name: 'Motion of a clip' })
+    await waitFor(() => expect(within(select).getAllByRole('option').length).toBeGreaterThan(2))
+    const options = within(select).getAllByRole('option') as HTMLOptionElement[]
+
+    // Select the first (already measured) tape
+    await user.selectOptions(select, options[1]!.value)
+    expect(await screen.findByText(/Clip motion active: 2 frames at 25 fps/)).toBeInTheDocument()
+
+    // Clear back to None
+    await user.selectOptions(select, '')
+    expect(patches.at(-1)).toEqual({ motion: null })
+
+    // Select an unmeasured tape and click Measure motion
+    await user.selectOptions(select, options[2]!.value)
+    await user.click(await screen.findByRole('button', { name: 'Measure motion' }))
+    expect(await screen.findByText(/Clip motion active: 2 frames at 25 fps/)).toBeInTheDocument()
+  })
 })

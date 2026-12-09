@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { boxOf, newTime, OUTPUT_ASPECT, readWaypoints, retime, slowPush, waypointOf } from '../../src/screens/cameraPath'
+import {
+  boxOf,
+  easeValue,
+  newTime,
+  OUTPUT_ASPECT,
+  readWaypoints,
+  retime,
+  sampleBox,
+  slowPush,
+  waypointOf,
+} from '../../src/screens/cameraPath'
 
 const SRC = [4000, 3000] as const // a 4:3 photo: the 16:9 window at zoom 1 is as wide as the photo
 
@@ -68,5 +78,28 @@ describe('camera path list', () => {
     const at = (t: number) => ({ t, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' as const })
     expect(newTime([at(0), at(0.2), at(1)])).toBe(0.6)
     expect(newTime([at(0), at(1), at(1)])).toBe(0.5)
+  })
+  it('evaluates eases and samples paths of 1, 2 or more waypoints at a chosen output aspect', () => {
+    expect(easeValue(0.5, 'linear')).toBe(0.5)
+    expect(easeValue(0.5, 'in')).toBe(0.25)
+    expect(easeValue(0.5, 'out')).toBe(0.75)
+    expect(easeValue(0.5, 'hold')).toBe(0)
+    expect(easeValue(1, 'hold')).toBe(1)
+    expect(easeValue(0.5, 'inout')).toBe(0.5)
+
+    const three = [
+      { t: 0, cx: 0.2, cy: 0.5, zoom: 1, ease: 'linear' },
+      { t: 0.5, cx: 0.5, cy: 0.5, zoom: 2, ease: 'linear' },
+      { t: 1, cx: 0.8, cy: 0.5, zoom: 4, ease: 'linear' },
+    ]
+    const b0 = sampleBox(three, 0, [1000, 1000], 4 / 3)
+    const bMid = sampleBox(three, 0.5, [1000, 1000], 4 / 3)
+    const b34 = sampleBox(three, 0.75, [1000, 1000], 4 / 3)
+    const b1 = sampleBox(three, 1, [1000, 1000], 4 / 3)
+    expect(b0.w / b0.h).toBeCloseTo(4 / 3)
+    expect(bMid.w).toBeCloseTo(b0.w / 2)
+    expect(b34.w).toBeLessThan(bMid.w)
+    expect(b34.w).toBeGreaterThan(b1.w)
+    expect(sampleBox([three[0]!], 0.5, [1000, 1000], 4 / 3)).toEqual(b0)
   })
 })
