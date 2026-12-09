@@ -174,11 +174,11 @@ def _make(spec: _Spec):
 
         hue_deg = math.degrees(math.atan2(b, a)) % 360.0
 
-        # Midtone chroma gain with smooth roll-off in deep shadows (L < 0.25) and highlights (L > 0.80).
+        # Midtone chroma gain with smooth roll-off toward ext_chroma in deep shadows (L < 0.28) and highlights (L > 0.78).
         w_shadow = _smoothstep(0.10, 0.28, L_out)
         w_high = 1.0 - _smoothstep(0.78, 0.94, L_out)
         w_mid = w_shadow * w_high
-        c_scale = spec.mid_chroma * (spec.ext_chroma + (1.0 - spec.ext_chroma) * w_mid)
+        c_scale = spec.ext_chroma + (spec.mid_chroma - spec.ext_chroma) * w_mid
         C_out = C * c_scale
 
         # Selective hue shifts (weighted by chroma so neutrals stay untouched; skin around 45-65 deg is protected).

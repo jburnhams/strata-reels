@@ -78,13 +78,16 @@ def test_skin_hue_stays_within_five_degrees_across_complexions(fn):
 
 
 def test_foliage_and_blue_hue_shifts_and_selective_density():
+    from dataclasses import replace
+
     foliage = (0.28, 0.55, 0.24)
     cyan_blue = (0.16, 0.48, 0.68)
     sat_red = (0.82, 0.15, 0.15)
+    sat_blue = (0.15, 0.24, 0.82)
+    skin = (0.68, 0.48, 0.37)
 
     _, _, h_f0 = _oklch(foliage)
     _, _, h_b0 = _oklch(cyan_blue)
-    L_r0, _, _ = _oklch(sat_red)
 
     # Reversal & Cinema shift foliage slightly negative (toward yellow-green) and cyan-blue slightly positive
     for fn in (F.family_film_reversal, F.family_film_cinema):
@@ -99,11 +102,49 @@ def test_foliage_and_blue_hue_shifts_and_selective_density():
     assert abs(_hue_diff_deg(h_f0, h_fm)) < 0.5
     assert abs(_hue_diff_deg(h_b0, h_bm)) < 0.5
 
-    # Selective density darkens saturated red more on reversal than on modern documentary
-    L_r_rev, _, _ = _oklch(F.family_film_reversal(sat_red))
-    L_r_mod, _, _ = _oklch(F.modern_documentary(sat_red))
-    assert L_r_rev < L_r_mod
-    assert L_r0 > 0.0
+    # Selective density darkens saturated red and blue relative to a density-free control, while leaving skin untouched
+    spec = F._Spec(
+        ys=(0.005, 0.05, 0.19, 0.37, 0.50, 0.635, 0.82, 0.95, 0.995),
+        mid_chroma=1.12,
+        ext_chroma=0.70,
+        foliage_deg=-7.0,
+        blue_deg=5.0,
+        density=0.04,
+    )
+    with_density = F._make(spec)
+    no_density = F._make(replace(spec, density=0.0))
+    assert _oklch(with_density(sat_red))[0] < _oklch(no_density(sat_red))[0] - 0.01
+    assert _oklch(with_density(sat_blue))[0] < _oklch(no_density(sat_blue))[0] - 0.01
+    assert abs(_oklch(with_density(skin))[0] - _oklch(no_density(skin))[0]) < 1e-3
+
+
+@pytest.mark.parametrize(
+    ("fn", "mid_gain", "ext_gain"),
+    [
+        (F.family_film_cinema, 1.05, 0.78),
+        (F.family_film_reversal, 1.12, 0.70),
+        (F.family_film_print, 1.02, 0.82),
+        (F.modern_documentary, 1.02, 0.90),
+        (F.modern_bright_family, 1.05, 0.90),
+    ],
+)
+def test_midtone_chroma_gain_and_extreme_rolloff(fn, mid_gain, ext_gain):
+    # Midtone chromatic swatch stays well inside gamut so chroma gain is directly measurable
+    mid_swatch = (0.58, 0.45, 0.38)
+    _, c_mid_in, _ = _oklch(mid_swatch)
+    _, c_mid_out, _ = _oklch(fn(mid_swatch))
+    assert abs((c_mid_out / c_mid_in) - mid_gain) < 0.03
+
+    # Deep shadow and near-white swatches roll off chroma below 1.0 toward ext_gain
+    shadow_swatch = (0.05, 0.02, 0.02)
+    high_swatch = (0.98, 0.94, 0.92)
+    for swatch in (shadow_swatch, high_swatch):
+        _, c_in, _ = _oklch(swatch)
+        _, c_out, _ = _oklch(fn(swatch))
+        ratio = c_out / c_in
+        assert ratio < 1.0
+        assert ratio < mid_gain
+        assert ratio >= ext_gain - 0.15
 
 
 def test_flagship_looks_are_first_in_catalogue_and_write_valid_cubes(db_env):
