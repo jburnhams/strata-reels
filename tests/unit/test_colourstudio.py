@@ -476,3 +476,65 @@ def test_fit_reference_rejects_pictureless_target_and_maps_model_errors(
         json={"reference_source_id": ids[0], "source_ids": [ids[0]]},
     )
     assert r.status_code == 502
+
+
+def test_preview_video_renders_caches_and_validates(client: TestClient, engine, tmp_path, monkeypatch):
+    from strata_python import media
+
+    calls: list[list[str]] = []
+
+    def fake_ffmpeg(args: list[str]) -> bytes:
+        calls.append(list(args))
+        out_path = args[-1]
+        with open(out_path, "wb") as f:
+            f.write(b"\x00\x00\x00\x18ftypmp42")
+        return b""
+
+    monkeypatch.setattr(media, "ffmpeg", fake_ffmpeg)
+    with Session(engine, expire_on_commit=False) as s:
+        pid = projects.create(s, "PreviewVid").id
+        tape = tmp_path / "clip.mkv"
+        tape.write_bytes(b"video-bytes" * 200)
+        vsrc, _ = sources.add(s, str(tape), probe=answer(TAPE))
+        vsrc.sha256 = "cd" * 32
+        still = tmp_path / "pic.png"
+        still.write_bytes(b"\x89PNG" + b"x" * 100)
+        isrc, _ = sources.add(s, str(still), probe=answer(STILL))
+        isrc.sha256 = "ef" * 32
+        projects.add_source(s, projects.get(s, pid), vsrc)
+        projects.add_source(s, projects.get(s, pid), isrc)
+        s.commit()
+        vid_id, img_id = vsrc.id, isrc.id
+
+    r = client.post(
+        f"/api/projects/{pid}/colour-studio/{vid_id}/preview-video",
+        json={"look": "builtin:warm-slide", "strength": 0.75, "fix": False, "seconds": 4.0},
+    )
+    assert r.status_code == 200
+    out = r.json()
+    assert out["duration"] == 4.0
+    assert out["url"] == f"/api/looks/video-previews/{out['key']}.mp4"
+    assert len(calls) == 1
+    assert any("lut3d=" in a for a in calls[0])
+
+    # Second call with identical parameters reuses the cached MP4 without invoking ffmpeg again.
+    r2 = client.post(
+        f"/api/projects/{pid}/colour-studio/{vid_id}/preview-video",
+        json={"look": "builtin:warm-slide", "strength": 0.75, "fix": False, "seconds": 4.0},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["key"] == out["key"]
+    assert len(calls) == 1
+
+    # Serving the cached MP4 succeeds; unknown or malformed key returns 404.
+    served = client.get(out["url"])
+    assert served.status_code == 200
+    assert served.headers["content-type"] == "video/mp4"
+    assert client.get("/api/looks/video-previews/not-a-valid-key.mp4").status_code == 404
+
+    # Stills are rejected with 400.
+    bad = client.post(
+        f"/api/projects/{pid}/colour-studio/{img_id}/preview-video",
+        json={"look": None, "strength": 1.0, "fix": True},
+    )
+    assert bad.status_code == 400

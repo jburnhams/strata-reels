@@ -221,6 +221,7 @@ class FitReferenceIn(BaseModel):
     method: str = "mkl"  # mkl | reinhard | quantile
     luma: str = "keep"  # keep | match
     max_shift: float = 12.0  # Lab cap on any colour move
+    fix: bool | None = None  # override project.neutralise for draft studio previews
 
 
 class MatchSetIn(BaseModel):
@@ -232,6 +233,7 @@ class MatchSetIn(BaseModel):
     look: str | None = None  # optional shared look composed after exposure and set match
     strength: float = 1.0
     max_shift: float = 12.0
+    fix: bool | None = None  # override project.neutralise for draft studio previews
 
 
 class StudioTagItemIn(BaseModel):
@@ -246,6 +248,15 @@ class StudioApplySetIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[StudioTagItemIn]
+
+
+class PreviewVideoIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    look: str | None = None
+    strength: float = 1.0
+    fix: bool | None = None
+    seconds: float = looks.VIDEO_PREVIEW_SECONDS
 
 
 class ProjectSourceIn(BaseModel):
@@ -547,6 +558,10 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
+    @app.get("/api/looks/video-previews/{key}.mp4", response_class=FileResponse)
+    def get_look_video_preview(key: str) -> FileResponse:
+        return FileResponse(looks.video_preview_path(key), media_type="video/mp4", headers={"Cache-Control": IMMUTABLE})
+
     @app.put("/api/projects/{project_id}/look")
     def put_project_look(project_id: int, b: LookIn, s: DbSession) -> projects.ProjectDetail:
         project = projects.set_look(s, projects.get(s, project_id), b.look, b.strength, b.neutralise)
@@ -563,19 +578,41 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     # The colour studio (`colourstudio`): one look tried on several of the project's sources and tagged onto the chosen ones.
     @app.get("/api/projects/{project_id}/colour-studio")
     def get_colour_studio(
-        project_id: int, s: DbSession, look: str | None = None, strength: float = 1.0
+        project_id: int, s: DbSession, look: str | None = None, strength: float = 1.0, fix: bool | None = None
     ) -> colourstudio.StudioOut:
-        out = colourstudio.studio(s, projects.get(s, project_id), look or None, strength)
+        out = colourstudio.studio(s, projects.get(s, project_id), look or None, strength, fix=fix)
         results.release(s)
         return out
 
     @app.get("/api/projects/{project_id}/colour-studio/{source_id}/{way}", response_class=FileResponse)
     def get_colour_studio_picture(
-        project_id: int, source_id: int, way: str, s: DbSession, look: str | None = None, strength: float = 1.0
+        project_id: int,
+        source_id: int,
+        way: str,
+        s: DbSession,
+        look: str | None = None,
+        strength: float = 1.0,
+        fix: bool | None = None,
     ) -> FileResponse:
-        path = colourstudio.picture(s, projects.get(s, project_id), one(s, source_id), way, look or None, strength)
+        path = colourstudio.picture(
+            s, projects.get(s, project_id), one(s, source_id), way, look or None, strength, fix=fix
+        )
         results.release(s)
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": REVALIDATE})
+
+    @app.post("/api/projects/{project_id}/colour-studio/{source_id}/preview-video")
+    def post_colour_studio_preview_video(
+        project_id: int, source_id: int, b: PreviewVideoIn, s: DbSession
+    ) -> colourstudio.PreviewVideoOut:
+        return colourstudio.preview_video(
+            s,
+            projects.get(s, project_id),
+            one(s, source_id),
+            b.look or None,
+            b.strength,
+            fix=b.fix,
+            seconds=b.seconds,
+        )
 
     @app.put("/api/projects/{project_id}/colour-studio/apply")
     def put_colour_studio_apply(project_id: int, b: StudioApplyIn, s: DbSession) -> projects.ProjectDetail:
@@ -596,6 +633,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             method=b.method,
             luma=b.luma,
             max_shift=b.max_shift,
+            fix=b.fix,
         )
 
     @app.post("/api/projects/{project_id}/colour-studio/match-set")
@@ -609,6 +647,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             look=b.look or None,
             strength=b.strength,
             max_shift=b.max_shift,
+            fix=b.fix,
         )
 
     @app.put("/api/projects/{project_id}/colour-studio/apply-set")

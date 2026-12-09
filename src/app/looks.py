@@ -21,6 +21,7 @@ A look's id is stable (`builtin:warm-slide`); the file's name carries the recipe
 makes a new file and a new render key, never a silent change under finished renders."""
 
 import hashlib
+import math
 import os
 import re
 import tempfile
@@ -393,6 +394,127 @@ def preview(frame: str, look_id: str | None, strength: float, fix: grade.Grade |
             ]
         )
     return out
+
+
+VIDEO_PREVIEW_HEIGHT = 540
+VIDEO_PREVIEW_SECONDS = 5.0
+_VIDEO_KEY_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+def video_preview_path(key: str) -> str:
+    """Return the path to a cached clip preview video, or raise KeyError when unknown or invalid."""
+    if not _VIDEO_KEY_RE.fullmatch(key):
+        raise KeyError(f"there is no video preview {key}")
+    path = os.path.join(folder(), "video-previews", f"{key}.mp4")
+    if not os.path.isfile(path):
+        raise KeyError(f"there is no video preview {key}")
+    return path
+
+
+def preview_video(
+    source_path: str,
+    start: float,
+    duration: float,
+    look_id: str | None,
+    strength: float,
+    fix: grade.Grade | None = None,
+    *,
+    source_sha: str | None = None,
+    colour_family: str | None = None,
+    interlaced: bool = False,
+) -> tuple[str, str]:
+    """Render (or reuse) a short MP4 clip of `source_path` from `[start, start + duration)` with `fix` and `look_id`
+    applied through the same filter graph as renders. Returns `(key, file_path)`."""
+    if not os.path.isfile(source_path):
+        raise ValueError("source file is missing")
+    if not math.isfinite(start) or start < 0.0:
+        raise ValueError("start must be 0 or more")
+    if not math.isfinite(duration) or not 0.0 < duration <= 30.0:
+        raise ValueError("duration must be above 0 and at most 30 seconds")
+    look = resolve(look_id, strength)
+    fix = None if fix is not None and fix.is_identity else fix
+    file_sig = source_sha or files.sha256_hex(source_path)
+    shown = None if look is None or look.strength == 0.0 else (files.sha256_hex(look.path), round(look.strength, 3))
+    stamp = hashlib.sha256(
+        repr(
+            (
+                file_sig,
+                round(start, 2),
+                round(duration, 2),
+                shown,
+                VIDEO_PREVIEW_HEIGHT,
+                RECIPE,
+                colour_family,
+                interlaced,
+                None if fix is None else fix.to_json(),
+            )
+        ).encode()
+    )
+    key = stamp.hexdigest()[:32]
+    out = os.path.join(folder(), "video-previews", f"{key}.mp4")
+    if os.path.isfile(out):
+        return key, out
+    pre_parts: list[str] = []
+    if interlaced:
+        pre_parts.append("yadif=mode=0:parity=-1:deint=1")
+    pre_parts.append(f"scale=w=-2:h='trunc(min(ih,{VIDEO_PREVIEW_HEIGHT})/2)*2'")
+    pre_parts.extend(grade.to_709(colour_family))
+    pre_parts.append("format=yuv420p")
+    fixed = grade.fix_filters(fix)
+    if fixed:
+        pre_parts.extend([*fixed, "format=yuv420p"])
+    pre = ",".join(pre_parts)
+    extra: list[str] = []
+    if look is None or look.strength == 0.0:
+        graph = f"[0:v]{pre}[out]"
+    else:
+        lines = grade.look_graph(look, "pre", 1 if look.kind == "haldclut" else None, "out")
+        graph = ";".join([f"[0:v]{pre}[pre]", *lines])
+        if look.kind == "haldclut":
+            extra = ["-i", look.path]
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with files.atomic_path(out) as tmp:
+        media.ffmpeg(
+            [
+                "-ss",
+                f"{start:.3f}",
+                "-t",
+                f"{duration:.3f}",
+                "-i",
+                source_path,
+                *extra,
+                "-filter_complex",
+                graph,
+                "-map",
+                "[out]",
+                "-map",
+                "0:a?",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                "-pix_fmt",
+                "yuv420p",
+                "-colorspace",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-color_primaries",
+                "bt709",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+                "-f",
+                "mp4",
+                tmp,
+            ]
+        )
+    return key, out
 
 
 class SampleOut(ApiModel):

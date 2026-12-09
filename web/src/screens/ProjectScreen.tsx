@@ -7,7 +7,6 @@ import { useParams } from 'react-router'
 import { DataView, EmptyState, PageHeader, Tabs, TextLink, useLoad } from 'strata-react'
 import { api, keys } from '../api'
 import { ColourStudio } from './ColourStudio'
-import { LookPanel } from './LookPanel'
 import { ProjectPeople } from './ProjectPeople'
 import { ProjectSongs } from './ProjectSongs'
 import { ReelsPanel } from './ReelsScreen'
@@ -38,14 +37,13 @@ export function ProjectScreen() {
         {project => (
           <Tabs
             param="tab"
-            label="Sources, people, songs, timeline, reels, look or colour"
+            label="Sources, people, songs, timeline, reels or colour"
             items={[
               { value: 'sources', label: 'Sources' },
               { value: 'people', label: 'People' },
               { value: 'songs', label: 'Songs' },
               { value: 'timeline', label: 'Timeline' },
               { value: 'reels', label: 'Reels' },
-              { value: 'look', label: 'Look' },
               { value: 'colour', label: 'Colour' },
             ]}
           >
@@ -58,8 +56,6 @@ export function ProjectScreen() {
                 <ProjectPeople project={project} />
               ) : tab === 'songs' ? (
                 <ProjectSongs project={project} />
-              ) : tab === 'look' ? (
-                <LookPanel project={project} />
               ) : tab === 'colour' ? (
                 <ColourStudio project={project} />
               ) : (

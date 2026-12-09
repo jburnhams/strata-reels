@@ -128,10 +128,18 @@ def _distances(colours: dict[int, Lab]) -> dict[int, float]:
     return {i: sum((a - b) ** 2 for a, b in zip(c, middle, strict=True)) ** 0.5 for i, c in colours.items()}
 
 
-def studio(db: Session, project: Project, look: str | None, strength: float) -> StudioOut:
+def studio(
+    db: Session,
+    project: Project,
+    look: str | None,
+    strength: float,
+    *,
+    fix: bool | None = None,
+) -> StudioOut:
     """Every picture-bearing source of `project` in the three ways, with each one's distance from the set's median.
     KeyError for an id that is not a look, ValueError for a strength outside 0 to 1."""
     looks.resolve(look, strength)  # refuse a bad look before any picture is made
+    use_fix = project.neutralise if fix is None else fix
     tagged = projects.source_looks(db, project)
     made: dict[int, dict[str, str]] = {}
     out: list[MemberOut] = []
@@ -155,11 +163,11 @@ def studio(db: Session, project: Project, look: str | None, strength: float) -> 
         if frame is None:
             continue
         path, at = frame
-        fix = _fix(db, source, at)
+        shot_fix = _fix(db, source, at)
         made[source.id] = {
             "shot": looks.preview(path, None, 1.0, None),
-            "fixed": looks.preview(path, None, 1.0, fix),
-            "look": looks.preview(path, look, strength, fix if project.neutralise else None),
+            "fixed": looks.preview(path, None, 1.0, shot_fix),
+            "look": looks.preview(path, look, strength, shot_fix if use_fix else None),
         }
     spread: dict[str, float | None] = dict.fromkeys(WAYS)
     for way in WAYS:
@@ -174,7 +182,16 @@ def studio(db: Session, project: Project, look: str | None, strength: float) -> 
     return StudioOut(members=out, spread=spread)
 
 
-def picture(db: Session, project: Project, source: Source, way: str, look: str | None, strength: float) -> str:
+def picture(
+    db: Session,
+    project: Project,
+    source: Source,
+    way: str,
+    look: str | None,
+    strength: float,
+    *,
+    fix: bool | None = None,
+) -> str:
     """The file of `source`'s picture in one of the three ways. KeyError for a source not in the project, one with no
     picture yet, or a way that is not one of them."""
     if way not in WAYS:
@@ -185,12 +202,78 @@ def picture(db: Session, project: Project, source: Source, way: str, look: str |
     if frame is None:
         raise KeyError(f"{source.name} has no picture yet")
     path, at = frame
-    fix = _fix(db, source, at)
+    shot_fix = _fix(db, source, at)
+    use_fix = project.neutralise if fix is None else fix
     if way == "shot":
         return looks.preview(path, None, 1.0, None)
     if way == "fixed":
-        return looks.preview(path, None, 1.0, fix)
-    return looks.preview(path, look, strength, fix if project.neutralise else None)
+        return looks.preview(path, None, 1.0, shot_fix)
+    return looks.preview(path, look, strength, shot_fix if use_fix else None)
+
+
+class PreviewVideoOut(ApiModel):
+    """A short preview clip rendered with the chosen colour fix and look."""
+
+    key: str
+    url: str
+    start: float = Field(description="start second in the source tape")
+    duration: float = Field(description="length of the preview clip in seconds")
+
+
+def preview_video(
+    db: Session,
+    project: Project,
+    source: Source,
+    look: str | None,
+    strength: float,
+    *,
+    fix: bool | None = None,
+    seconds: float = looks.VIDEO_PREVIEW_SECONDS,
+) -> PreviewVideoOut:
+    """Generate (or reuse) a short preview video of `source` with the chosen fix and look.
+    KeyError for a source not in the project or an unknown look, ValueError for non-video sources or invalid parameters."""
+    if source.id not in {s.id for s in projects.members(db, project)}:
+        raise KeyError(f"{source.name} is not in the project {project.name}")
+    if sources.kind(source) != "video":
+        raise ValueError(f"{source.name} is not a video clip")
+    looks.resolve(look, strength)
+    if not math.isfinite(seconds) or not 0.5 <= seconds <= 30.0:
+        raise ValueError("seconds must be between 0.5 and 30")
+    frame = _frame(db, source)
+    total = source.duration
+    at = frame[1] if frame is not None and frame[1] is not None else (total / 2.0 if total and total > 0 else 0.0)
+    clip_dur = min(seconds, total) if total and total > 0 else seconds
+    if clip_dur <= 0:
+        raise ValueError("source has no duration")
+    start = max(0.0, round(at - clip_dur / 2.0, 2))
+    if total and total > 0:
+        start = min(start, max(0.0, round(total - clip_dur, 2)))
+    use_fix = project.neutralise if fix is None else fix
+    shot_fix = _fix(db, source, at) if use_fix else None
+    probe = media.Probe.from_json(source.path, source.probe) if source.probe else None
+    vstream = probe.video if probe is not None else None
+    colour_family = grade.source_colour(vstream) if vstream is not None else None
+    interlaced = vstream is not None and vstream.raw.get("field_order") not in (None, "", "progressive", "unknown")
+    source_path = source.path
+    source_sha = source.sha256
+    results.release(db)
+    key, _ = looks.preview_video(
+        source_path,
+        start,
+        clip_dur,
+        look,
+        strength,
+        shot_fix,
+        source_sha=source_sha,
+        colour_family=colour_family,
+        interlaced=interlaced,
+    )
+    return PreviewVideoOut(
+        key=key,
+        url=f"/api/looks/video-previews/{key}.mp4",
+        start=start,
+        duration=round(clip_dur, 2),
+    )
 
 
 def apply(db: Session, project: Project, source_ids: list[int], look: str | None, strength: float) -> int:
@@ -227,6 +310,7 @@ def fit_reference(
     method: str = "mkl",
     luma: str = "keep",
     max_shift: float = 12.0,
+    fix: bool | None = None,
 ) -> FitReferenceOut:
     """Fit a `.cube` look that moves the chosen sources' colour statistics toward `reference_source_id`'s picture.
 
@@ -255,6 +339,7 @@ def fit_reference(
         chosen = [s.id for s in members.values() if s.id != reference_source_id and sources.kind(s) != "audio"]
         if not chosen:
             chosen = [reference_source_id]
+    use_fix = project.neutralise if fix is None else fix
     src_pics: list[str] = []
     for i in chosen:
         src = members[i]
@@ -264,11 +349,11 @@ def fit_reference(
                 raise ValueError(f"{src.name} has no picture yet")
             continue
         path, at = frame
-        fix = _fix(db, src, at) if project.neutralise else None
-        src_pics.append(looks.preview(path, None, 1.0, fix))
+        shot_fix = _fix(db, src, at) if use_fix else None
+        src_pics.append(looks.preview(path, None, 1.0, shot_fix))
     if not src_pics:
         raise ValueError("none of the chosen sources have a picture yet")
-    ref_fix = _fix(db, ref_source, ref_frame[1]) if project.neutralise else None
+    ref_fix = _fix(db, ref_source, ref_frame[1]) if use_fix else None
     ref_pic = looks.preview(ref_frame[0], None, 1.0, ref_fix)
     results.release(db)
     answer: dict[str, Any] = sm.run(
@@ -334,6 +419,7 @@ def match_set(
     look: str | None = None,
     strength: float = 1.0,
     max_shift: float = 12.0,
+    fix: bool | None = None,
 ) -> MatchSetOut:
     """Compute per-source `.cube` LUTs via strata-models' `colour-set-match` (set-target exposure with highlight roll-off,
     optional MKL set colour matching, and optional shared `look` composed on top)."""
@@ -353,6 +439,7 @@ def match_set(
     else:
         chosen = [s.id for s in members.values() if sources.kind(s) != "audio"]
 
+    use_fix = project.neutralise if fix is None else fix
     frames_by_id: dict[int, tuple[str, grade.Grade | None, str]] = {}
     req_members: list[dict[str, Any]] = []
     for i in chosen:
@@ -361,9 +448,9 @@ def match_set(
         if frame is None:
             continue
         path, at = frame
-        fix = _fix(db, src, at) if project.neutralise else None
-        fixed_pic = looks.preview(path, None, 1.0, fix)
-        frames_by_id[i] = (path, fix, fixed_pic)
+        shot_fix = _fix(db, src, at) if use_fix else None
+        fixed_pic = looks.preview(path, None, 1.0, shot_fix)
+        frames_by_id[i] = (path, shot_fix, fixed_pic)
         req_members.append({"id": i, "paths": [fixed_pic]})
     if not req_members:
         raise ValueError("none of the chosen sources have a picture yet")
@@ -407,8 +494,8 @@ def match_set(
                 scale=round(float(item.get("scale", 1.0)), 3),
             )
         )
-        path, fix, _ = frames_by_id[sid]
-        colours[sid] = mean_colour(looks.preview(path, look_id, 1.0, fix))
+        path, member_fix, _ = frames_by_id[sid]
+        colours[sid] = mean_colour(looks.preview(path, look_id, 1.0, member_fix))
 
     spread: float | None = None
     if len(colours) >= 2:
