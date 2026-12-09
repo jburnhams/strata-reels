@@ -875,7 +875,11 @@ export const handlers = [
     const p = peopleOf(found.id)
     // The answer may be for part of a group (the person split off the faces that are someone else): those tracks go,
     // and the rest stay a group, as the server regroups what is left.
-    const whole = p.groups.find(g => b.tracks.length > 0 && b.tracks.every(t => g.tracks.includes(t)))
+    const openWhole = p.groups.find(g => b.tracks.length > 0 && b.tracks.every(t => g.tracks.includes(t)))
+    const skippedWhole = openWhole
+      ? undefined
+      : p.skipped_groups.find(g => b.tracks.length > 0 && b.tracks.every(t => g.tracks.includes(t)))
+    const whole = openWhole ?? skippedWhole
     if (!whole) return refused(`${b.tracks.join(', ')} are not tracks of this tape left to answer`)
     const chosen = whole.members.filter(m => b.tracks.includes(m.track))
     const group = { tracks: b.tracks, members: chosen, seconds: Math.round(chosen.reduce((n, m) => n + m.seconds, 0) * 10) / 10 }
@@ -901,13 +905,26 @@ export const handlers = [
         })
       p.people.sort((x, y) => y.seconds - x.seconds)
       p.named += group.tracks.length
-    } else if (b.answer === 'skip') p.skipped += group.tracks.length
-    else p.not_faces += group.tracks.length
+    } else if (b.answer === 'skip') {
+      p.skipped += group.tracks.length
+      p.skipped_groups.push(groupOf(chosen.map(m => [m.track, m.face, m.seconds, m.start])))
+    } else p.not_faces += group.tracks.length
     const rest = whole.members.filter(m => !b.tracks.includes(m.track))
-    p.groups = p.groups.flatMap(g =>
-      g !== whole ? [g] : rest.length ? [{ ...groupOf(rest.map(m => [m.track, m.face, m.seconds, m.start])), suggested: g.suggested }] : [],
-    )
-    p.open = Math.max(0, p.open - group.tracks.length)
+    if (openWhole) {
+      p.groups = p.groups.flatMap(g =>
+        g !== openWhole
+          ? [g]
+          : rest.length
+            ? [{ ...groupOf(rest.map(m => [m.track, m.face, m.seconds, m.start])), suggested: g.suggested }]
+            : [],
+      )
+      p.open = Math.max(0, p.open - group.tracks.length)
+    } else if (skippedWhole) {
+      p.skipped_groups = p.skipped_groups.flatMap(g =>
+        g !== skippedWhole ? [g] : rest.length ? [groupOf(rest.map(m => [m.track, m.face, m.seconds, m.start]))] : [],
+      )
+      p.skipped = Math.max(0, p.skipped - group.tracks.length)
+    }
     if (!p.groups.length) {
       p.done = true
       if (mock.runs[found.id] === tapeRunNaming) mock.runs[found.id] = tapeRunDone

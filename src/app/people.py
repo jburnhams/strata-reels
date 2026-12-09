@@ -503,6 +503,7 @@ class People(ApiModel):
 
     waiting: str | None
     groups: list[Group]
+    skipped_groups: list[Group] = Field(description="groups the person skipped, ready to re-answer")
     people: list[Person]
     open: int = Field(description="tracks nobody has decided about")
     named: int
@@ -519,7 +520,16 @@ def people_of(db: Session, source: Source, *, done: bool) -> People:
     if kept is None or tracked is None:
         waiting = "Faces are followed once the shots are found" if tracked is None else "Faces are being stored"
         return People(
-            waiting=waiting, groups=[], people=[], open=0, named=0, skipped=0, not_faces=0, hidden=0, done=done
+            waiting=waiting,
+            groups=[],
+            skipped_groups=[],
+            people=[],
+            open=0,
+            named=0,
+            skipped=0,
+            not_faces=0,
+            hidden=0,
+            done=done,
         )
     _forget_old()
     faces: dict[str, list[int]] = kept.payload["faces"]
@@ -576,10 +586,35 @@ def people_of(db: Session, source: Source, *, done: bool) -> People:
             )
         )
     people.sort(key=lambda p: (-p.seconds, p.id))
+    tracking = kept.parameters["tracks"]
+    seen_skipped: set[str] = set()
+    skipped_groups: list[Group] = []
+    for o in overrides.active(db, "tape", source.id):
+        if o.kind != SKIP or o.value.get("tracking") != tracking:
+            continue
+        ks = [
+            str(k)
+            for k in o.value["tracks"]
+            if str(k) not in seen_skipped and state.status.get(str(k)) == "skipped" and str(k) in by_id
+        ]
+        if not ks:
+            continue
+        seen_skipped.update(ks)
+        skipped_groups.append(
+            Group(
+                tracks=ks,
+                members=members(source, ks, faces, by_id),
+                seconds=round(sum(by_id[k].end - by_id[k].start for k in ks), 1),
+                first=round(min(by_id[k].start for k in ks), 1),
+                suggested=None,
+            )
+        )
+    skipped_groups.sort(key=lambda g: (-g.seconds, g.first, g.tracks[0]))
     counts = Counter(state.status.values())
     return People(
         waiting=None,
         groups=groups,
+        skipped_groups=skipped_groups,
         people=people,
         open=counts["open"],
         named=counts["named"],

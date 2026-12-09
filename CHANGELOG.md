@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**People tab: view and re-answer skipped groups, and combined person combobox (branch `people-skipped-and-combobox`).** Jonathan: on the people page, add a way to see and re-answer skipped people, and combine "Someone else: their name" and "Or someone named before" into one combobox whose button is "Add to" when a known person is selected or "Create person" when typing a new name.
+- `src/app/people.py`: added `skipped_groups: list[Group]` to `People` (built from active `face-skip` overrides for tracks still in `"skipped"` state, longest on screen first); `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `web/src/screens/TapePeople.tsx`: replaced the separate name input and known-person select with `PersonCombobox` (filters known people as you type, supports mouse and keyboard selection, shows **Add to** when a known person is selected and **Create person** otherwise), and added `SkippedSection` (`Disclosure` listing skipped groups with crops and inline **Re-answer**).
+- `web/src/mocks/tape.ts`, `web/src/mocks/handlers.ts`, `tests/unit/test_people.py`, `web/tests/integration/TapePeople.test.tsx`, and People visual baselines updated.
+
 **Unified Colour & Look tab with click-to-compare and clip preview video (branch `colour-studio-unified`).** Jonathan: merge the Look and Colour screens into one, let images be clicked to view large and compare in different ways with `strata-react`, and add a button to generate a preview video of a clip with the chosen look.
 - `web/src/screens/ProjectScreen.tsx`, `web/src/screens/ColourStudio.tsx`: merged the separate `Look` tab (`LookPanel.tsx` removed) into the single `Colour` tab, bringing the project-wide "Fix each shot's colour first" switch and "Apply to project" action alongside per-source tagging, set matching, reference fitting, and `.cube` export.
 - `web/src/screens/ColourStudio.tsx`: clicking any source picture opens a full-size `Dialog` with `strata-react`'s `Compare` component (side-by-side, swipe, fade, blink, difference) and pair selector; video sources offer a "Preview video" button that renders and plays a short MP4 slice with the active fix and look.

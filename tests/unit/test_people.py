@@ -408,3 +408,29 @@ def test_a_cold_project_read_scans_the_apps_pictures_once_however_many_tapes(eng
         got = people.project_people(s, [one, two])
         assert sorted(p.name or "" for p in got.people) == ["Ann", "Bea"]
         assert len(scans) == 1
+
+
+def test_skipped_groups_can_be_listed_and_reanswered(engine, tmp_path, tape_faces):
+    one = added(engine, tmp_path, "one.mkv", "ab")
+    with Session(engine) as s:
+        tracked(s, one)
+        people.answer(s, one, ["1", "2"], "skip", author="person")
+        s.commit()
+        after_skip = people.people_of(s, one, done=False)
+        assert after_skip.skipped == 2
+        assert len(after_skip.skipped_groups) == 1
+        assert set(after_skip.skipped_groups[0].tracks) == {"1", "2"}
+
+        # Re-answering one track removes only that track from skipped_groups; naming the rest clears it.
+        people.answer(s, one, ["1"], "name", author="person", name="Ann")
+        s.commit()
+        partial = people.people_of(s, one, done=False)
+        assert partial.skipped == 1
+        assert [g.tracks for g in partial.skipped_groups] == [["2"]]
+        assert [p.name for p in partial.people] == ["Ann"]
+
+        people.answer(s, one, ["2"], "not-faces", author="person")
+        s.commit()
+        cleared = people.people_of(s, one, done=False)
+        assert cleared.skipped == 0
+        assert cleared.skipped_groups == []

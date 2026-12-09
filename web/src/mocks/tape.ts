@@ -650,23 +650,6 @@ export const knownPeople = [
 export const cropLink = (face: number | null, source = 5): string | null =>
   face === null ? null : `/api/files/sig${face}/face-crops/${source}/${face}`
 
-/** `GET /api/sources/5/people` once everyone is answered: three named, a few tracks skipped or too small to ask about. */
-export const tapePeople: People = {
-  waiting: null,
-  done: true,
-  groups: [],
-  people: [
-    { id: 2, name: 'Tom', tracks: 38, seconds: 2410.6, face: 21, crop: cropLink(21) },
-    { id: 3, name: 'Ella', tracks: 31, seconds: 1980.2, face: 31, crop: cropLink(31) },
-    { id: 1, name: 'Grandma Rose', tracks: 12, seconds: 1498.8, face: 11, crop: cropLink(11) },
-  ],
-  open: 0,
-  named: 81,
-  skipped: 4,
-  not_faces: 1,
-  hidden: 9,
-}
-
 /** A group of tracks as the server gives it: its members the longest first, its seconds and first start from them. */
 export const groupOf = (
   members: [track: string, face: number | null, seconds: number, start: number][],
@@ -679,10 +662,36 @@ export const groupOf = (
   suggested,
 })
 
+/** `GET /api/sources/5/people` once everyone is answered: three named, a few tracks skipped or too small to ask about. */
+export const tapePeople: People = {
+  waiting: null,
+  done: true,
+  groups: [],
+  skipped_groups: [
+    groupOf([
+      ['ts1', 61, 14.2, 412.0],
+      ['ts2', 62, 6.4, 1520.5],
+      ['ts3', 63, 4.1, 2110.0],
+      ['ts4', 64, 2.3, 3050.0],
+    ]),
+  ],
+  people: [
+    { id: 2, name: 'Tom', tracks: 38, seconds: 2410.6, face: 21, crop: cropLink(21) },
+    { id: 3, name: 'Ella', tracks: 31, seconds: 1980.2, face: 31, crop: cropLink(31) },
+    { id: 1, name: 'Grandma Rose', tracks: 12, seconds: 1498.8, face: 11, crop: cropLink(11) },
+  ],
+  open: 0,
+  named: 81,
+  skipped: 4,
+  not_faces: 1,
+  hidden: 9,
+}
+
 /** The same tape while the people wait to be named: three groups left, the first two with a suggestion. */
 export const tapePeopleNaming: People = {
   ...tapePeople,
   done: false,
+  skipped_groups: [],
   groups: [
     groupOf(
       [
@@ -713,6 +722,7 @@ export const peopleWaiting = (): People => ({
   waiting: 'Faces are followed once the shots are found',
   done: false,
   groups: [],
+  skipped_groups: [],
   people: [],
   open: 0,
   named: 0,

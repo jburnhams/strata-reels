@@ -2813,6 +2813,11 @@ export interface components {
             people: components["schemas"]["Person"][];
             /** Skipped */
             skipped: number;
+            /**
+             * Skipped Groups
+             * @description groups the person skipped, ready to re-answer
+             */
+            skipped_groups: components["schemas"]["Group"][];
             /** Waiting */
             waiting: string | null;
         };
