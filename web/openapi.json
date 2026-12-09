@@ -2261,6 +2261,125 @@
     "title": "MissingDob",
     "type": "object"
    },
+   "MotionIn": {
+    "additionalProperties": false,
+    "properties": {
+     "highpass": {
+      "default": 1.0,
+      "title": "Highpass",
+      "type": "number"
+     },
+     "seconds": {
+      "default": 30.0,
+      "title": "Seconds",
+      "type": "number"
+     },
+     "start": {
+      "default": 0.0,
+      "title": "Start",
+      "type": "number"
+     }
+    },
+    "title": "MotionIn",
+    "type": "object"
+   },
+   "MotionOut": {
+    "description": "A measured camera motion track stored on a video source, ready to hand to `camera`'s `motion` param.",
+    "properties": {
+     "clipped": {
+      "description": "whether any step was clipped to MotionTrack's limits",
+      "title": "Clipped",
+      "type": "boolean"
+     },
+     "frames": {
+      "title": "Frames",
+      "type": "integer"
+     },
+     "lost": {
+      "description": "steps where too few features matched and motion held",
+      "title": "Lost",
+      "type": "integer"
+     },
+     "peak": {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "description": "largest absolute dx, dy, zoom and roll in the track",
+      "title": "Peak",
+      "type": "object"
+     },
+     "rate": {
+      "title": "Rate",
+      "type": "number"
+     },
+     "seconds": {
+      "title": "Seconds",
+      "type": "number"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     },
+     "source_name": {
+      "title": "Source Name",
+      "type": "string"
+     },
+     "track": {
+      "additionalProperties": true,
+      "description": "MotionTrack dict {rate, dx, dy, zoom, roll} for the camera filter",
+      "title": "Track",
+      "type": "object"
+     }
+    },
+    "required": [
+     "source_id",
+     "source_name",
+     "frames",
+     "rate",
+     "seconds",
+     "peak",
+     "lost",
+     "clipped",
+     "track"
+    ],
+    "title": "MotionOut",
+    "type": "object"
+   },
+   "MotionSourceOut": {
+    "description": "One video source of a project, with its stored motion track if it has been measured.",
+    "properties": {
+     "measured": {
+      "title": "Measured",
+      "type": "boolean"
+     },
+     "motion": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MotionOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "source_id",
+     "name",
+     "measured",
+     "motion"
+    ],
+    "title": "MotionSourceOut",
+    "type": "object"
+   },
    "Page_Task_": {
     "properties": {
      "items": {
@@ -7576,6 +7695,49 @@
     "summary": "Get Look Sample"
    }
   },
+  "/api/projects/{project_id}/motion": {
+   "get": {
+    "operationId": "get_project_motion_api_projects__project_id__motion_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/MotionSourceOut"
+         },
+         "title": "Response Get Project Motion Api Projects  Project Id  Motion Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Project Motion"
+   }
+  },
   "/api/projects/{project_id}/people": {
    "get": {
     "operationId": "get_project_people_api_projects__project_id__people_get",
@@ -9476,6 +9638,100 @@
      }
     },
     "summary": "Get Keyframe"
+   }
+  },
+  "/api/sources/{source_id}/motion": {
+   "get": {
+    "operationId": "get_source_motion_api_sources__source_id__motion_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/MotionOut"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "title": "Response Get Source Motion Api Sources  Source Id  Motion Get"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Source Motion"
+   },
+   "post": {
+    "operationId": "post_source_motion_api_sources__source_id__motion_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MotionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MotionOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Source Motion"
    }
   },
   "/api/sources/{source_id}/peaks": {

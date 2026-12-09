@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { boxOf, newTime, OUTPUT_ASPECT, readWaypoints, retime, slowPush, waypointOf } from '../../src/screens/cameraPath'
+import {
+  boxOf,
+  easeValue,
+  newTime,
+  OUTPUT_ASPECT,
+  readWaypoints,
+  retime,
+  sampleBox,
+  slowPush,
+  waypointOf,
+} from '../../src/screens/cameraPath'
 
 const SRC = [4000, 3000] as const // a 4:3 photo: the 16:9 window at zoom 1 is as wide as the photo
 
@@ -68,5 +78,62 @@ describe('camera path list', () => {
     const at = (t: number) => ({ t, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' as const })
     expect(newTime([at(0), at(0.2), at(1)])).toBe(0.6)
     expect(newTime([at(0), at(1), at(1)])).toBe(0.5)
+  })
+  it('evaluates eases and samples paths of 1, 2 or more waypoints at a chosen output aspect', () => {
+    expect(easeValue(0.5, 'linear')).toBe(0.5)
+    expect(easeValue(0.5, 'in')).toBe(0.25)
+    expect(easeValue(0.5, 'out')).toBe(0.75)
+    expect(easeValue(0.5, 'hold')).toBe(0)
+    expect(easeValue(1, 'hold')).toBe(1)
+    expect(easeValue(0.5, 'inout')).toBe(0.5)
+    expect(easeValue(0.25, 'inout')).toBeCloseTo(0.15625) // smoothstep matching strata-python 0.7.1
+
+    const three = [
+      { t: 0, cx: 0.2, cy: 0.5, zoom: 1, ease: 'linear' },
+      { t: 0.5, cx: 0.5, cy: 0.5, zoom: 2, ease: 'linear' },
+      { t: 1, cx: 0.8, cy: 0.5, zoom: 4, ease: 'linear' },
+    ]
+    const b0 = sampleBox(three, 0, [1000, 1000], 4 / 3)
+    const bMid = sampleBox(three, 0.5, [1000, 1000], 4 / 3)
+    const b34 = sampleBox(three, 0.75, [1000, 1000], 4 / 3)
+    const b1 = sampleBox(three, 1, [1000, 1000], 4 / 3)
+    expect(b0.w / b0.h).toBeCloseTo(4 / 3)
+    expect(bMid.w).toBeCloseTo(b0.w / 2)
+    // Log-space zoom midpoint between 2 and 4 is sqrt(8) ~= 2.8284, not linear 3.0
+    expect(b34.w).toBeCloseTo(b0.w / Math.sqrt(8))
+    expect(b1.w).toBeCloseTo(b0.w / 4)
+    expect(sampleBox([three[0]!], 0.5, [1000, 1000], 4 / 3)).toEqual(b0)
+
+    // Smooth (monotone PCHIP) interpolation for 2-point and 3-point paths (including non-monotone interior)
+    const two = [
+      { t: 0, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' },
+      { t: 1, cx: 0.5, cy: 0.5, zoom: 4, ease: 'inout' },
+    ]
+    const s2 = sampleBox(two, 0.25, [1000, 1000], 4 / 3, 'smooth')
+    expect(s2.w).toBeCloseTo(b0.w / Math.sqrt(2)) // smooth 2-point is log-linear: 4^0.25 = sqrt(2)
+    const nonMono = [
+      { t: 0, cx: 0.2, cy: 0.3, zoom: 1, ease: 'inout' },
+      { t: 0.5, cx: 0.8, cy: 0.7, zoom: 3, ease: 'inout' },
+      { t: 1, cx: 0.3, cy: 0.4, zoom: 1.5, ease: 'inout' },
+    ]
+    const s3 = sampleBox(nonMono, 0.25, [1000, 1000], 4 / 3, 'smooth')
+    expect(s3.w / s3.h).toBeCloseTo(4 / 3)
+    const s3b = sampleBox(three, 0.25, [1000, 1000], 4 / 3, 'smooth')
+    expect(s3b.w).toBeLessThan(b0.w)
+    expect(s3b.w).toBeGreaterThan(bMid.w)
+    // Steep end slopes trigger both PCHIP monotonicity clamps (sign flip and 3*d0 cap)
+    const steep = [
+      { t: 0, cx: 0.5, cy: 0.5, zoom: 1, ease: 'inout' },
+      { t: 0.5, cx: 0.52, cy: 0.5, zoom: 1.05, ease: 'inout' },
+      { t: 1, cx: 0.95, cy: 0.5, zoom: 8, ease: 'inout' },
+    ]
+    const sSteep = sampleBox(steep, 0.25, [1000, 1000], 4 / 3, 'smooth')
+    expect(sSteep.w).toBeLessThanOrEqual(b0.w)
+    const revSteep = [
+      { t: 0, cx: 0.5, cy: 0.5, zoom: 1.2, ease: 'inout' },
+      { t: 0.5, cx: 0.4, cy: 0.5, zoom: 1, ease: 'inout' },
+      { t: 1, cx: 0.9, cy: 0.5, zoom: 7, ease: 'inout' },
+    ]
+    expect(sampleBox(revSteep, 0.25, [1000, 1000], 4 / 3, 'smooth').w).toBeGreaterThan(0)
   })
 })

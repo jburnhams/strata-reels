@@ -396,6 +396,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/motion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Motion */
+        get: operations["get_project_motion_api_projects__project_id__motion_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/people": {
         parameters: {
             query?: never;
@@ -1028,6 +1045,24 @@ export interface paths {
         get: operations["get_keyframe_api_sources__source_id__keyframes__name__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/motion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Source Motion */
+        get: operations["get_source_motion_api_sources__source_id__motion_get"];
+        put?: never;
+        /** Post Source Motion */
+        post: operations["post_source_motion_api_sources__source_id__motion_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2610,6 +2645,77 @@ export interface components {
             id: number;
             /** Name */
             name: string | null;
+        };
+        /** MotionIn */
+        MotionIn: {
+            /**
+             * Highpass
+             * @default 1
+             */
+            highpass: number;
+            /**
+             * Seconds
+             * @default 30
+             */
+            seconds: number;
+            /**
+             * Start
+             * @default 0
+             */
+            start: number;
+        };
+        /**
+         * MotionOut
+         * @description A measured camera motion track stored on a video source, ready to hand to `camera`'s `motion` param.
+         */
+        MotionOut: {
+            /**
+             * Clipped
+             * @description whether any step was clipped to MotionTrack's limits
+             */
+            clipped: boolean;
+            /** Frames */
+            frames: number;
+            /**
+             * Lost
+             * @description steps where too few features matched and motion held
+             */
+            lost: number;
+            /**
+             * Peak
+             * @description largest absolute dx, dy, zoom and roll in the track
+             */
+            peak: {
+                [key: string]: number;
+            };
+            /** Rate */
+            rate: number;
+            /** Seconds */
+            seconds: number;
+            /** Source Id */
+            source_id: number;
+            /** Source Name */
+            source_name: string;
+            /**
+             * Track
+             * @description MotionTrack dict {rate, dx, dy, zoom, roll} for the camera filter
+             */
+            track: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * MotionSourceOut
+         * @description One video source of a project, with its stored motion track if it has been measured.
+         */
+        MotionSourceOut: {
+            /** Measured */
+            measured: boolean;
+            motion: components["schemas"]["MotionOut"] | null;
+            /** Name */
+            name: string;
+            /** Source Id */
+            source_id: number;
         };
         /** Page[Task] */
         Page_Task_: {
@@ -4913,6 +5019,37 @@ export interface operations {
             };
         };
     };
+    get_project_motion_api_projects__project_id__motion_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MotionSourceOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_project_people_api_projects__project_id__people_get: {
         parameters: {
             query?: never;
@@ -6244,6 +6381,72 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_motion_api_sources__source_id__motion_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MotionOut"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_source_motion_api_sources__source_id__motion_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MotionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MotionOut"];
+                };
             };
             /** @description Validation Error */
             422: {

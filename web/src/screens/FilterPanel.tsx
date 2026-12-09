@@ -42,6 +42,8 @@ export function FilterPanel({
   phase,
   onEdit,
   onChoose,
+  projectId,
+  outputAspect,
 }: {
   filters: readonly DocFilter[]
   /** The timeline's shots, for the picture an editor draws on. */
@@ -56,6 +58,8 @@ export function FilterPanel({
   onEdit: Edit
   /** Choose a filter (after adding one, or from the list of linked items). */
   onChoose: (id: string) => void
+  projectId?: number
+  outputAspect?: number
 }) {
   // An edit for a filter the document no longer holds is dropped: a slider value still waiting when its form goes away
   // (the filter was deleted from here, or with Delete selection) would otherwise save to an id the server refuses.
@@ -90,6 +94,8 @@ export function FilterPanel({
                   shots={shots}
                   onEdit={editChosen}
                   onChoose={onChoose}
+                  projectId={projectId}
+                  outputAspect={outputAspect}
                 />
               )}
             </>
@@ -212,6 +218,8 @@ function Chosen({
   shots,
   onEdit,
   onChoose,
+  projectId,
+  outputAspect,
 }: {
   kinds: FilterKinds
   filter: DocFilter
@@ -219,6 +227,8 @@ function Chosen({
   shots: readonly DocShot[]
   onEdit: Edit
   onChoose: (id: string) => void
+  projectId?: number
+  outputAspect?: number
 }) {
   const kind = kinds.kinds.find(k => k.kind === f.kind)
   const settings = useMemo(() => (kind?.settings ?? []) as unknown as Setting[], [kind])
@@ -252,7 +262,18 @@ function Chosen({
           aria-label="Name"
         />
       </Field>
-      {custom && <Editing editor={custom} filter={f} settings={settings} values={values} shots={shots} onChange={patch} />}
+      {custom && (
+        <Editing
+          editor={custom}
+          filter={f}
+          settings={settings}
+          values={values}
+          shots={shots}
+          onChange={patch}
+          projectId={projectId}
+          outputAspect={outputAspect}
+        />
+      )}
       {generic && <ParamForm settings={settings} values={values} onChange={(n, v) => save({ ...values, [n]: v })} />}
       {f.domain === 'picture' && (
         <div>
@@ -330,6 +351,8 @@ function Editing({
   values,
   shots,
   onChange,
+  projectId,
+  outputAspect,
 }: {
   editor: NonNullable<ReturnType<typeof filterEditorFor>>
   filter: DocFilter
@@ -337,9 +360,19 @@ function Editing({
   values: Record<string, unknown>
   shots: readonly DocShot[]
   onChange: (patch: Record<string, unknown>) => void
+  projectId?: number
+  outputAspect?: number
 }) {
   const picture = usePictureUnder(filter, shots, editor.picture === true)
   return (
-    <editor.Editor filter={filter} settings={settings} values={values} onChange={onChange} picture={editor.picture ? picture : undefined} />
+    <editor.Editor
+      filter={filter}
+      settings={settings}
+      values={values}
+      onChange={onChange}
+      picture={editor.picture ? picture : undefined}
+      projectId={projectId}
+      outputAspect={outputAspect}
+    />
   )
 }

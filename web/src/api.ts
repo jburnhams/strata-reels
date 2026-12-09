@@ -122,6 +122,7 @@ export const keys = {
   looks: ['looks'],
   lookSamples: (id: number) => ['projects', id, 'look-samples'] as const,
   colourStudio: (id: number, look: string, strength: number) => ['projects', id, 'colour-studio', look, strength] as const,
+  projectMotion: (id: number) => ['projects', id, 'motion'] as const,
   timeline: (id: number) => ['projects', id, 'timeline'] as const,
   filterKinds: ['filter-kinds'] as const,
   timelineSteps: (id: number) => ['projects', id, 'timeline', 'steps'] as const,

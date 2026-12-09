@@ -16,6 +16,10 @@ export type FilterEditorProps = {
   disabled?: boolean
   /** A picture of the shot under the filter (a keyframe and the tape's size), for an editor registered with `picture: true`; null while there is none. */
   picture?: { src: string; width: number; height: number } | null
+  /** The project id, for editors that read project-level resources (e.g. measured motion tracks). */
+  projectId?: number
+  /** The timeline's output aspect ratio (width / height), e.g. 4/3 for SD tape or 16/9 for HD. */
+  outputAspect?: number
 }
 
 export type FilterEditor = { Editor: ComponentType<FilterEditorProps>; replaces?: boolean; picture?: boolean }

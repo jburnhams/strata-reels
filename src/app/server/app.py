@@ -148,6 +148,7 @@ from app import (
     filter_kinds,
     jobs,
     looks,
+    motion,
     people,
     planner,
     projects,
@@ -253,6 +254,14 @@ class ProjectSourceIn(BaseModel):
 
 class LeaveIn(BaseModel):
     leave: bool  # True: leave the shot as it was; False: fix it again
+
+
+class MotionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: float = 0.0
+    seconds: float = motion.DEFAULT_SECONDS
+    highpass: float = motion.DEFAULT_HIGHPASS
 
 
 class MarkIn(BaseModel):
@@ -505,6 +514,24 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.get("/api/projects/{project_id}/people")
     def get_project_people(project_id: int, s: DbSession) -> people.ProjectPeople:
         return people.project_people(s, projects.members(s, projects.get(s, project_id)))
+
+    # Camera motion (`motion`): a tape's measured handheld motion track, stored as a result and offered as a camera filter's motion source.
+    @app.get("/api/projects/{project_id}/motion")
+    def get_project_motion(project_id: int, s: DbSession) -> list[motion.MotionSourceOut]:
+        return motion.project_sources(s, projects.get(s, project_id))
+
+    @app.get("/api/sources/{source_id}/motion")
+    def get_source_motion(source_id: int, s: DbSession) -> motion.MotionOut | None:
+        src = one(s, source_id)
+        found = motion.current(s, src)
+        return None if found is None else motion.out(src, found)
+
+    @app.post("/api/sources/{source_id}/motion")
+    def post_source_motion(source_id: int, b: MotionIn, s: DbSession) -> motion.MotionOut:
+        src = one(s, source_id)
+        found, _ = motion.measure(s, src, start=b.start, seconds=b.seconds, highpass=b.highpass)
+        s.commit()
+        return motion.out(src, found)
 
     # Looks (`looks`): a colour treatment for the project's output, chosen on the Look page and applied by every render.
     @app.get("/api/looks")

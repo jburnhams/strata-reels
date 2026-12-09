@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Camera editor: measured motion tracks on tapes, Watch preview for multi-point paths, and timeline output aspect (branch `camera-motion-watch-aspect`).** Jonathan: store a measured motion track as a tape result in reels and offer it as the camera's motion source, add a Watch preview for paths with more than two points, and use the timeline's output aspect.
+- `src/app/motion.py` **new**: `measure` (calls strata-models' `camera-motion` role, validates against `strata_python.effects.camera.MotionTrack`, stores as append-only tape `Result` of kind `"motion"`), `current`, `out`, `project_sources`.
+- `src/app/server/app.py`: `GET /api/sources/{id}/motion`, `POST /api/sources/{id}/motion`, `GET /api/projects/{id}/motion`; `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `web/src/screens/cameraPath.ts`: `easeValue` (smoothstep matching strata-python), `sampleBox` (evaluates paths of 1, 2, or more waypoints in `eased` or monotone-cubic `smooth` mode with log-space zoom at any aspect).
+- `web/src/screens/CameraEditor.tsx`, `FilterPanel.tsx`, `TimelinePanel.tsx`, `filterEditors.ts`, `api.ts`, `mocks/handlers.ts`: passes `projectId` and `outputAspect={aspectNumber(first)}` into `CameraEditor`; adds **Watch** / **Stop** live preview for paths of 2+ waypoints; adds **Motion of a clip** selector + **Measure motion** action.
+- `tests/unit/test_motion.py` **new**, `web/tests/unit/cameraPath.test.ts`, `web/tests/integration/CameraEditor.test.tsx`.
+
 **Colour studio stage 4: set-target exposure (`exp-set 0.7`) and optional MKL set colour matching (branch `colour-studio-set-match`).** Jonathan: start wiring `exp-set 0.7` / optional `set-mkl-keep` into the colour studio after the 49-shot VHS measurement.
 - `src/app/colourstudio.py`: `match_set`, `MatchSetOut`, `MatchedMemberOut` (calling strata-models' `colour-set-match` role with each chosen source's colour-fixed preview frame and optional shared look, registering each member's `.cube` as `ref:<hash>` and reporting the resulting Lab spread) and `apply_set` (atomic per-source tagging).
 - `src/app/server/app.py`: `POST /api/projects/{id}/colour-studio/match-set`, `PUT /api/projects/{id}/colour-studio/apply-set`; `web/openapi.json` and `web/src/api.generated.ts` regenerated.

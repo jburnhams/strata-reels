@@ -267,6 +267,8 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         phase={send.phase}
         onEdit={e => void send.run(e)}
         onChoose={id => setSelected(new Set([`fx:${id}`]))}
+        projectId={project.id}
+        outputAspect={aspectNumber(first)}
       />
       <TimelineRenders tl={tl} span={windowOf(doc.shots, selected)} empty={doc.shots.length === 0} />
       {one && (
