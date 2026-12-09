@@ -2507,6 +2507,11 @@ export interface components {
          */
         MatchedMemberOut: {
             /**
+             * Distance
+             * @description Lab distance to the matched set's median, none with fewer than two pictures
+             */
+            distance: number | null;
+            /**
              * Look Id
              * @description the registered `ref:<hash>` look id for this source
              */

@@ -2055,6 +2055,18 @@
    "MatchedMemberOut": {
     "description": "One member's per-source `.cube` produced by `colour-set-match` (exposure roll-off, optional MKL match, optional look).",
     "properties": {
+     "distance": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Lab distance to the matched set's median, none with fewer than two pictures",
+      "title": "Distance"
+     },
      "look_id": {
       "description": "the registered `ref:<hash>` look id for this source",
       "title": "Look Id",
@@ -2088,7 +2100,8 @@
      "look_id",
      "stops",
      "shift",
-     "scale"
+     "scale",
+     "distance"
     ],
     "title": "MatchedMemberOut",
     "type": "object"

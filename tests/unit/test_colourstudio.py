@@ -349,10 +349,30 @@ def test_match_set_and_apply_set(client: TestClient, engine, tmp_path, pictures,
     assert (
         client.put(
             f"/api/projects/{pid}/colour-studio/apply-set",
-            json={"items": [{"source_id": 9999, "look": None, "strength": 1.0}]},
+            json={
+                "items": [
+                    {"source_id": ids[0], "look": None, "strength": 1.0},
+                    {"source_id": 9999, "look": None, "strength": 1.0},
+                ]
+            },
         ).status_code
         == 404
     )
+    assert (
+        client.put(
+            f"/api/projects/{pid}/colour-studio/apply-set",
+            json={
+                "items": [
+                    {"source_id": ids[0], "look": None, "strength": 1.0},
+                    {"source_id": ids[1], "look": None, "strength": 2.0},
+                ]
+            },
+        ).status_code
+        == 400
+    )
+    # Neither mixed batch mutated any source's existing tag.
+    still_tagged = {x["source_id"]: x["look"] for x in client.get(f"/api/projects/{pid}").json()["source_looks"]}
+    assert still_tagged == got_looks
 
 
 def test_a_tape_is_shown_by_its_middle_thumbnail(client: TestClient, engine, tmp_path, pictures, made):

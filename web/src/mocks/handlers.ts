@@ -514,6 +514,7 @@ export const handlers = [
         stops: i === 0 ? 0.18 : -0.14,
         shift: { L: 0, a: i === 0 ? -1.2 : 1.1, b: 0.4 },
         scale: 1,
+        distance: ids.length > 1 ? 3.5 + i : null,
       })),
       exposure: body.exposure ?? 0.7,
       match: body.match ?? 0,
@@ -525,9 +526,10 @@ export const handlers = [
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)
     const body = (await request.json()) as { items: { source_id: number; look?: string | null; strength?: number }[] }
+    const bad = body.items.find(it => !p.sourceIds.includes(it.source_id))
+    if (bad) return notFound(`source ${bad.source_id} is not in the project ${p.name}`)
     p.sourceLooks ??= {}
     for (const it of body.items) {
-      if (!p.sourceIds.includes(it.source_id)) return notFound(`source ${it.source_id} is not in the project ${p.name}`)
       if (it.look) p.sourceLooks[it.source_id] = { look: it.look, strength: it.strength ?? 1 }
       else delete p.sourceLooks[it.source_id]
     }

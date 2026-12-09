@@ -35,7 +35,10 @@ const WAYS = [
 ] as const
 
 type FittedLook = { id: string; label: string; detail: string }
-type MatchedSet = { bySource: Map<number, { look_id: string; stops: number }>; spread: number | null }
+type MatchedSet = {
+  bySource: Map<number, { look_id: string; stops: number; distance: number | null }>
+  spread: number | null
+}
 
 function lookLabel(id: string, names: Map<string, string>): string {
   return names.get(id) ?? (id.startsWith('ref:') ? `Reference look (${id.slice(4, 10)})` : id)
@@ -66,6 +69,14 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
   }
   const pickStrength = (next: number) => {
     setStrength(next)
+    setMatched(null)
+  }
+  const pickExposure = (next: number) => {
+    setExposure(next)
+    setMatched(null)
+  }
+  const pickMatch = (next: number) => {
+    setMatchStrength(next)
     setMatched(null)
   }
 
@@ -130,7 +141,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
       },
     })
     setMatched({
-      bySource: new Map(res.members.map(m => [m.source_id, { look_id: m.look_id, stops: m.stops }])),
+      bySource: new Map(res.members.map(m => [m.source_id, { look_id: m.look_id, stops: m.stops, distance: m.distance }])),
       spread: res.spread,
     })
   })
@@ -207,10 +218,10 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
         {withPic.length >= 2 && (
           <div className="grid gap-2">
             <Field label="Exposure match">
-              <Slider value={exposure} onChange={setExposure} min={0} max={1} step={0.1} places={1} />
+              <Slider value={exposure} onChange={pickExposure} min={0} max={1} step={0.1} places={1} />
             </Field>
             <Field label="Colour match (optional)">
-              <Slider value={matchStrength} onChange={setMatchStrength} min={0} max={1} step={0.1} places={1} />
+              <Slider value={matchStrength} onChange={pickMatch} min={0} max={1} step={0.1} places={1} />
             </Field>
             <div>
               <AsyncButton
@@ -241,7 +252,8 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
               <p className="type-body-sm text-muted-foreground">
                 How far the sources are from the set's middle colour (lower is closer):{' '}
                 {WAYS.map(([way, label], i) => {
-                  const shownSpread = way === 'look' && matched?.spread != null ? matched.spread : spread[way]
+                  const fullMatch = matched !== null && withPic.every(m => matched.bySource.has(m.source_id))
+                  const shownSpread = way === 'look' && fullMatch && matched.spread != null ? matched.spread : spread[way]
                   return (
                     <span key={way}>
                       {i > 0 ? ', ' : ''}
@@ -260,20 +272,23 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
                       <Checkbox label={m.name} checked={picked.includes(m.source_id)} onCheckedChange={on => toggle(m.source_id, on)} />
                       {m.has_picture ? (
                         <div className="grid grid-cols-3 gap-2">
-                          {WAYS.map(([way, label]) => (
-                            <figure key={way} className="grid gap-1">
-                              <img
-                                src={api.url(
-                                  `/api/projects/${project.id}/colour-studio/${m.source_id}/${way}?${new URLSearchParams({ ...(picLook === NONE ? {} : { look: picLook }), strength: String(picStrength) })}`,
-                                )}
-                                alt={`${m.name}, ${label.toLowerCase()}`}
-                                className="w-full rounded-surface bg-muted"
-                              />
-                              <figcaption className="type-caption text-muted-foreground">
-                                {label}: {m.distance[way] == null ? format.missing : format.decimal(m.distance[way])}
-                              </figcaption>
-                            </figure>
-                          ))}
+                          {WAYS.map(([way, label]) => {
+                            const shownDistance = way === 'look' && ownMatch ? ownMatch.distance : m.distance[way]
+                            return (
+                              <figure key={way} className="grid gap-1">
+                                <img
+                                  src={api.url(
+                                    `/api/projects/${project.id}/colour-studio/${m.source_id}/${way}?${new URLSearchParams({ ...(picLook === NONE ? {} : { look: picLook }), strength: String(picStrength) })}`,
+                                  )}
+                                  alt={`${m.name}, ${label.toLowerCase()}`}
+                                  className="w-full rounded-surface bg-muted"
+                                />
+                                <figcaption className="type-caption text-muted-foreground">
+                                  {label}: {shownDistance == null ? format.missing : format.decimal(shownDistance)}
+                                </figcaption>
+                              </figure>
+                            )
+                          })}
                         </div>
                       ) : (
                         <p className="type-body-sm text-muted-foreground">
