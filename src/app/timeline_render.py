@@ -290,7 +290,10 @@ def _focus_pairs(
         out[i] = dataclasses.replace(before, fx=(*before.fx, tail))
         out[i + 1] = dataclasses.replace(
             after,
-            fx=(dataclasses.replace(arriving, start=Fraction(0), end=None if head >= length - _AT_A_CUT else head),),
+            fx=(
+                *after.fx,
+                dataclasses.replace(arriving, start=Fraction(0), end=None if head >= length - _AT_A_CUT else head),
+            ),
         )
         left.remove(leaving)
         left.remove(arriving)

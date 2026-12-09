@@ -435,6 +435,16 @@ def test_focus_filters_meeting_at_a_cut_go_on_the_pieces_either_side():
     assert [(f.params["side"], f.start, f.end) for f in c.fx] == [("in", 0, None)]
 
 
+def test_a_focus_pair_at_a_cut_inside_a_camera_keeps_the_camera_on_both_pieces():
+    items = (_piece("a", 4), _piece("b", 3))
+    placed, rest = timeline_render._cameras(items, (_camera("2", "6"),))  # pyright: ignore[reportPrivateUsage]
+    placed, rest = timeline_render._focus_pairs(placed, (*rest, _focus("out", "2", "4"), _focus("in", "4", "6")))  # pyright: ignore[reportPrivateUsage]
+    _, a, b, _ = placed  # the camera splits both shots where it starts and ends
+    assert isinstance(a, timeline_render.Piece) and isinstance(b, timeline_render.Piece)  # noqa: PT018
+    assert [f.effect for f in a.fx] == ["camera", "focus"]
+    assert [f.effect for f in b.fx] == ["camera", "focus"]
+
+
 def test_a_focus_filter_with_no_partner_across_the_cut_stays_on_the_whole_edit():
     for items, filters in (
         ((_piece("a", 4), _piece("b", 3)), (_focus("out", "2", "4"),)),
@@ -561,6 +571,7 @@ def test_a_window_that_takes_part_of_a_camera_takes_that_part_of_its_move(engine
             0.5,
             1.0,
         )  # the second half of the move, not a short whole one
+        assert fx.params["slice_offset"] == float(length) / 2  # the move continues from its middle, not from its start
         assert sum(1 for i in whole.items if isinstance(i, timeline_render.Piece) and i.fx) >= 1
         assert all(f.effect != "camera" for f in whole.effects)  # a camera is on its pieces, not on the whole edit
 
