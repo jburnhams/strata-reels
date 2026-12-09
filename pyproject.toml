@@ -12,7 +12,7 @@ dependencies = [
     # The shared server code (settings, web serving, CLI commands, contracts, the database, the test plugin and the gate).
     # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg.
     # While 0.x a minor release may break, so cap below the next minor; dependabot moves the lock inside the range.
-    "strata-python[db]>=0.5.13,<0.6",
+    "strata-python[db]>=0.6.1,<0.7",
     "tzdata; sys_platform == 'win32'",   # IANA timezone database, needed on Windows for zoneinfo
 ]
 
@@ -78,4 +78,4 @@ file = "src/app/strata-db.toml"
 
 # TEMPORARY: the camera effect (strata-python #178) is not released yet; drop this block and bump the pin to the release.
 [tool.uv.sources]
-strata-python = { git = "https://github.com/jburnhams/strata-python", rev = "646466fcbd6250043d73d3ad62656acc1562d594" }
+strata-python = { git = "https://github.com/jburnhams/strata-python", rev = "0708033225c53008344ef6895f3a0cff3f5cf9a8" }

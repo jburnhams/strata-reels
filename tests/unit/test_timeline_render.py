@@ -563,3 +563,14 @@ def test_a_window_that_takes_part_of_a_camera_takes_that_part_of_its_move(engine
         )  # the second half of the move, not a short whole one
         assert sum(1 for i in whole.items if isinstance(i, timeline_render.Piece) and i.fx) >= 1
         assert all(f.effect != "camera" for f in whole.effects)  # a camera is on its pieces, not on the whole edit
+
+def test_filters_reach_the_renderer_in_lane_order_not_time_order():
+    doc = {
+        "filters": [
+            {"id": "late-low", "kind": "vhs", "lane": 0, "at": "3", "length": "4"},
+            {"id": "early-high", "kind": "focus", "lane": 2, "at": "0", "length": "6"},
+            {"id": "mid", "kind": "gain", "lane": 1, "at": "1", "length": "5"},
+        ]
+    }
+    got = timeline_render._effects(doc, timeline_render.FULL, Fraction(0), Fraction(10))  # pyright: ignore[reportPrivateUsage]
+    assert [a.effect for a in got] == ["vhs", "gain", "focus"]

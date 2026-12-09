@@ -242,3 +242,61 @@ def test_a_filter_is_moved_trimmed_set_attached_and_deleted():
         td.delete_filters(doc, ["f99"])
     with pytest.raises(KeyError, match="no filter f99"):
         td.move_filter(doc, "f99", at="1")
+
+
+def _with_shot():
+    doc, _ = td.add(td.empty(), 1, [("0", "10")], how="shot", name="x")
+    return doc
+
+
+def test_a_filter_knows_whether_it_is_picture_or_sound_and_the_lanes_are_its_own():
+    doc, pic = td.add_filter(_with_shot(), "pause", at="2", length="4", lane=1)
+    doc, snd = td.add_filter(doc, "hiss", at="2", length="4", lane=1)
+    kinds = {f["id"]: (f["domain"], f["lane"]) for f in doc["filters"]}
+    assert kinds == {pic: ("picture", 1), snd: ("audio", 1)}  # the same lane number, two stacks
+    assert td.domain_of("gain") == "audio" and td.domain_of("vhs") == "picture"  # noqa: PT018
+
+
+def test_linked_filters_move_together_but_are_trimmed_set_and_deleted_alone():
+    doc, pic = td.add_filter(_with_shot(), "pause", at="2", length="4")
+    doc, mute = td.add_filter(doc, "gain", at="2", length="4", link=[pic])
+    doc, hiss = td.add_filter(doc, "hiss", at="2", length="4", link=[pic])
+    by = {f["id"]: f for f in doc["filters"]}
+    assert by[pic]["link"] == [mute, hiss] and by[mute]["link"] == [pic]  # noqa: PT018 (both ways)
+    moved = td.move_filter(doc, pic, at="5")
+    assert {f["at"] for f in moved["filters"]} == {"5"}  # the sound items went with the picture one
+    alone = td.move_filter(doc, hiss, lane=2, at="3")
+    assert {f["id"]: f["at"] for f in alone["filters"]} == {pic: "3", mute: "3", hiss: "3"}  # a linked move carries all
+    trimmed = td.trim_filter(doc, mute, length="1")
+    assert {f["id"]: f["length"] for f in trimmed["filters"]} == {pic: "4", mute: "1", hiss: "4"}
+    gone = td.delete_filters(doc, [mute])
+    assert {f["id"]: f["link"] for f in gone["filters"]} == {pic: [hiss], hiss: [pic]}  # the others lose only that link
+    cut = td.unlink_filter(doc, pic)
+    assert all(f["link"] == [] for f in cut["filters"])
+    assert td.move_filter(cut, pic, at="9")["filters"][1]["at"] == "2"  # unlinked: it moves alone
+
+
+def test_a_filter_cannot_be_linked_to_itself_or_to_nothing():
+    doc, pic = td.add_filter(_with_shot(), "pause", at="0", length="1")
+    with pytest.raises(ValueError, match="itself"):
+        td.link_filters(doc, pic, pic)
+    with pytest.raises(KeyError, match="no filter"):
+        td.add_filter(doc, "hiss", at="0", length="1", link=["f99"])
+
+
+def test_deleting_a_shot_scrubs_the_links_of_the_filters_that_stay():
+    doc, ids, f = with_filter()
+    doc, free = td.add_filter(doc, "gain", at="5", length="1", link=[f])
+    after = td.delete(doc, shots=[ids[0]])
+    assert [x["id"] for x in after["filters"]] == [free]
+    assert after["filters"][0]["link"] == []
+    td.check(after)  # no dangling link, so it saves
+
+
+def test_a_linked_move_stops_at_zero_for_the_whole_group_and_keeps_the_spacing():
+    doc, _ids, f = with_filter()  # vhs at 1
+    doc, g = td.add_filter(doc, "gain", at="0", length="1", link=[f])
+    out = td.move_filter(doc, f, at="0")  # delta -1 would put the gain below 0, so neither moves
+    assert {x["id"]: x["at"] for x in out["filters"]} == {f: "1", g: "0"}
+    out = td.move_filter(doc, f, at="4")
+    assert {x["id"]: x["at"] for x in out["filters"]} == {f: "4", g: "3"}

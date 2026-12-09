@@ -3,6 +3,23 @@
 // regenerate with `strata-api-types <schema> -o <this file>`; CI runs it with --check.
 
 export interface paths {
+    "/api/filter-kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Filter Kinds */
+        get: operations["get_filter_kinds_api_filter_kinds_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -1974,6 +1991,35 @@ export interface components {
              */
             source: string;
         };
+        /** FilterKindOut */
+        FilterKindOut: {
+            /** Domain */
+            domain: string;
+            /** Kind */
+            kind: string;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** FilterKindsOut */
+        FilterKindsOut: {
+            /** Kinds */
+            kinds: components["schemas"]["FilterKindOut"][];
+            /** Presets */
+            presets: components["schemas"]["FilterPresetOut"][];
+        };
+        /** FilterPresetOut */
+        FilterPresetOut: {
+            /** Companions */
+            companions: string[];
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+        };
         /**
          * Folder
          * @description A folder the app uses, and the disk it is on (None when the folder does not exist yet).
@@ -3357,6 +3403,8 @@ export interface components {
         TimelineEditIn: {
             /** At */
             at?: string | null;
+            /** Audio Lane */
+            audio_lane?: number | null;
             /** Base */
             base?: number | null;
             /** End */
@@ -3377,6 +3425,8 @@ export interface components {
             lane?: number | null;
             /** Length */
             length?: string | null;
+            /** Link */
+            link?: string[] | null;
             /**
              * Name
              * @default Group
@@ -3386,11 +3436,15 @@ export interface components {
              * Op
              * @enum {string}
              */
-            op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio" | "restore" | "filter_add" | "filter_move" | "filter_trim" | "filter_set" | "filter_attach" | "filter_delete";
+            op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio" | "restore" | "filter_add" | "filter_move" | "filter_trim" | "filter_set" | "filter_attach" | "filter_delete" | "filter_preset" | "filter_link" | "filter_unlink";
+            /** Other */
+            other?: string | null;
             /** Params */
             params?: {
                 [key: string]: unknown;
             } | null;
+            /** Preset */
+            preset?: string | null;
             /** Revision */
             revision?: number | null;
             /** Seed */
@@ -3648,6 +3702,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_filter_kinds_api_filter_kinds_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilterKindsOut"];
+                };
+            };
+        };
+    };
     get_health_api_health_get: {
         parameters: {
             query?: never;
