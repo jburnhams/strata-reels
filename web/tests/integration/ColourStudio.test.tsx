@@ -1,6 +1,7 @@
+import { HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { openApp, screen, waitFor, within } from '../utils/render'
-import { mock } from '../utils/server'
+import { mock, server } from '../utils/server'
 
 describe('Colour tab', () => {
   it('shows each source three ways and how far apart they are, and keeps no look until it is tagged', async () => {
@@ -11,6 +12,7 @@ describe('Colour tab', () => {
     expect(screen.getAllByRole('img', { name: /colour fixed/ }).length).toBeGreaterThan(1)
     const header = await screen.findByText(/lower is closer/)
     const [, fixed0, look0] = /colour fixed ([\d.]+), with the look ([\d.]+)/.exec(header.textContent ?? '') ?? []
+    expect(fixed0).toMatch(/^[\d.]+$/) // a number to compare, not a missing mark
     expect(look0).toBe(fixed0) // no look chosen: the third way is the second
 
     await user.click(await screen.findByRole('radio', { name: /Warm slide/ }))
@@ -28,6 +30,7 @@ describe('Colour tab', () => {
     const { user } = openApp('/projects/1?tab=colour')
     const sources = await screen.findByRole('list', { name: 'Sources' })
     const boxes = within(sources).getAllByRole('checkbox')
+    const members = mock.projects[0]!.sourceIds.filter(id => mock.sources.find(s => s.id === id)?.kind !== 'audio')
     expect(boxes.every(b => (b as HTMLInputElement).checked)).toBe(true) // all, until one is unticked
     await user.click(boxes[0] as HTMLElement)
     await user.click(boxes[1] as HTMLElement)
@@ -36,6 +39,14 @@ describe('Colour tab', () => {
     const tag = await screen.findByRole('button', { name: new RegExp(`Tag ${boxes.length - 1}\\ssources`) })
     await user.click(tag)
     await waitFor(() => expect(Object.keys(mock.projects[0]?.sourceLooks ?? {}).length).toBe(boxes.length - 1))
+    const wanted = within(sources)
+      .getAllByRole('checkbox')
+      .flatMap((b, i) => ((b as HTMLInputElement).checked ? (members[i] ?? []) : []))
+    expect(
+      Object.keys(mock.projects[0]?.sourceLooks ?? {})
+        .map(Number)
+        .sort(),
+    ).toEqual([...wanted].sort()) // the ticked ones, not just as many
     expect(Object.values(mock.projects[0]?.sourceLooks ?? {}).every(v => v.look === 'builtin:cool-day')).toBe(true)
     expect(await screen.findAllByText(/Tagged: Cool day at 100%/)).not.toHaveLength(0)
     expect(await screen.findByRole('button', { name: 'Tagged' })).toBeInTheDocument()
@@ -52,7 +63,7 @@ describe('Colour tab', () => {
 
   it('says what the light is where it is known, unclear or unread, and that a source has no picture yet', async () => {
     openApp('/projects/1?tab=colour')
-    expect((await screen.findAllByText(/warm light, about 3200 K, normal/)).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText(/warm light, about 3,200 K, normal/)).length).toBeGreaterThan(0)
     expect(screen.getByText(/Light unclear, normal \(low confidence\)/)).toBeInTheDocument()
     expect(screen.getByText(/No picture of it yet/)).toBeInTheDocument()
   })
@@ -64,6 +75,21 @@ describe('Colour tab', () => {
     openApp('/projects/1?tab=colour')
     expect(await screen.findByText(/Tagged: builtin:gone at 50%/)).toBeInTheDocument()
     expect(screen.getByText(/lower is closer/).textContent).toContain('as shot –, colour fixed –, with the look –')
+  })
+
+  it('says the server could not answer', async () => {
+    server.use(http.get('*/api/projects/1/colour-studio', () => new HttpResponse(null, { status: 503, statusText: 'Service Unavailable' })))
+    openApp('/projects/1?tab=colour')
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server could not answer (503)')
+  })
+
+  it('does not call the third picture fixed when the project does not fix colour', async () => {
+    mock.projects[0]!.neutralise = false
+    openApp('/projects/1?tab=colour')
+    expect(await screen.findByText(/the project does not fix colour/)).toBeInTheDocument()
+    const third = (await screen.findAllByRole('img', { name: /with the look/ }))[0]
+    const body = await (await fetch(third?.getAttribute('src') ?? '')).text()
+    expect(body).toContain('#9aa59a') // the unfixed colour of the mock's picture
   })
 
   it('says so when the project has nothing with a picture', async () => {

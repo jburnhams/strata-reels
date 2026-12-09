@@ -25,6 +25,7 @@ import type {
   WorkflowRun,
 } from '../api'
 import { ACCEPT } from '../upload'
+import { filterKinds } from './filters'
 import { initialSources, systemModelsDown as modelsDown, systemNearlyFull as nearlyFull, pal, readSource, systemStatus } from './fixtures'
 import { clipsOf, initialReels, initialRenders, listed, renderOf, revisionOf } from './reels'
 import { shown, speakersWaiting, tapeSpeakersDraft, tapeSpeakersMarked, tapeSpeakersOne } from './speakers'
@@ -220,6 +221,7 @@ export const paths = {
   projectUploads: '/api/projects/:id/uploads',
   projectPeople: '/api/projects/:id/people',
   projectSongs: '/api/projects/:id/songs',
+  filterKinds: '/api/filter-kinds',
   timeline: '/api/projects/:id/timeline',
   timelineAdd: '/api/projects/:id/timeline/add',
   timelineEdit: '/api/projects/:id/timeline/edit',
@@ -441,12 +443,11 @@ export const handlers = [
   }),
   http.get(at(paths.colourStudioPicture), ({ params, request }) => {
     const q = new URL(request.url).searchParams
-    return new HttpResponse(
-      sampleSvg(params.way === 'look' ? q.get('look') : null, Number(q.get('strength') ?? 1), params.way !== 'shot'),
-      {
-        headers: { 'Content-Type': 'image/svg+xml' },
-      },
-    )
+    // The real third picture lays the fix only when the project has it on (`colourstudio.picture`).
+    const fixed = params.way === 'fixed' || (params.way === 'look' && (projectOf(params.id)?.neutralise ?? true))
+    return new HttpResponse(sampleSvg(params.way === 'look' ? q.get('look') : null, Number(q.get('strength') ?? 1), fixed), {
+      headers: { 'Content-Type': 'image/svg+xml' },
+    })
   }),
   http.put(at(paths.colourStudioApply), async ({ params, request }) => {
     const p = projectOf(params.id)
@@ -494,6 +495,8 @@ export const handlers = [
     const p = projectOf(params.id)
     return p ? HttpResponse.json(projectOut(p)) : noProject(params.id)
   }),
+  // src/app/filter_kinds.py: what a timeline can hold as filters, each with its settings, and the presets.
+  http.get(at(paths.filterKinds), () => HttpResponse.json(filterKinds)),
   // src/app/timelines.py: a project's one timeline, saved as a revision per edit; an edit on an older revision is a 409.
   http.get(at(paths.timeline), ({ params }) => {
     const p = projectOf(params.id)

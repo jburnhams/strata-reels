@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { addFails, mock, projectEmpty, projectError, projectLoading } from '../src/mocks/handlers'
 import { tapeId } from '../src/mocks/tape'
-import { exampleTimeline, timelineRenderOf } from '../src/mocks/timeline'
+import { editTo, exampleTimeline, timelineRenderOf } from '../src/mocks/timeline'
 import { AppAt } from './app-at'
 
 // A project's Sources tab: the Library, which holds the fixtures' five tapes.
@@ -51,5 +51,21 @@ export const TimelineRendered: Story = {
       timelineRenderOf(2, 1, revision, { profile: 'full' }, 'running'),
       timelineRenderOf(1, 1, revision, { profile: 'preview' }, 'done'),
     ]
+  },
+}
+/** The same timeline with a Paused VHS item (picture and its mute and hiss, linked) over the first shot and a lone vhs filter over the second scene: filter lanes above and below the video, and the add menu drawn from the server's kinds. */
+export const TimelineFilters: Story = {
+  render: () => <AppAt route="/projects/1?tab=timeline" />,
+  beforeEach: () => {
+    let steps = exampleTimeline(tapeId)
+    for (const edit of [
+      { op: 'filter_preset', preset: 'pause', at: '20', length: '90', lane: 0, audio_lane: 0, shots: [] },
+      { op: 'filter_add', kind: 'vhs', at: '150', length: '120', lane: 1, shots: [], label: 'Worn tape' },
+    ]) {
+      const made = editTo(steps, { base: steps.at(-1)?.id ?? null, ...edit })
+      if ('detail' in made) throw new Error(made.detail)
+      steps = made
+    }
+    mock.timelines[1] = steps
   },
 }

@@ -171,3 +171,44 @@ def test_a_tape_is_shown_by_its_middle_thumbnail(client: TestClient, engine, tmp
         shown = colourstudio.studio(s, projects.get(s, pid), None, 1.0)
     assert [(m.name, m.has_picture, m.light) for m in shown.members] == [("tape.mkv", True, None)]
     assert shown.spread == {"shot": None, "fixed": None, "look": None}  # one picture has nothing to be apart from
+
+
+def test_a_thumbnail_is_the_first_frame_at_or_after_its_nominal_time(engine, tmp_path, tape_models):
+    from fractions import Fraction
+
+    from app import shots
+
+    f = tmp_path / "tape.mkv"
+    f.write_bytes(b"tape.mkv" * 500)
+    with Session(engine, expire_on_commit=False) as s:
+        src, _ = sources.add(s, str(f), probe=answer(TAPE))
+        assert looks.thumb_start(s, src, 4.0) is None  # no shots yet
+        src.sha256 = (b"tape.mkv".hex() * 64)[:64]
+        s.commit()
+        shots.detect(s, src)
+        assert looks.thumb_start(s, src, 4.0) == Fraction(4)  # exactly on a frame
+        assert looks.thumb_start(s, src, 4.01) == Fraction(101, 25)  # between frames: the later one is the picture
+
+
+def test_a_still_whose_file_has_gone_has_no_picture_and_does_not_fail_the_others(
+    client: TestClient, engine, tmp_path, pictures, tape_models
+):
+    with Session(engine, expire_on_commit=False) as s:
+        pid = projects.create(s, "Studio").id
+        for i in range(3):
+            f = tmp_path / f"g{i}.png"
+            f.write_bytes(bytes((60 * i, 100, 200)) + b"x" * 100)
+            src, _ = sources.add(s, str(f), probe=answer(STILL))
+            src.sha256 = f"{i + 5:02x}" * 32
+            projects.add_source(s, projects.get(s, pid), src)
+        s.commit()
+    (tmp_path / "g1.png").unlink()
+    r = client.get(f"/api/projects/{pid}/colour-studio")
+    assert r.status_code == 200
+    out = r.json()
+    assert [(m["name"], m["has_picture"]) for m in out["members"]] == [
+        ("g0.png", True),
+        ("g1.png", False),
+        ("g2.png", True),
+    ]
+    assert out["spread"]["shot"] is not None  # the two that remain are still compared

@@ -59,7 +59,11 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
               value={chosen}
               onChange={setChosen}
               choices={[
-                { value: NONE, label: 'No look', detail: 'Only the colour fixed. Tagging with this takes a look off.' },
+                {
+                  value: NONE,
+                  label: 'No look',
+                  detail: `${project.neutralise ? 'Only the colour fixed' : 'The footage as shot, the project does not fix colour'}. Tagging with this takes a look off.`,
+                },
                 ...list.map(l => ({ value: l.id, label: l.name, detail: l.about })),
               ]}
             />
@@ -87,7 +91,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
                 {WAYS.map(([way, label], i) => (
                   <span key={way}>
                     {i > 0 ? ', ' : ''}
-                    {label.toLowerCase()} {spread[way] == null ? format.missing : spread[way]}
+                    {label.toLowerCase()} {spread[way] == null ? format.missing : format.decimal(spread[way])}
                   </span>
                 ))}
               </p>
@@ -107,7 +111,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
                               className="w-full rounded-surface bg-muted"
                             />
                             <figcaption className="type-caption text-muted-foreground">
-                              {label}: {m.distance[way] == null ? format.missing : m.distance[way]}
+                              {label}: {m.distance[way] == null ? format.missing : format.decimal(m.distance[way])}
                             </figcaption>
                           </figure>
                         ))}
@@ -119,7 +123,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
                     )}
                     <p className="type-caption text-muted-foreground">
                       {m.light
-                        ? `${m.light.warmth === 'unknown' ? 'Light unclear' : `${m.light.warmth} light`}${m.light.cct == null ? '' : `, about ${m.light.cct} K`}, ${m.light.exposure}${m.light.confidence < 0.3 ? ' (low confidence)' : ''}. `
+                        ? `${m.light.warmth === 'unknown' ? 'Light unclear' : `${m.light.warmth} light`}${m.light.cct == null ? '' : `, about ${format.decimal(m.light.cct)} K`}, ${m.light.exposure}${m.light.confidence < 0.3 ? ' (low confidence)' : ''}. `
                         : ''}
                       {m.look ? `Tagged: ${names.get(m.look) ?? m.look} at ${format.percent(m.look_strength)}.` : 'No look tagged.'}
                     </p>

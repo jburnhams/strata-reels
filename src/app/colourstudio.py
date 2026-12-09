@@ -17,6 +17,7 @@ Its question is "do these look like they came from one camera?". Why it is shape
   no tile and no readout; they join the set when the picture exists.
 """
 
+import os
 import statistics
 
 from pydantic import Field
@@ -60,7 +61,8 @@ class StudioOut(ApiModel):
 def _frame(db: Session, source: Source) -> tuple[str, float | None] | None:
     """The file to show for `source` and the second of the tape it is from (None for a still), or None with no picture yet."""
     if sources.kind(source) == "image":
-        return (source.path, None) if source.sha256 is not None else None
+        # A file moved or deleted since it was hashed has no picture: it must not fail the studio for the others.
+        return (source.path, None) if source.sha256 is not None and os.path.isfile(source.path) else None
     found = browse.thumbnails(db, source)
     if not found:
         return None
@@ -79,7 +81,10 @@ def _light(db: Session, source: Source, at: float | None) -> colour.LightOut | N
     found = colour.shots_of(db, source)
     if at is None:
         return found[0].light if found else None
-    return next((s.light for s in found if s.start <= at < s.end), None)
+    shown = looks.thumb_start(db, source, at)  # the frame the thumbnail shows, as the fix is found
+    if shown is None:
+        return None
+    return next((s.light for s in found if s.start <= float(shown) < s.end), None)
 
 
 def _lab(rgb: tuple[float, float, float]) -> Lab:

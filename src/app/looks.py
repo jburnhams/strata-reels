@@ -362,10 +362,10 @@ def pick(db: Session, project: Project, n: int, *, fix: bool) -> tuple[str, grad
     raise KeyError(f"{project.name} has no sample {n}: its tapes have no thumbnails yet")
 
 
-def fix_at(db: Session, source: Source, time: float) -> grade.Grade | None:
-    """The colour fix of the shot a thumbnail `time` seconds into the tape was taken from (None where there is none, or the
-    person left that shot). The thumbnail is the first frame at or after its nominal time, not the one before."""
-    from app import colour, shots
+def thumb_start(db: Session, source: Source, time: float) -> Fraction | None:
+    """The second of the first frame at or after a thumbnail's nominal `time` (the frame it actually shows), None where the tape has no
+    shots yet. strata-python records the nominal time, which at 30000/1001 fps is up to a frame before the picture."""
+    from app import shots
 
     found = shots.current(db, source)
     if found is None:
@@ -375,7 +375,17 @@ def fix_at(db: Session, source: Source, time: float) -> grade.Grade | None:
     frame = rate.frame_at(at)
     if rate.time_of(frame) < at:
         frame += 1
-    start = rate.time_of(frame)
+    return rate.time_of(frame)
+
+
+def fix_at(db: Session, source: Source, time: float) -> grade.Grade | None:
+    """The colour fix of the shot a thumbnail `time` seconds into the tape was taken from (None where there is none, or the
+    person left that shot)."""
+    from app import colour
+
+    start = thumb_start(db, source, time)
+    if start is None:
+        return None
     return colour.spans(db, source, start, start + Fraction(1, 25), fix=True)[0].grade
 
 

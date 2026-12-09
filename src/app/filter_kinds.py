@@ -13,7 +13,7 @@ class FilterKindOut(ApiModel):
     domain: str  # "picture" | "audio"
     settings: list[
         dict[str, object]
-    ]  # strata_python.effects.schema(kind): name, label, kind, default, bounds, unit, choices, help, group
+    ]  # strata_python.effects.schema(kind): name, label, kind, default, min, max, step, unit, choices, help, group
 
 
 class FilterPresetOut(ApiModel):
