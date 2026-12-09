@@ -35,6 +35,10 @@ const WAYS = [
 ] as const
 
 type FittedLook = { id: string; label: string; detail: string }
+type MatchedSet = {
+  bySource: Map<number, { look_id: string; stops: number; distance: number | null }>
+  spread: number | null
+}
 
 function lookLabel(id: string, names: Map<string, string>): string {
   return names.get(id) ?? (id.startsWith('ref:') ? `Reference look (${id.slice(4, 10)})` : id)
@@ -48,6 +52,9 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
   const [ticked, setTicked] = useState<ReadonlySet<number> | null>(null) // null: every source, until the person ticks one
   const [refId, setRefId] = useState('')
   const [fitted, setFitted] = useState<FittedLook | null>(null)
+  const [exposure, setExposure] = useState(0.7)
+  const [matchStrength, setMatchStrength] = useState(0)
+  const [matched, setMatched] = useState<MatchedSet | null>(null)
   const query = { ...(chosen === NONE ? {} : { look: chosen }), strength }
   const studio = useLoad({
     queryKey: keys.colourStudio(project.id, chosen, strength),
@@ -56,11 +63,44 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
   const names = new Map((looks.status === 'ready' ? looks.data : []).map(l => [l.id, l.name]))
   if (fitted) names.set(fitted.id, fitted.label)
 
+  const pickLook = (next: string) => {
+    setChosen(next)
+    setMatched(null)
+  }
+  const pickStrength = (next: number) => {
+    setStrength(next)
+    setMatched(null)
+  }
+  const pickExposure = (next: number) => {
+    setExposure(next)
+    setMatched(null)
+  }
+  const pickMatch = (next: number) => {
+    setMatchStrength(next)
+    setMatched(null)
+  }
+
   const apply = useAsyncAction(async (ids: number[]) => {
-    await api.put('/api/projects/{project_id}/colour-studio/apply', {
-      path: { project_id: project.id },
-      json: { source_ids: ids, look: chosen === NONE ? null : chosen, strength },
-    })
+    if (matched) {
+      await api.put('/api/projects/{project_id}/colour-studio/apply-set', {
+        path: { project_id: project.id },
+        json: {
+          items: ids.map(id => {
+            const own = matched.bySource.get(id)
+            return {
+              source_id: id,
+              look: own ? own.look_id : chosen === NONE ? null : chosen,
+              strength: own ? 1 : strength,
+            }
+          }),
+        },
+      })
+    } else {
+      await api.put('/api/projects/{project_id}/colour-studio/apply', {
+        path: { project_id: project.id },
+        json: { source_ids: ids, look: chosen === NONE ? null : chosen, strength },
+      })
+    }
     await queryClient.invalidateQueries({ queryKey: keys.project(project.id) })
     await queryClient.invalidateQueries({ queryKey: ['projects', project.id, 'colour-studio'] })
   })
@@ -85,7 +125,25 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
       label: `Reference: ${referenceName}`,
       detail: `Fitted (${res.method}, ${res.luma}), shift ${shiftText}`,
     })
-    setChosen(res.look_id)
+    pickLook(res.look_id)
+  })
+
+  const runMatch = useAsyncAction(async (ids: number[]) => {
+    const res = await api.post('/api/projects/{project_id}/colour-studio/match-set', {
+      path: { project_id: project.id },
+      json: {
+        source_ids: ids,
+        exposure,
+        match: matchStrength,
+        look: chosen === NONE ? null : chosen,
+        strength,
+        max_shift: 12,
+      },
+    })
+    setMatched({
+      bySource: new Map(res.members.map(m => [m.source_id, { look_id: m.look_id, stops: m.stops, distance: m.distance }])),
+      spread: res.spread,
+    })
   })
 
   const withPic = studio.status === 'ready' ? studio.data.members.filter(m => m.has_picture) : []
@@ -108,7 +166,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
               legend="Look to try"
               name="studio-look"
               value={chosen}
-              onChange={setChosen}
+              onChange={pickLook}
               choices={[
                 {
                   value: NONE,
@@ -122,7 +180,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
           )}
         </DataView>
         <Field label="Strength">
-          <Slider value={strength} onChange={setStrength} min={0} max={1} step={0.05} places={2} disabled={chosen === NONE} />
+          <Slider value={strength} onChange={pickStrength} min={0} max={1} step={0.05} places={2} disabled={chosen === NONE} />
         </Field>
         {chosen !== NONE && (
           <div>
@@ -157,6 +215,26 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
             </div>
           </div>
         )}
+        {withPic.length >= 2 && (
+          <div className="grid gap-2">
+            <Field label="Exposure match">
+              <Slider value={exposure} onChange={pickExposure} min={0} max={1} step={0.1} places={1} />
+            </Field>
+            <Field label="Colour match (optional)">
+              <Slider value={matchStrength} onChange={pickMatch} min={0} max={1} step={0.1} places={1} />
+            </Field>
+            <div>
+              <AsyncButton
+                variant="outline"
+                phase={runMatch.phase}
+                error={runMatch.error}
+                disabled={pickedWithPic.length === 0}
+                labels={{ idle: 'Match set', pending: 'Matching…', done: 'Matched' }}
+                onPress={() => void runMatch.run(pickedWithPic)}
+              />
+            </div>
+          </div>
+        )}
       </div>
       <DataView
         state={studio}
@@ -173,47 +251,60 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
             <div className="grid gap-4">
               <p className="type-body-sm text-muted-foreground">
                 How far the sources are from the set's middle colour (lower is closer):{' '}
-                {WAYS.map(([way, label], i) => (
-                  <span key={way}>
-                    {i > 0 ? ', ' : ''}
-                    {label.toLowerCase()} {spread[way] == null ? format.missing : format.decimal(spread[way])}
-                  </span>
-                ))}
+                {WAYS.map(([way, label], i) => {
+                  const fullMatch = matched !== null && withPic.every(m => matched.bySource.has(m.source_id))
+                  const shownSpread = way === 'look' && fullMatch && matched.spread != null ? matched.spread : spread[way]
+                  return (
+                    <span key={way}>
+                      {i > 0 ? ', ' : ''}
+                      {label.toLowerCase()} {shownSpread == null ? format.missing : format.decimal(shownSpread)}
+                    </span>
+                  )
+                })}
               </p>
               <ul className="grid gap-6" aria-label="Sources">
-                {members.map(m => (
-                  <li key={m.source_id} className="grid gap-2">
-                    <Checkbox label={m.name} checked={picked.includes(m.source_id)} onCheckedChange={on => toggle(m.source_id, on)} />
-                    {m.has_picture ? (
-                      <div className="grid grid-cols-3 gap-2">
-                        {WAYS.map(([way, label]) => (
-                          <figure key={way} className="grid gap-1">
-                            <img
-                              src={api.url(
-                                `/api/projects/${project.id}/colour-studio/${m.source_id}/${way}?${new URLSearchParams({ ...(chosen === NONE ? {} : { look: chosen }), strength: String(strength) })}`,
-                              )}
-                              alt={`${m.name}, ${label.toLowerCase()}`}
-                              className="w-full rounded-surface bg-muted"
-                            />
-                            <figcaption className="type-caption text-muted-foreground">
-                              {label}: {m.distance[way] == null ? format.missing : format.decimal(m.distance[way])}
-                            </figcaption>
-                          </figure>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="type-body-sm text-muted-foreground">
-                        No picture of it yet: its thumbnails or colour step have not run.
+                {members.map(m => {
+                  const ownMatch = matched?.bySource.get(m.source_id)
+                  const picLook = ownMatch ? ownMatch.look_id : chosen
+                  const picStrength = ownMatch ? 1 : strength
+                  return (
+                    <li key={m.source_id} className="grid gap-2">
+                      <Checkbox label={m.name} checked={picked.includes(m.source_id)} onCheckedChange={on => toggle(m.source_id, on)} />
+                      {m.has_picture ? (
+                        <div className="grid grid-cols-3 gap-2">
+                          {WAYS.map(([way, label]) => {
+                            const shownDistance = way === 'look' && ownMatch ? ownMatch.distance : m.distance[way]
+                            return (
+                              <figure key={way} className="grid gap-1">
+                                <img
+                                  src={api.url(
+                                    `/api/projects/${project.id}/colour-studio/${m.source_id}/${way}?${new URLSearchParams({ ...(picLook === NONE ? {} : { look: picLook }), strength: String(picStrength) })}`,
+                                  )}
+                                  alt={`${m.name}, ${label.toLowerCase()}`}
+                                  className="w-full rounded-surface bg-muted"
+                                />
+                                <figcaption className="type-caption text-muted-foreground">
+                                  {label}: {shownDistance == null ? format.missing : format.decimal(shownDistance)}
+                                </figcaption>
+                              </figure>
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <p className="type-body-sm text-muted-foreground">
+                          No picture of it yet: its thumbnails or colour step have not run.
+                        </p>
+                      )}
+                      <p className="type-caption text-muted-foreground">
+                        {m.light
+                          ? `${m.light.warmth === 'unknown' ? 'Light unclear' : `${m.light.warmth} light`}${m.light.cct == null ? '' : `, about ${format.decimal(m.light.cct)} K`}, ${m.light.exposure}${m.light.confidence < 0.3 ? ' (low confidence)' : ''}. `
+                          : ''}
+                        {ownMatch ? `Matched (${format.decimal(ownMatch.stops)} stops). ` : ''}
+                        {m.look ? `Tagged: ${lookLabel(m.look, names)} at ${format.percent(m.look_strength)}.` : 'No look tagged.'}
                       </p>
-                    )}
-                    <p className="type-caption text-muted-foreground">
-                      {m.light
-                        ? `${m.light.warmth === 'unknown' ? 'Light unclear' : `${m.light.warmth} light`}${m.light.cct == null ? '' : `, about ${format.decimal(m.light.cct)} K`}, ${m.light.exposure}${m.light.confidence < 0.3 ? ' (low confidence)' : ''}. `
-                        : ''}
-                      {m.look ? `Tagged: ${lookLabel(m.look, names)} at ${format.percent(m.look_strength)}.` : 'No look tagged.'}
-                    </p>
-                  </li>
-                ))}
+                    </li>
+                  )
+                })}
               </ul>
               <div>
                 <AsyncButton
@@ -222,7 +313,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
                   error={apply.error}
                   disabled={picked.length === 0}
                   labels={{
-                    idle: chosen === NONE ? `Take the look off ${noun}` : `Tag ${noun}`,
+                    idle: chosen === NONE && !matched ? `Take the look off ${noun}` : `Tag ${noun}`,
                     pending: 'Tagging…',
                     done: 'Tagged',
                   }}

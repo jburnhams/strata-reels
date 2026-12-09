@@ -124,4 +124,50 @@ describe('Colour tab', () => {
     await user.click(await screen.findByRole('button', { name: 'Fit from reference' }))
     expect(await screen.findByRole('radio', { name: /Reference:/ })).toBeChecked()
   })
+
+  it('matches exposure and colour across the set and tags per-source looks', async () => {
+    const { user } = openApp('/projects/1?tab=colour')
+    await screen.findByRole('list', { name: 'Sources' })
+
+    // Match with no shared look first (covers chosen === NONE fallback for sources without a picture)
+    await user.click(await screen.findByRole('button', { name: 'Match set' }))
+    expect(await screen.findByText(/Matched \(0\.\d+ stops\)/)).toBeInTheDocument()
+    expect(screen.getByText(/lower is closer/).textContent).toContain('with the look 4.2')
+
+    // Tagging commits per-source matched looks via apply-set (pictured sources get ref looks; picture-less has none)
+    const nonAudio = mock.projects[0]!.sourceIds.filter(id => mock.sources.find(s => s.id === id)?.kind !== 'audio')
+    const expectedLooks = Object.fromEntries(
+      nonAudio.filter((_, i) => i !== 2).map(id => [id, { look: `ref:${String(id).padStart(16, 'a')}`, strength: 1 }]),
+    )
+    await user.click(await screen.findByRole('button', { name: /Tag \d+\ssources/ }))
+    await waitFor(() => expect(mock.projects[0]?.sourceLooks).toEqual(expectedLooks))
+
+    // Choosing a look and changing strength clears the match; matching again includes the shared look
+    await user.click(await screen.findByRole('radio', { name: /Warm slide/ }))
+    expect(screen.queryByText(/Matched \(0\.\d+ stops\)/)).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /Match set|Matched/ }))
+    expect(await screen.findByText(/Matched \(0\.\d+ stops\)/)).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /Tag \d+\ssources|Tagged/ }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tagged' })).toBeInTheDocument())
+
+    // Adjusting strength, exposure, or colour match clears matched state
+    const strengthSlider = screen.getByRole('slider', { name: 'Strength' })
+    strengthSlider.focus()
+    await user.keyboard('{ArrowLeft}')
+    await waitFor(() => expect(screen.queryByText(/Matched \(0\.\d+ stops\)/)).not.toBeInTheDocument())
+
+    await user.click(await screen.findByRole('button', { name: /Match set|Matched/ }))
+    expect(await screen.findByText(/Matched \(0\.\d+ stops\)/)).toBeInTheDocument()
+    const expSlider = screen.getByRole('slider', { name: 'Exposure match' })
+    expSlider.focus()
+    await user.keyboard('{ArrowLeft}')
+    await waitFor(() => expect(screen.queryByText(/Matched \(0\.\d+ stops\)/)).not.toBeInTheDocument())
+
+    await user.click(await screen.findByRole('button', { name: /Match set|Matched/ }))
+    expect(await screen.findByText(/Matched \(0\.\d+ stops\)/)).toBeInTheDocument()
+    const colSlider = screen.getByRole('slider', { name: 'Colour match (optional)' })
+    colSlider.focus()
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(screen.queryByText(/Matched \(0\.\d+ stops\)/)).not.toBeInTheDocument())
+  })
 })

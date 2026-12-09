@@ -30,6 +30,8 @@ error answers ({detail, payload}) and the web app's pages. This app's own routes
     GET /api/projects/{id}/colour-studio/{source_id}/{shot|fixed|look}?look=&strength=   one such picture (JPEG)
     PUT /api/projects/{id}/colour-studio/apply {source_ids, look, strength}   tag the chosen sources with the look in this project
     POST /api/projects/{id}/colour-studio/fit-reference {reference_source_id, source_ids?, method?, luma?, max_shift?}   fit a `.cube` look from a reference source via strata-models' `colour-transfer`
+    POST /api/projects/{id}/colour-studio/match-set {source_ids?, exposure?, match?, look?, strength?, max_shift?}   per-source `.cube` LUTs matching exposure (roll-off) and optional MKL colour across the set
+    PUT /api/projects/{id}/colour-studio/apply-set {items: [{source_id, look, strength}]}   tag each source with its own look in this project atomically
     GET /api/looks/export?look=&strength=   download a look (built-in or fitted reference) as a `.cube` file
     PUT /api/projects/{id}/sources/{source_id}/look {look, strength}   this source's own look in this project (None clears it): laid on its
                                       cuts after the shot's colour fix, before the project's look; another project keeps its own
@@ -218,6 +220,31 @@ class FitReferenceIn(BaseModel):
     method: str = "mkl"  # mkl | reinhard | quantile
     luma: str = "keep"  # keep | match
     max_shift: float = 12.0  # Lab cap on any colour move
+
+
+class MatchSetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_ids: list[int] = []  # empty: every picture-bearing source in the project
+    exposure: float = 0.7  # set-target exposure roll-off strength (0..1)
+    match: float = 0.0  # optional MKL set colour match strength (0..1)
+    look: str | None = None  # optional shared look composed after exposure and set match
+    strength: float = 1.0
+    max_shift: float = 12.0
+
+
+class StudioTagItemIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: int
+    look: str | None = None
+    strength: float = 1.0
+
+
+class StudioApplySetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[StudioTagItemIn]
 
 
 class ProjectSourceIn(BaseModel):
@@ -543,6 +570,26 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             luma=b.luma,
             max_shift=b.max_shift,
         )
+
+    @app.post("/api/projects/{project_id}/colour-studio/match-set")
+    def post_colour_studio_match_set(project_id: int, b: MatchSetIn, s: DbSession) -> colourstudio.MatchSetOut:
+        return colourstudio.match_set(
+            s,
+            projects.get(s, project_id),
+            b.source_ids or None,
+            exposure=b.exposure,
+            match=b.match,
+            look=b.look or None,
+            strength=b.strength,
+            max_shift=b.max_shift,
+        )
+
+    @app.put("/api/projects/{project_id}/colour-studio/apply-set")
+    def put_colour_studio_apply_set(project_id: int, b: StudioApplySetIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.get(s, project_id)
+        colourstudio.apply_set(s, project, [(it.source_id, it.look, it.strength) for it in b.items])
+        s.commit()
+        return projects.detail(s, project)
 
     @app.get("/api/projects/{project_id}/look/samples")
     def get_look_samples(project_id: int, s: DbSession) -> list[looks.SampleOut]:

@@ -34,6 +34,7 @@ from app.models import Project, Source
 Lab = tuple[float, float, float]
 WAYS = ("shot", "fixed", "look")
 TRANSFER_ROLE = "colour-transfer"
+SET_MATCH_ROLE = "colour-set-match"
 TRANSFER_METHODS = ("mkl", "reinhard", "quantile")
 TRANSFER_LUMA = ("keep", "match")
 
@@ -296,3 +297,147 @@ def fit_reference(
         shift=shift,
         scale=scale,
     )
+
+
+class MatchedMemberOut(ApiModel):
+    """One member's per-source `.cube` produced by `colour-set-match` (exposure roll-off, optional MKL match, optional look)."""
+
+    source_id: int
+    look_id: str = Field(description="the registered `ref:<hash>` look id for this source")
+    stops: float = Field(description="exposure offset applied in stops (bounded to +-0.5, +0.25 for dark shots)")
+    shift: dict[str, float] = Field(description="mean Lab chroma shift (L, a, b) from optional set colour matching")
+    scale: float = Field(description="shift cap scale applied by MKL matching (1.0 when the cap did not bite)")
+    distance: float | None = Field(
+        default=None, description="Lab distance to the matched set's median, none with fewer than two pictures"
+    )
+
+
+class MatchSetOut(ApiModel):
+    """Per-source matched looks for a project's chosen sources and their resulting Lab spread."""
+
+    members: list[MatchedMemberOut]
+    exposure: float
+    match: float
+    target_luma: float
+    spread: float | None = Field(
+        description="mean Lab distance to the set's median after applying each member's matched look, none with < 2 pictures"
+    )
+
+
+def match_set(
+    db: Session,
+    project: Project,
+    source_ids: list[int] | None = None,
+    *,
+    exposure: float = 0.7,
+    match: float = 0.0,
+    look: str | None = None,
+    strength: float = 1.0,
+    max_shift: float = 12.0,
+) -> MatchSetOut:
+    """Compute per-source `.cube` LUTs via strata-models' `colour-set-match` (set-target exposure with highlight roll-off,
+    optional MKL set colour matching, and optional shared `look` composed on top)."""
+    if not (math.isfinite(exposure) and 0.0 <= exposure <= 1.0):
+        raise ValueError("exposure must be 0 to 1")
+    if not (math.isfinite(match) and 0.0 <= match <= 1.0):
+        raise ValueError("match must be 0 to 1")
+    if not (math.isfinite(max_shift) and max_shift > 0.0):
+        raise ValueError("max_shift must be above 0")
+    base_look = looks.resolve(look, strength)
+    members = {s.id: s for s in projects.members(db, project)}
+    if source_ids:
+        chosen = list(dict.fromkeys(source_ids))
+        for i in chosen:
+            if i not in members:
+                raise KeyError(f"source {i} is not in the project {project.name}")
+    else:
+        chosen = [s.id for s in members.values() if sources.kind(s) != "audio"]
+
+    frames_by_id: dict[int, tuple[str, grade.Grade | None, str]] = {}
+    req_members: list[dict[str, Any]] = []
+    for i in chosen:
+        src = members[i]
+        frame = _frame(db, src)
+        if frame is None:
+            continue
+        path, at = frame
+        fix = _fix(db, src, at) if project.neutralise else None
+        fixed_pic = looks.preview(path, None, 1.0, fix)
+        frames_by_id[i] = (path, fix, fixed_pic)
+        req_members.append({"id": i, "paths": [fixed_pic]})
+    if not req_members:
+        raise ValueError("none of the chosen sources have a picture yet")
+
+    params: dict[str, Any] = {
+        "members": req_members,
+        "exposure": exposure,
+        "match": match,
+        "max_shift": max_shift,
+    }
+    if base_look is not None and base_look.strength > 0.0:
+        params["base_cube"] = base_look.path
+        params["base_strength"] = base_look.strength
+
+    results.release(db)
+    answer: dict[str, Any] = sm.run(SET_MATCH_ROLE, params, shots.APP, priority="high")
+    raw_members: list[dict[str, Any]] = list(answer.get("members") or [])
+    returned_ids = [int(item["id"]) for item in raw_members if "id" in item]
+    if (
+        len(raw_members) != len(req_members)
+        or len(returned_ids) != len(req_members)
+        or set(returned_ids) != set(frames_by_id)
+    ):
+        raise sm.JobFailed(
+            f"strata-models returned unexpected member ids ({returned_ids!r} != {sorted(frames_by_id)!r})"
+        )
+
+    out_members: list[MatchedMemberOut] = []
+    colours: dict[int, Lab] = {}
+    for item in raw_members:
+        sid = int(item["id"])
+        look_id = looks.register_ref(str(item.get("cube") or ""))
+        raw_shift: dict[str, Any] = item.get("shift") or {}
+        shift = {k: round(float(raw_shift.get(k, 0.0)), 2) for k in ("L", "a", "b")}
+        out_members.append(
+            MatchedMemberOut(
+                source_id=sid,
+                look_id=look_id,
+                stops=round(float(item.get("stops", 0.0)), 3),
+                shift=shift,
+                scale=round(float(item.get("scale", 1.0)), 3),
+            )
+        )
+        path, fix, _ = frames_by_id[sid]
+        colours[sid] = mean_colour(looks.preview(path, look_id, 1.0, fix))
+
+    spread: float | None = None
+    if len(colours) >= 2:
+        far = _distances(colours)
+        for member_out in out_members:
+            if member_out.source_id in far:
+                member_out.distance = round(far[member_out.source_id], 2)
+        spread = round(sum(far.values()) / len(far), 2)
+    return MatchSetOut(
+        members=out_members,
+        exposure=exposure,
+        match=match,
+        target_luma=round(float(answer.get("target_luma", 0.0)), 4),
+        spread=spread,
+    )
+
+
+def apply_set(db: Session, project: Project, items: list[tuple[int, str | None, float]]) -> int:
+    """Tag each `(source_id, look, strength)` in `project` atomically (all or nothing). KeyError for a source not in the
+    project or an unknown look, ValueError for a strength outside 0 to 1."""
+    members = {s.id: s for s in projects.members(db, project)}
+    deduped: dict[int, tuple[str | None, float]] = {}
+    for sid, look_id, strength in items:
+        if sid not in members:
+            raise KeyError(f"source {sid} is not in the project {project.name}")
+        if not 0.0 <= strength <= 1.0:
+            raise ValueError("a look's strength is 0 to 1")
+        looks.resolve(look_id, strength)
+        deduped[sid] = (look_id, strength)
+    for sid, (look_id, strength) in deduped.items():
+        projects.set_source_look(db, project, members[sid], look_id, strength)
+    return len(deduped)

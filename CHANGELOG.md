@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Colour studio stage 4: set-target exposure (`exp-set 0.7`) and optional MKL set colour matching (branch `colour-studio-set-match`).** Jonathan: start wiring `exp-set 0.7` / optional `set-mkl-keep` into the colour studio after the 49-shot VHS measurement.
+- `src/app/colourstudio.py`: `match_set`, `MatchSetOut`, `MatchedMemberOut` (calling strata-models' `colour-set-match` role with each chosen source's colour-fixed preview frame and optional shared look, registering each member's `.cube` as `ref:<hash>` and reporting the resulting Lab spread) and `apply_set` (atomic per-source tagging).
+- `src/app/server/app.py`: `POST /api/projects/{id}/colour-studio/match-set`, `PUT /api/projects/{id}/colour-studio/apply-set`; `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `web/src/screens/ColourStudio.tsx`, `web/src/mocks/handlers.ts`: Exposure match slider (default `0.7`), optional Colour match slider (default `0.0`), outlined "Match set" button, per-source matched preview and exposure-stops caption, and per-source tagging via `apply-set`.
+- `tests/unit/test_colourstudio.py`, `web/tests/integration/ColourStudio.test.tsx`, `docs/overview.md` §6e, and Colour tab visual baselines updated.
+
 **Colour studio stage 5: reference looks, `.cube` export, and reel renders reading source looks (branch `colour-studio-stage-5`).** Jonathan: continue from the colour studio plan — measure exposure and set matching on the VHS shots, then add a reference look in the studio, `.cube` export, and reel renders reading source looks.
 - `src/app/renders.py`: reel renders now read per-source looks (`projects.source_looks`) in `snapshot`, include them in `key_of` (only where present, so untagged keys do not change), pass `Cut.look` to `strata_python.render`, and sanitize cut and project look paths in the manifest (`hide_looks`, `hide_cut_looks`).
 - `src/app/looks.py`: `REF` (`ref:<hash>`) look ids validated and resolved from `~/.reels/looks/ref-<hash>.cube`, `register_ref` (validates via `strata_python.grade.read_cube_size` and stores atomically), and `export_cube` (downloads at full strength or blended toward identity via `strata_python.grade.blended_cube`).
