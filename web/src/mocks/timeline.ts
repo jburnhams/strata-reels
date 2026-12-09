@@ -133,6 +133,12 @@ export function editTo(steps: TimelineSteps | undefined, b: EditBody): TimelineS
     const gone = new Set([...(b.shots ?? []), ...(doc.groups.find(g => g.id === b.group)?.members ?? [])])
     doc.shots = doc.shots.filter(s => !gone.has(s.id))
     doc.groups = doc.groups.map(g => ({ ...g, members: g.members.filter(m => !gone.has(m)) })).filter(g => g.members.length)
+    // as the server does: a filter attached to a deleted shot goes with it, and no link is left pointing at it
+    const attached = (f: Record<string, unknown>) => gone.has((f.attach as { shot: string } | null)?.shot ?? '')
+    const dead = new Set((doc.filters ?? []).filter(attached).map(f => f.id))
+    doc.filters = (doc.filters ?? [])
+      .filter(f => !dead.has(f.id))
+      .map(f => ({ ...f, link: ((f.link ?? []) as string[]).filter(l => !dead.has(l)) }))
     label = 'Deleted from the timeline'
   } else if (b.op === 'group') {
     doc.seq += 1

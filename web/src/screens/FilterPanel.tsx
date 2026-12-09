@@ -52,6 +52,15 @@ export function FilterPanel({
   /** Choose a filter (after adding one, or from the list of linked items). */
   onChoose: (id: string) => void
 }) {
+  // An edit for a filter the document no longer holds is dropped: a slider value still waiting when its form goes away
+  // (the filter was deleted from here, or with Delete selection) would otherwise save to an id the server refuses.
+  // Read from the latest render, so a refused delete that leaves the filter in place blocks nothing.
+  const live = useRef(filters)
+  live.current = filters
+  const editChosen: Edit = e => {
+    // every edit the chosen filter's form makes names it
+    if (live.current.some(x => x.id === (e as { filter?: string }).filter)) onEdit(e)
+  }
   const load = useLoad({ queryKey: keys.filterKinds, queryFn: () => api.get('/api/filter-kinds') })
   return (
     <section aria-label="Filters" className="grid max-w-2xl gap-4">
@@ -67,7 +76,7 @@ export function FilterPanel({
           return (
             <>
               <AddFilter kinds={kinds} filters={filters} shot={shot} position={position} phase={phase} onEdit={onEdit} />
-              {found && <Chosen key={found.id} kinds={kinds} filter={found} filters={filters} onEdit={onEdit} onChoose={onChoose} />}
+              {found && <Chosen key={found.id} kinds={kinds} filter={found} filters={filters} onEdit={editChosen} onChoose={onChoose} />}
             </>
           )
         }}
@@ -185,7 +194,7 @@ function Chosen({
   kinds,
   filter: f,
   filters,
-  onEdit: send,
+  onEdit,
   onChoose,
 }: {
   kinds: FilterKinds
@@ -194,14 +203,6 @@ function Chosen({
   onEdit: Edit
   onChoose: (id: string) => void
 }) {
-  // Once this filter is deleted nothing more is sent for it: a slider value still waiting when the form unmounts
-  // would otherwise be saved to an id the server no longer has (404, a false "not saved" alert).
-  const deleted = useRef(false)
-  const onEdit: Edit = e => {
-    if (deleted.current) return
-    if (e.op === 'filter_delete') deleted.current = true
-    send(e)
-  }
   const kind = kinds.kinds.find(k => k.kind === f.kind)
   const settings = useMemo(() => (kind?.settings ?? []) as unknown as Setting[], [kind])
   const values = useMemo(() => valuesOf(settings, f.params), [settings, f.params])

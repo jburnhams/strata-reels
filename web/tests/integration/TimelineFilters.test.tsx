@@ -81,6 +81,10 @@ describe('Filters on the timeline', { timeout: 20_000 }, () => {
     const shotsOnTimeline = (mock.timelines[1]?.at(-1)?.doc.shots ?? []) as { id: string; at: string }[]
     const lone = shotsOnTimeline.at(-1)
     expect(doc().filters[0]?.attach).toEqual({ shot: lone?.id, offset: String(Number(doc().filters[0]?.at) - Number(lone?.at)) })
+    // the filter goes when its shot does
+    await user.click((await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ })).at(-1) as HTMLElement)
+    await user.click(screen.getByRole('button', { name: 'Delete selection' }))
+    await waitFor(() => expect(doc().filters).toHaveLength(0))
   })
 
   it('draws the settings of a chosen filter from the server, and saves a change as one edit that keeps only what differs', async () => {
@@ -239,7 +243,7 @@ describe('The settings form', { timeout: 20_000 }, () => {
     const { user, form } = await open('vhs')
     within(form).getByRole('slider', { name: 'Scratches' }).focus()
     await user.keyboard('{ArrowRight}')
-    await user.click(screen.getByRole('button', { name: 'Delete filter' }))
+    await user.click(screen.getByRole('button', { name: 'Delete selection' })) // not the panel's own button
     await waitFor(() => expect(doc().filters).toHaveLength(0))
     const revisions = mock.timelines[1]?.length
     await new Promise(r => setTimeout(r, 800)) // past the slider's rest
