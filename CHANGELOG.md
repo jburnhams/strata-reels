@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Colour studio stage 2: the light of each shot, and a colour stage for stills (branch `claude/project-thread-qsqk8k`).** Jonathan: pictures from different cameras and lights should be told apart so a look can be matched to them; plan `colour/colour-studio-plan.md`, stage 2. Needs strata-models #298 for `light` (without it the field is none and everything else works).
+- `src/app/colour.py`: `LightOut`, `ShotColour.light`; each shot's result stores the light strata-models read (`_light`); `find_still` / `still_of` (result kind `colour-still`, the file itself as the one frame; an unreadable picture keeps the identity grade); `shots_of` lists a still as one entry at frame 0; `VERSION` 2 so stored tape grades are asked again for their light.
+- `src/app/jobs.py`: new stage `still_colour` (after `hash`; skips a video the way video-only stages skip a still).
+- `tests/utils/probes.py` (the stand-in `COLOUR` answers a light and a still's own file), `tests/unit/test_colour.py`, `tests/unit/test_jobs.py` (a still now asks strata-models once, for its colour).
+- `web/openapi.json`, `web/src/api.generated.ts`, `docs/overview.md` §6b (the light and stills).
+- Not done: the studio screen, exposure matching, anything that groups by light; stills in a render (the timeline cannot place one yet).
+
 **Colour studio stage 1: a source's own look in a project (branch `claude/project-thread-qsqk8k`).** Jonathan: a colour studio at project level that gives chosen clips and stills the same look, with the look tagged on the source so every pipeline that uses it applies it; he then decided the tag is per project and source (the same tape can be graded differently in two projects). Plan: `colour/colour-studio-plan.md` in the project files. This stage is the tagging path and the timeline render; the studio screen, stills' colour stage, exposure matching and reference looks follow.
 - `src/app/models.py`, `src/app/migrations/20261209_d3f6a8b1c4e7_source_looks.py` **new**: `ProjectSource.look` and `look_strength` (the look id and its strength for that source in that project; none for every existing row).
 - `src/app/projects.py`: `set_source_look`, `source_looks`, `SourceLookOut`; `ProjectDetail.source_looks`. `src/app/server/app.py`: `PUT /api/projects/{id}/sources/{source_id}/look`; `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/handlers.ts`.

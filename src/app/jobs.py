@@ -227,6 +227,16 @@ def _colour(ctx: Context) -> dict[str, Any]:
         return _found(ctx, r, new, shots=len(r.payload["shots"]))
 
 
+def _still_colour(ctx: Context) -> dict[str, Any]:
+    """A still's own colour fix and light, from the file itself (a video's come from its keyframes, per shot)."""
+    with Session(_records(), expire_on_commit=False) as s:
+        source = _source(s, ctx)
+        if sources.kind(source) != "image":
+            return {"result": None, "skipped": f"a {sources.kind(source)}, not a still picture"}
+        r, new = colour.find_still(s, source, job_id=ctx.app.job_id)
+        return _found(ctx, r, new)
+
+
 def _face_tracks(ctx: Context) -> dict[str, Any]:
     with Session(_records(), expire_on_commit=False) as s:
         source = _source(s, ctx)
@@ -319,6 +329,7 @@ TAPE = Pipeline(
         step("keyframes", _video_only(_keyframes), needs=("shots",), version=_version(shots.KEYFRAMES), resources=("disk",), label="Take pictures of each shot"),
         step("scenes", _video_only(_scenes), needs=("shots", "keyframes"), keys=("scene_marks",), version=scenes.VERSION, label="Group the shots into scenes"),
         step("colour", _video_only(_colour), needs=("keyframes",), version=colour.VERSION, label="Work out each shot's colour fix"),
+        step("still_colour", _still_colour, needs=("hash",), version=colour.VERSION, label="Work out a still's colour fix"),
         step("faces", _video_only(_faces), needs=("keyframes",), version=_version(describe.FACE_FIELDS), label="Find the faces"),
         step("face_tracks", _video_only(_face_tracks), needs=("shots",), version=_version(people.ASK), resources=("disk",), label="Follow the faces"),
         step("store_faces", _video_only(_store_faces), needs=("face_tracks",), version=_version(people.TAG), label="Keep the faces"),

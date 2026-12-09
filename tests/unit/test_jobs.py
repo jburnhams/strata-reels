@@ -27,6 +27,7 @@ STAGES = [
     "keyframes",
     "scenes",
     "colour",
+    "still_colour",
     "faces",
     "face_tracks",
     "store_faces",
@@ -101,6 +102,7 @@ def test_a_new_tape_runs_every_stage_in_one_job_and_once(engine: Engine, tmp_pat
     assert sha256_of(engine, source.id) == digest
     assert made(source) == {"hash": None} | dict.fromkeys(RAN[1:-3], True) | {
         "name_people": None,  # a gate: approved by its policy, nothing made
+        "still_colour": None,  # for a still picture only
         "describe": 2,
         "chapters": True,
         "name_chapters": 2,
@@ -126,7 +128,7 @@ def test_a_cleared_stage_runs_again_and_finds_its_result_stored(engine: Engine, 
     assert made(source) == {"hash": None, "proxy": True, "thumbnails": True, "peaks": True, "transcript": True, "speakers": True} | {
         "shots": False, "keyframes": False, "scenes": False, "colour": False, "faces": False, "describe": 0,
         "chapters": False, "name_chapters": 0, "face_tracks": False, "store_faces": False, "name_people": None,
-        "cast": False,
+        "cast": False, "still_colour": None,
     }  # fmt: skip
 
 
@@ -254,7 +256,7 @@ def test_a_tape_added_again_checks_each_step_against_what_is_stored(engine: Engi
     assert made(source) == {"hash": None, "proxy": True, "thumbnails": False, "peaks": False, "shots": True} | {
         "transcript": False, "speakers": False, "keyframes": True, "scenes": True, "colour": True, "faces": True, "describe": 2,
         "chapters": True, "name_chapters": 2, "face_tracks": True, "store_faces": True, "name_people": None,
-        "cast": True,
+        "cast": True, "still_colour": None,
     }  # fmt: skip
     cleared = [r for r in jobs.store().history(jobs.subject_of(source)) if r.status == "cleared"]
     assert {r.by for r in cleared} == {"ada"}
@@ -345,6 +347,14 @@ def test_a_still_is_hashed_and_nothing_else_runs_on_it(engine: Engine, tmp_path,
     assert done.state == "done"
     assert done.result["state"] == "done"
     assert "hash" not in skipped(source)
-    assert sorted(skipped(source)) == sorted(s for s in STAGES if s not in ("hash", "name_people", "check_chapters"))
+    ran = (
+        "hash",
+        "still_colour",
+        "name_people",
+        "check_chapters",
+    )  # the gates approve themselves; the still gets its colour
+    assert sorted(skipped(source)) == sorted(s for s in STAGES if s not in ran)
     assert sha256_of(engine, source.id) == hashlib.sha256(b"photo.png" * 1000).hexdigest()
-    assert tape_models.jobs == []  # strata-models was never asked
+    assert [j["role"] for j in tape_models.jobs] == [
+        "colour-estimate"
+    ]  # asked once: the still's colour, from the file itself
