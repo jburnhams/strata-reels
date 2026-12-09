@@ -107,6 +107,12 @@ def check(doc: dict[str, Any]) -> None:
             raise ValueError(
                 f"filter {f['id']} is attached to shot {f['attach']['shot']}, which is not on the timeline"
             )
+    cams = sorted(
+        (_t(f["at"]), _t(f["at"]) + _t(f["length"]), f["id"]) for f in doc.get("filters", []) if f["kind"] == "camera"
+    )
+    for (_, e1, i1), (a2, _, i2) in itertools.pairwise(cams):
+        if a2 < e1:  # a picture has one window at a time, so a render would refuse it: refuse it where it is made
+            raise ValueError(f"cameras {i1} and {i2} would move the picture at the same moment")
     for f in doc.get("filters", []):
         for i in f.get("link", []):
             if i not in seen_filters or f["id"] not in next(x for x in doc["filters"] if x["id"] == i).get("link", []):
