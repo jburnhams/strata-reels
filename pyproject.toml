@@ -78,4 +78,4 @@ file = "src/app/strata-db.toml"
 
 # TEMPORARY: the camera effect (strata-python #178) is not released yet; drop this block and bump the pin to the release.
 [tool.uv.sources]
-strata-python = { git = "https://github.com/jburnhams/strata-python", rev = "0708033225c53008344ef6895f3a0cff3f5cf9a8" }
+strata-python = { git = "https://github.com/jburnhams/strata-python", rev = "fbea6c2b3c37e75beaf568dc82de8cd047892c15" }
