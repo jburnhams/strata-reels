@@ -13,7 +13,11 @@
 - **Two focus filters meeting at a cut are a transition.** `strata_python.render` blends a focus pull across a cut only when
   the two halves are effects of the cuts themselves, so a `focus` filter that ends where a piece does and one with side `in`
   that starts where the next piece does (no gap between) go on those two pieces (`_focus_pairs`); every other filter is on
-  the whole edit. Each half is then confined to its one piece: a breath longer than the piece is shortened, and a colour fix
+  the whole edit, except a camera.
+- **A camera is a slice on each shot it covers.** It works on a cut's own pixels, before the fit (`strata_python.effects.camera`), so
+  it is an effect of the pieces, one to a cut: `_cameras` cuts the pieces at its edges and gives each inside piece its slice of the
+  move (`camera.slice_params`), so the move goes on across a cut and the picture outside the item is the shot untouched. Two overlapping
+  cameras are refused. Each half is then confined to its one piece: a breath longer than the piece is shortened, and a colour fix
   that splits a shot shortens it to the last (or first) part.
 - **The file's time is the timeline's.** A gap between shots is black and silence (`render.Gap`), so a filter placed at 12 s on the
   timeline is at 12 s in the file. The render begins at its first shot (the render needs picture to take its size from): a timeline
@@ -26,6 +30,7 @@
 import dataclasses
 import datetime
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -38,6 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python import effects, files, mediatime, render
 from strata_python.contracts import ApiModel
+from strata_python.effects import camera
 from strata_python.grade import Grade
 from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
@@ -171,7 +177,8 @@ def plan(
     if origin is None:
         raise ValueError("there is nothing on the timeline in that stretch to render")
     total = cursor - origin
-    placed, rest = _focus_pairs(items, _effects(doc, prof, origin, total))
+    cut, rest = _cameras(items, _effects(doc, prof, origin, total))
+    placed, rest = _focus_pairs(cut, rest)
     return Plan(placed, rest, origin, total)
 
 
@@ -183,11 +190,63 @@ def _effects(doc: dict[str, Any], prof: Profile, origin: Fraction, total: Fracti
     for f in sorted(doc.get("filters") or (), key=lambda f: (mediatime.rational(f["at"]), f["id"])):
         a = mediatime.rational(f["at"]) - origin
         b = a + mediatime.rational(f["length"])
+        a0 = a
         a, b = max(a, Fraction(0)), min(b, total)
         if b <= a:
             continue
-        out.append(effects.Applied(f["kind"], f.get("params") or {}, int(f.get("seed") or 0), a, b))
+        params = f.get("params") or {}
+        if f["kind"] == camera.NAME and (a > a0 or b < a0 + mediatime.rational(f["length"])):
+            # a window of the render takes only part of the move: it is that part of it, not a shorter move
+            params = camera.slice_params(params, mediatime.rational(f["length"]), a - a0, b - a0)
+        out.append(effects.Applied(f["kind"], params, int(f.get("seed") or 0), a, b))
     return tuple(out)
+
+
+def _cameras(
+    items: Sequence[Piece | Fraction], filters: tuple[effects.Applied, ...]
+) -> tuple[tuple[Piece | Fraction, ...], tuple[effects.Applied, ...]]:
+    """Put each camera filter on the pieces it covers, the piece cut where the filter begins and ends. A camera works on a cut's
+    own pixels before the picture is fitted to the output, so it cannot be an effect of the whole edit; a cut takes one, so an item
+    over several shots is one slice of itself on each (`camera.slice_params`: the move goes on across the cut) and a piece it only
+    part covers is split at its edge, so the picture outside it is untouched. Returns the items and the other filters. ValueError
+    when two cameras overlap, since each shot's picture can have only one window."""
+    cams = sorted((f for f in filters if f.effect == camera.NAME), key=lambda f: f.start)
+    rest = tuple(f for f in filters if f.effect != camera.NAME)
+    for first, second in itertools.pairwise(cams):
+        if first.end is not None and second.start < first.end:
+            raise ValueError("two camera filters overlap on the timeline; a picture can have only one window at a time")
+    out = list(items)
+    for cam in cams:
+        cam_end = cam.end if cam.end is not None else cam.start  # a filter on the timeline always has a length
+        whole = cam_end - cam.start
+        placed: list[Piece | Fraction] = []
+        cursor = Fraction(0)
+        for it in out:
+            if isinstance(it, Fraction):
+                placed.append(it)
+                cursor += it
+                continue
+            a, b = cursor, cursor + it.end - it.start
+            cursor = b
+            lo, hi = max(a, cam.start), min(b, cam_end)
+            if hi <= lo:
+                placed.append(it)
+                continue
+
+            def at(t: Fraction, it: Piece = it, a: Fraction = a) -> Fraction:
+                return it.start + (t - a)  # a time of the edit as a time of the tape
+
+            if lo > a:
+                placed.append(dataclasses.replace(it, end=at(lo), fx=()))  # before the camera: the shot as it was
+            inside = dataclasses.replace(it, start=at(lo), end=at(hi))
+            params = camera.slice_params(cam.params, whole, lo - cam.start, hi - cam.start)
+            placed.append(
+                dataclasses.replace(inside, fx=(*it.fx, effects.Applied(camera.NAME, params, cam.seed, Fraction(0))))
+            )
+            if hi < b:
+                placed.append(dataclasses.replace(it, start=at(hi), fx=()))
+        out = placed
+    return tuple(out), rest
 
 
 #: How near a filter's edge must be to a cut to be at it: half a frame at 25 fps.
