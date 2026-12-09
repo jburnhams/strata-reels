@@ -564,6 +564,7 @@ def test_a_window_that_takes_part_of_a_camera_takes_that_part_of_its_move(engine
         assert sum(1 for i in whole.items if isinstance(i, timeline_render.Piece) and i.fx) >= 1
         assert all(f.effect != "camera" for f in whole.effects)  # a camera is on its pieces, not on the whole edit
 
+
 def test_filters_reach_the_renderer_in_lane_order_not_time_order():
     doc = {
         "filters": [
