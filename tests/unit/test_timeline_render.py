@@ -2,6 +2,7 @@
 filled, filters mapped into the file's time, steps left out, and the same render found again. ffmpeg is stood in for at
 strata_python.render (`made` in conftest); tests/integration renders a real clip."""
 
+import dataclasses
 import os
 from fractions import Fraction
 
@@ -207,6 +208,16 @@ def test_a_render_is_queued_made_by_its_job_and_found_again(engine, tmp_path, ta
         assert "path" not in str(shown.manifest["cuts"][1])  # a gap has none
         assert shown.manifest["cuts"][0]["path"] == f"source:{sid}"
         assert timeline_render.request(s, q, project, profile="preview").id == row.id  # made: found, no new job
+        os.remove(
+            timeline_render.path_of(row2)
+        )  # deleted since: not "done" with a link that is a 404, and asked for again
+        gone = timeline_render.out(s, q, row2)
+        assert (gone.state, gone.url, gone.error) == (
+            "failed",
+            None,
+            "The rendered file is gone: render the timeline again.",
+        )
+        assert timeline_render.request(s, q, project, profile="preview").id != row.id
         other = timeline_render.request(s, q, project, profile="full")
         assert other.id != row.id
 
@@ -329,7 +340,18 @@ def test_a_shots_stems_are_mixed_unless_the_step_is_left_out(engine, tmp_path, t
             ("music", -6.0, False)
         ]  # the others at unity
         left_out = timeline_render.plan(s, project, doc, timeline_render.profile_of("full", ["stems"]))
-        assert next(i for i in left_out.items if isinstance(i, timeline_render.Piece)).stems == ()
+        skipped = next(i for i in left_out.items if isinstance(i, timeline_render.Piece))
+        assert (skipped.stems, skipped.stem_key) == ((), "")
+        assert (
+            first.stem_key != ""
+        )  # the stems' cache key is in the render's own key, so rebuilt stems are a new render
+        changed = dataclasses.replace(
+            p, items=tuple(dataclasses.replace(i, stem_key="rebuilt") if i is first else i for i in p.items)
+        )
+        out_ = timeline_render.output_of(s, project, timeline_render.FULL, p)
+        assert timeline_render.key_of(s, project, timeline_render.FULL, p, out_) != timeline_render.key_of(
+            s, project, timeline_render.FULL, changed, out_
+        )
         row_id = timeline_render.request(s, q, project, profile="full").id
     jobs.work(q)
     with Session(engine) as s:

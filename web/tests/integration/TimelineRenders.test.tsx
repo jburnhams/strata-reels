@@ -78,14 +78,16 @@ describe('Preview and render', () => {
     await user.click(screen.getByRole('button', { name: 'Preview all of it' }))
     await waitFor(() => expect(mock.timelineRenders[1]).toHaveLength(1))
     const revision = mock.timelineRenders[1]?.[0]?.revision_id ?? 1
+    // A job that fails or is cancelled is read from the list as it polls: asking again would make a new render, as the server does.
     for (const [state, words] of [
-      ['running', /Cutting the shots from the tapes at a smaller size/],
       ['failed', /has changed since it was added/],
       ['cancelled', /The preview was cancelled/],
     ] as const) {
-      mock.timelineRenders[1] = [timelineRenderOf(1, 1, revision, { profile: 'preview' }, state)]
+      mock.timelineRenders[1] = [timelineRenderOf(1, 1, revision, { profile: 'preview' }, 'running')]
       await user.click(await idle('Preview all of it'))
-      await waitFor(async () => expect((await screen.findAllByText(words)).length).toBeGreaterThan(0))
+      expect((await screen.findAllByText(/Cutting the shots from the tapes at a smaller size/)).length).toBeGreaterThan(0)
+      mock.timelineRenders[1] = [timelineRenderOf(1, 1, revision, { profile: 'preview' }, state)]
+      expect((await screen.findAllByText(words, {}, { timeout: 8000 })).length).toBeGreaterThan(0)
     }
     mock.timelineRenders[1] = [timelineRenderOf(2, 1, revision, { profile: 'full' }, 'running')]
     await user.click(await idle('Render the timeline'))

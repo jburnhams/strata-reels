@@ -441,14 +441,17 @@ export const handlers = [
     if (!head) return HttpResponse.json({ detail: 'the timeline is empty: there is nothing to render' }, { status: 400 })
     const body = (await request.json()) as TimelineRenderIn
     const rows = mock.timelineRenders[p.id] ?? []
+    const profile = body.profile ?? 'preview'
+    const skip = body.skip ?? (profile === 'preview' ? ['colour', 'look'] : []) // the profile's own list unless one is given, even an empty one
     const same = (r: TimelineRender) =>
-      r.profile === body.profile &&
+      r.profile === profile &&
       r.start === (body.start ?? null) &&
       r.end === (body.end ?? null) &&
-      JSON.stringify(r.skip) === JSON.stringify(body.skip ?? r.skip)
-    const made = rows.find(same) // the server finds a render of the same edit; a failed one is asked for again, which the mock leaves out
+      JSON.stringify(r.skip) === JSON.stringify(skip) &&
+      (r.state === 'done' || r.state === 'queued' || r.state === 'running') // a failed or cancelled one is asked for again
+    const made = rows.find(same)
     if (made) return HttpResponse.json(made, { status: 201 })
-    const row = timelineRenderOf(Math.max(0, ...rows.map(r => r.id)) + 1, p.id, head.id, body, 'queued')
+    const row = timelineRenderOf(Math.max(0, ...rows.map(r => r.id)) + 1, p.id, head.id, { ...body, profile, skip }, 'queued')
     mock.timelineRenders[p.id] = [row, ...rows]
     return HttpResponse.json(row, { status: 201 })
   }),

@@ -12,7 +12,20 @@
 // - One filled button: Render. The preview is outlined.
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Alert, AsyncButton, ButtonLink, Checkbox, format, JobStatus, MediaPlayer, Status, useAsyncAction, useLoad } from 'strata-react'
+import {
+  Alert,
+  AsyncButton,
+  ButtonLink,
+  Checkbox,
+  DataView,
+  format,
+  JobStatus,
+  MediaPlayer,
+  Skeleton,
+  Status,
+  useAsyncAction,
+  useLoad,
+} from 'strata-react'
 import { api, keys, type TimelineRender, type TimelineState } from '../api'
 import { type DocShot, lengthOf, seconds } from './timelineDoc'
 
@@ -69,15 +82,17 @@ export function TimelineRenders({ tl, span, empty }: { tl: TimelineState; span: 
     queryFn: () => api.get('/api/projects/{project_id}/timeline/renders', { path: { project_id: tl.project_id } }),
     refetchInterval: q => (going(q.state.data) ? EVERY : false),
   })
+  const [picked, setPicked] = useState<Readonly<Record<string, number>>>({})
   // One action per button, so asking for one does not put the other in "Queuing…".
   const send = async (body: { profile: 'full' | 'preview'; skip?: Step[]; start?: string; end?: string }) => {
-    await api.post('/api/projects/{project_id}/timeline/render', { path: { project_id: tl.project_id }, json: body })
+    const made = await api.post('/api/projects/{project_id}/timeline/render', { path: { project_id: tl.project_id }, json: body })
+    setPicked(p => ({ ...p, [body.profile]: made.id })) // the render asked for, which may be an older one the server found again
     await queryClient.invalidateQueries({ queryKey: keys.timelineRenders(tl.project_id) })
   }
   const preview = useAsyncAction(send)
   const full = useAsyncAction(send)
-  const rows = renders.status === 'ready' ? renders.data : []
-  const latest = (profile: string) => rows.find(r => r.profile === profile)
+  const latest = (rows: readonly TimelineRender[], profile: string) =>
+    rows.find(r => r.id === picked[profile] && r.profile === profile) ?? rows.find(r => r.profile === profile)
   const skip = STEPS.map(([k]) => k).filter(k => !steps.has(k))
   const shown = span ? `${format.runningTime(Number(span.start))} to ${format.runningTime(Number(span.end))}` : 'all of it'
 
@@ -126,10 +141,14 @@ export function TimelineRenders({ tl, span, empty }: { tl: TimelineState; span: 
           {preview.error ?? full.error}
         </Alert>
       )}
-      {(['preview', 'full'] as const).map(profile => {
-        const r = latest(profile)
-        return r ? <Result key={profile} render={r} current={r.revision_id === tl.revision} /> : null
-      })}
+      <DataView state={renders} isEmpty={() => false} skeleton={<Skeleton className="h-24 w-full" />} empty={null}>
+        {rows =>
+          (['preview', 'full'] as const).map(profile => {
+            const r = latest(rows, profile)
+            return r ? <Result key={profile} render={r} current={r.revision_id === tl.revision} /> : null
+          })
+        }
+      </DataView>
     </section>
   )
 }

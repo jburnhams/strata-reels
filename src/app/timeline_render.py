@@ -90,6 +90,9 @@ class Piece:
     gain_db: float
     grade: Grade | None
     stems: tuple[tuple[str, str, float, bool], ...] = ()  # (name, path, gain_db, mute) as resolved; part of the key
+    stem_key: str = (
+        ""  # the stems' combined cache key: new files under the same names (a corrected speaker) change the render
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -148,12 +151,15 @@ def plan(
             s["stem"]: {"gain_db": s.get("gain_db", 0.0), "mute": bool(s.get("mute"))} for s in shot.get("stems") or ()
         }
         resolved: tuple[tuple[str, str, float, bool], ...] = ()
+        stem_key = ""
         if mix and "stems" not in prof.skip:
-            _, found = stems_mod.resolve_clip_stems(db, source, mix)
+            stem_key, found = stems_mod.resolve_clip_stems(db, source, mix)
             resolved = tuple((s["name"], s["path"], float(s["gain_db"]), bool(s["mute"])) for s in found)
         for p in colour.spans(db, source, src_start, src_end, fix=fix):
             items.append(
-                Piece(shot["id"], source.id, p.start, p.end, float(shot.get("gain_db", 0.0)), p.grade, resolved)
+                Piece(
+                    shot["id"], source.id, p.start, p.end, float(shot.get("gain_db", 0.0)), p.grade, resolved, stem_key
+                )
             )
         cursor = cut_b
     if origin is None:
@@ -211,6 +217,7 @@ def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render
                 it.gain_db,
                 None if it.grade is None else it.grade.to_json(),
                 [[n, g, m] for n, _, g, m in it.stems],
+                it.stem_key,
             ]
         )
     out = dataclasses.replace(output, look=None).to_json()
@@ -334,11 +341,21 @@ def file_of(db: Session, project: Project, render_id: int) -> str:
     return path
 
 
+def _error(r: TimelineRender, job: Any, state: str) -> str | None:
+    if state != "failed":
+        return None
+    if r.file is not None:
+        return "The rendered file is gone: render the timeline again."
+    return (job.error if job is not None else None) or "The render stopped."
+
+
 def out(db: Session, q: Queue, r: TimelineRender) -> TimelineRenderOut:
     job = None if r.job_id is None else q.get(r.job_id)
     state: State
-    if r.file is not None:
+    if r.file is not None and os.path.isfile(path_of(r)):
         state = "done"
+    elif r.file is not None:
+        state = "failed"  # the file was deleted after it was made
     elif job is None:
         state = "failed"
     else:
@@ -354,10 +371,10 @@ def out(db: Session, q: Queue, r: TimelineRender) -> TimelineRenderOut:
         end=r.end,
         job_id=r.job_id,
         state=state,
-        error=None if job is None or state != "failed" else (job.error or "The render stopped."),
+        error=_error(r, job, state),
         created=renders._utc(r.created),  # pyright: ignore[reportPrivateUsage]
         finished=None if r.finished is None else renders._utc(r.finished),  # pyright: ignore[reportPrivateUsage]
-        url=None if r.file is None else f"api/projects/{r.project_id}/timeline/renders/{r.id}/file",
+        url=None if state != "done" else f"api/projects/{r.project_id}/timeline/renders/{r.id}/file",
         sha256=r.sha256,
         bytes=r.bytes,
         duration_seconds=None if m is None else float(mediatime.rational(m["file"]["duration"])),
