@@ -533,7 +533,7 @@ def test_the_source_look_route_sets_shows_and_clears_it(client: TestClient, engi
 
 
 def test_a_cuts_table_path_is_hidden_in_the_command_but_the_projects_look_label_stays():
-    assert timeline_render.hide_cut_looks("[x]lut3d=file='/tmp/w/look-0.cube':interp=tetrahedral") == (
+    assert timeline_render.hide_cut_looks("[x]lut3d=file='/work/look-0.cube':interp=tetrahedral") == (
         "[x]lut3d=file='look:cut':interp=tetrahedral"
     )
     named = "lut3d=file='look:builtin:warm-slide':interp=tetrahedral"
@@ -542,8 +542,8 @@ def test_a_cuts_table_path_is_hidden_in_the_command_but_the_projects_look_label_
 
 def test_the_projects_look_and_a_cuts_are_told_apart_in_the_command_even_when_they_are_one_file():
     both = (
-        "[0:v:0]trim=end_frame=5,lut3d=file='/tmp/w/look-0.cube':interp=tetrahedral,format=yuv420p[v0];"
-        "[v0]concat=n=1:v=1:a=0[vj];[vj]lut3d=file='/home/looks/builtin-cool-v1.cube':interp=tetrahedral[v]"
+        "[0:v:0]trim=end_frame=5,lut3d=file='/work/look-0.cube':interp=tetrahedral,format=yuv420p[v0];"
+        "[v0]concat=n=1:v=1:a=0[vj];[vj]lut3d=file='/srv/app/looks/builtin-cool-v1.cube':interp=tetrahedral[v]"
     )
     out = timeline_render.hide_looks(both, "look:builtin:cool-day")
     assert "lut3d=file='look:cut'" in out
