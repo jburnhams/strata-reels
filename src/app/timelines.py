@@ -19,10 +19,10 @@ from strata_python.contracts import ApiModel
 from strata_python.db.writes import lock_row
 from strata_python.tasks import Conflict
 
-from app import chapters, projects, scenes, shots, timeline_doc
+from app import chapters, projects, scenes, shots, sources, timeline_doc
 from app.models import Project, Source, Timeline, TimelineRevision
 
-Kind = Literal["chapter", "scene", "shot"]
+Kind = Literal["chapter", "scene", "shot", "source"]
 LABEL_CHARS = 200  # the column's width: a long file or group name is kept whole in the document, shortened only in the history's words
 
 
@@ -147,8 +147,15 @@ def _tape(db: Session, project: Project, source_id: int) -> Source:
 
 
 def ranges_of(db: Session, source: Source, kind: Kind, index: int) -> tuple[list[tuple[str, str]], str]:
-    """The shots of chapter, scene or shot number `index` (from 0, as the browser numbers them) as exact `(start, end)` ranges in the
-    tape's time, and a name for what was added. KeyError before the tape's scenes exist or for a number it does not have."""
+    """The shots of chapter, scene or shot number `index` (from 0, as the browser numbers them), or the whole `source`
+    (video or audio-only, needing no scenes), as exact `(start, end)` ranges in the source's time, and a name for what
+    was added. KeyError before the tape's scenes exist or for a number it does not have."""
+    if kind == "source":
+        if sources.kind(source) not in ("video", "audio"):
+            raise ValueError(f"{source.name} is not a video or audio source")
+        if source.duration is None or source.duration <= 0:
+            raise ValueError(f"{source.name} has no playable duration")
+        return [("0", mediatime.text(Fraction(str(source.duration))))], source.name
     cut, grouped = shots.current(db, source), scenes.current(db, source)
     if cut is None or grouped is None or grouped.parameters.get("shots") != cut.cache_key:
         raise KeyError(f"{source.name} has no scenes yet: its shots cannot be added")
@@ -189,15 +196,17 @@ def add(
     *,
     source_id: int,
     kind: Kind,
-    index: int,
-    at: str | None,
+    index: int = 0,
+    at: str | None = None,
+    lane: int | None = None,
     author: str,
 ) -> TimelineRevision:
-    """Add a chapter, scene or shot of one of the project's tapes to the end of the timeline (or at `at`) and save it. A chapter or
-    scene arrives as one group; a shot arrives alone."""
+    """Add a chapter, scene, shot, or whole source of one of the project's sources to the end of its lane (or at `at`)
+    and save it. A chapter or scene arrives as one group; a shot or whole source arrives alone."""
     _stale(head(db, project), base)
     source = _tape(db, project, source_id)
     found, name = ranges_of(db, source, kind, index)
+    domain: timeline_doc.ShotDomain = "audio" if sources.kind(source) == "audio" else "video"
     current = head(db, project)
     doc = timeline_doc.empty() if current is None else current.doc
     new, _ = timeline_doc.add(
@@ -208,8 +217,57 @@ def add(
         name=name,
         origin={"source_id": source.id, "kind": kind, "index": index},
         at=at,
+        lane=0 if lane is None else lane,
+        domain=domain,
     )
     return save(db, project, base, new, label=f"Added {name}", author=author)
+
+
+def add_all(
+    db: Session,
+    project: Project,
+    base: int | None,
+    *,
+    stack: bool = True,
+    author: str,
+) -> TimelineRevision:
+    """Add every playable video and audio source in the project to the timeline in one revision. When `stack` is true,
+    each video goes onto its own video lane at `0` and each audio source onto its own audio lane at `0` (ready for
+    multi-clip alignment); when false, sources are placed end-to-end on lane 0 of their domain."""
+    _stale(head(db, project), base)
+    playable = [
+        m for m in projects.members(db, project) if sources.kind(m) in ("video", "audio") and (m.duration or 0) > 0
+    ]
+    if not playable:
+        raise ValueError("there are no video or audio sources in this project to add")
+    current = head(db, project)
+    doc = timeline_doc.empty() if current is None else current.doc
+    next_lane: dict[timeline_doc.ShotDomain, int] = {}
+    for dom in ("video", "audio"):
+        used = [timeline_doc.shot_lane(s) for s in doc["shots"] if timeline_doc.shot_domain(s) == dom]
+        next_lane[dom] = (max(used) + 1) if used else 0
+    for m in playable:
+        dom: timeline_doc.ShotDomain = "audio" if sources.kind(m) == "audio" else "video"
+        found, name = ranges_of(db, m, "source", 0)
+        if stack:
+            lane = next_lane[dom]
+            next_lane[dom] += 1
+            at: str | None = "0"
+        else:
+            lane = 0
+            at = None
+        doc, _ = timeline_doc.add(
+            doc,
+            m.id,
+            found,
+            how="source",
+            name=name,
+            origin={"source_id": m.id, "kind": "source", "index": 0},
+            at=at,
+            lane=lane,
+            domain=dom,
+        )
+    return save(db, project, base, doc, label=f"Added all {len(playable)} sources", author=author)
 
 
 def edit(db: Session, project: Project, base: int | None, change: dict[str, Any], *, author: str) -> TimelineRevision:
@@ -232,7 +290,9 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
         new, label = timeline_doc.ungroup(doc, _need(change, "group")), "Ungrouped"
     elif op == "move":
         one = ids[0] if len(ids) == 1 and change["group"] is None else None
-        new = timeline_doc.move(doc, shot=one, group_id=change["group"], at=_need(change, "at"))
+        new = timeline_doc.move(
+            doc, shot=one, group_id=change["group"], at=_need(change, "at"), lane=change.get("lane")
+        )
         label = "Moved a group" if change["group"] else "Moved a shot"
     elif op == "trim":
         if len(ids) != 1:

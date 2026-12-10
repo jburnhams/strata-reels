@@ -249,6 +249,50 @@ describe('Timeline tab', () => {
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toEqual([]))
   }, 30_000)
 
+  it('stacks all video and audio sources onto their own lanes and lets an audio track be added alone', async () => {
+    const audioId = 99
+    const unknownAudioId = 100
+    mock.sources.push(
+      {
+        id: audioId,
+        name: 'jingle bells.mp3',
+        kind: 'audio',
+        path: '/music/jingle bells.mp3',
+        size: 1_000_000,
+        duration: 105.6,
+        video: null,
+        added: '2026-12-10T09:00:00Z',
+      },
+      {
+        id: unknownAudioId,
+        name: 'pending.mp3',
+        kind: 'audio',
+        path: '/music/pending.mp3',
+        size: 1000,
+        duration: null,
+        video: null,
+        added: '2026-12-10T09:00:00Z',
+      },
+    )
+    mock.projects[0]!.sourceIds.push(audioId, unknownAudioId)
+
+    const { user } = await openOnTape()
+    // Select an audio source with unknown duration first, then the probed audio track.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Tape' }), String(unknownAudioId))
+    expect(await screen.findByText('Audio track')).toBeInTheDocument()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Tape' }), String(audioId))
+    await user.click(await screen.findByRole('button', { name: 'Add audio track' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
+    expect(mock.timelines[1]?.at(-1)?.doc.shots[0]).toMatchObject({ source_id: audioId, domain: 'audio' })
+
+    // "Add all sources" stacks every playable video and audio source onto its own lane at 0:00.
+    await user.click(screen.getByRole('button', { name: 'Add all sources' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(2))
+    const shots = mock.timelines[1]?.at(-1)?.doc.shots ?? []
+    expect(shots.some(s => s.domain === 'audio' && s.lane === 1)).toBe(true)
+    expect(shots.some(s => (s.domain ?? 'video') === 'video' && (s.lane ?? 0) === 0)).toBe(true)
+  })
+
   it('says there are no stems yet for a tape that has not been split', async () => {
     const { user } = await openOnTape()
     await user.click(await screen.findByRole('radio', { name: 'Shots' }))

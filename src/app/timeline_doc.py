@@ -38,9 +38,28 @@ VERSION = 1
 #: The effects (strata-python `effects`) that act on sound only; every other kind is a picture filter.
 AUDIO_KINDS: tuple[str, ...] = ("gain", "hiss")
 Domain = Literal["picture", "audio"]
-How = Literal["chapter", "scene", "shot", "manual"]
-HOWS: tuple[str, ...] = ("chapter", "scene", "shot", "manual")
+ShotDomain = Literal["video", "audio"]
+SHOT_DOMAINS: tuple[str, ...] = ("video", "audio")
+How = Literal["chapter", "scene", "shot", "source", "manual"]
+HOWS: tuple[str, ...] = ("chapter", "scene", "shot", "source", "manual")
 STEMS = ("speech", "music", "sfx", "residual")  # and `speaker:<id>` for a voice
+
+
+def shot_lane(shot: dict[str, Any]) -> int:
+    """The shot's lane within its domain (0 for shots saved before multi-lane timelines). ValueError if invalid."""
+    raw = shot.get("lane", 0)
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw < 0:
+        raise ValueError(f"shot {shot.get('id', '?')} is on lane {raw!r}: a lane is a whole number from 0")
+    return raw
+
+
+def shot_domain(shot: dict[str, Any]) -> ShotDomain:
+    """Whether the shot is a video clip or an audio-only track (`"video"` for shots saved before audio tracks).
+    ValueError if invalid."""
+    raw = shot.get("domain", "video")
+    if raw not in SHOT_DOMAINS:
+        raise ValueError(f"shot {shot.get('id', '?')} has domain {raw!r}: must be video or audio")
+    return "audio" if raw == "audio" else "video"
 
 
 def empty() -> dict[str, Any]:
@@ -72,9 +91,9 @@ def _new_id(doc: dict[str, Any], prefix: str) -> str:
 
 
 def check(doc: dict[str, Any]) -> None:
-    """ValueError when a shot is empty or backwards, two shots share a moment, a group names a shot that is not there, or a shot is
-    in two groups."""
-    placed: list[tuple[Fraction, Fraction, str]] = []
+    """ValueError when a shot is empty or backwards, two shots on the same lane share a moment, a group names a shot
+    that is not there, or a shot is in two groups."""
+    by_lane: dict[tuple[str, int], list[tuple[Fraction, Fraction, str]]] = {}
     ids: set[str] = set()
     for s in doc["shots"]:
         if s["id"] in ids:
@@ -84,12 +103,15 @@ def check(doc: dict[str, Any]) -> None:
             raise ValueError(f"shot {s['id']} has no length: its range is {s['start']} to {s['end']}")
         if _t(s["at"]) < 0:
             raise ValueError(f"shot {s['id']} starts before the timeline does")
+        raw_lane = shot_lane(s)
+        raw_domain = shot_domain(s)
         a = _t(s["at"])
-        placed.append((a, a + _t(s["end"]) - _t(s["start"]), s["id"]))
-    placed.sort()
-    for (_, e1, i1), (a2, _, i2) in itertools.pairwise(placed):
-        if a2 < e1:
-            raise ValueError(f"shots {i1} and {i2} would play at the same moment")
+        by_lane.setdefault((raw_domain, raw_lane), []).append((a, a + _t(s["end"]) - _t(s["start"]), s["id"]))
+    for placed in by_lane.values():
+        placed.sort()
+        for (_, e1, i1), (a2, _, i2) in itertools.pairwise(placed):
+            if a2 < e1:
+                raise ValueError(f"shots {i1} and {i2} would play at the same moment")
     seen_filters: set[str] = set()
     for f in doc.get("filters", []):
         if f["id"] in seen_filters:
@@ -161,36 +183,49 @@ def add(
     name: str,
     origin: dict[str, Any] | None = None,
     at: str | None = None,
+    lane: int = 0,
+    domain: ShotDomain = "video",
 ) -> tuple[dict[str, Any], list[str]]:
-    """Put stretches of a source on the timeline, one after another from `at` (the end of the timeline by default), as shots. A
-    chapter, scene or manual `how` makes them one group named `name`; `shot` adds them ungrouped. Returns the new document and the ids
-    of the shots made. ValueError for no ranges or an unknown `how`."""
+    """Put stretches of a source on the timeline, one after another from `at` (the end of that lane by default), as
+    shots. A chapter, scene or manual `how` makes them one group named `name`; `shot` and `source` add them ungrouped.
+    Returns the new document and the ids of the shots made. ValueError for no ranges or an unknown `how`."""
     if how not in HOWS:
         raise ValueError(f"how a shot is added is one of {', '.join(HOWS)}, not {how}")
     if not ranges:
         raise ValueError("there is nothing to add: the range is empty")
+    if isinstance(lane, bool) or lane < 0:
+        raise ValueError(f"a lane is a whole number from 0, not {lane!r}")
+    if domain not in SHOT_DOMAINS:
+        raise ValueError(f"a shot's domain is video or audio, not {domain!r}")
     out = copy.deepcopy(doc)
-    cursor = end_of(out) if at is None else _t(at)
+    if at is None:
+        same_lane = [s for s in out["shots"] if shot_domain(s) == domain and shot_lane(s) == lane]
+        cursor = max((_t(s["at"]) + _t(s["end"]) - _t(s["start"]) for s in same_lane), default=Fraction(0))
+    else:
+        cursor = _t(at)
     made: list[str] = []
     for start, end in ranges:
         s, e = _t(start), _t(end)
         if e <= s:
             raise ValueError(f"a shot needs a length: {start} to {end}")
         sid = _new_id(out, "s")
-        out["shots"].append(
-            {
-                "id": sid,
-                "source_id": source_id,
-                "start": mediatime.text(s),
-                "end": mediatime.text(e),
-                "at": mediatime.text(cursor),
-                "gain_db": 0.0,
-                "stems": [],
-            }
-        )
+        entry: dict[str, Any] = {
+            "id": sid,
+            "source_id": source_id,
+            "start": mediatime.text(s),
+            "end": mediatime.text(e),
+            "at": mediatime.text(cursor),
+            "gain_db": 0.0,
+            "stems": [],
+        }
+        if lane != 0:
+            entry["lane"] = lane
+        if domain != "video":
+            entry["domain"] = domain
+        out["shots"].append(entry)
         made.append(sid)
         cursor += e - s
-    if how != "shot":
+    if how not in ("shot", "source"):
         out["groups"].append(
             {"id": _new_id(out, "g"), "name": name, "how": how, "origin": origin or {}, "members": made}
         )
@@ -252,14 +287,28 @@ def _follow(doc: dict[str, Any], shots: set[str], delta: Fraction) -> None:
             a["offset"] = mediatime.text(new - _t(by_id(doc, a["shot"])["at"]))
 
 
-def move(doc: dict[str, Any], *, shot: str | None = None, group_id: str | None = None, at: str) -> dict[str, Any]:
-    """Move a shot, or a whole group keeping its shots' spacing, so the first starts at `at`. ValueError when it would overlap
-    another shot or start before 0."""
+def move(
+    doc: dict[str, Any],
+    *,
+    shot: str | None = None,
+    group_id: str | None = None,
+    at: str,
+    lane: int | None = None,
+) -> dict[str, Any]:
+    """Move a shot, or a whole group keeping its shots' spacing, so the first starts at `at` (and optionally onto
+    `lane`). ValueError when it would overlap another shot on the same lane or start before 0."""
     out = copy.deepcopy(doc)
+    if lane is not None and group_id is not None:
+        raise ValueError("move one shot at a time to another lane")
     moving = _members(out, shot, group_id)
     delta = _t(at) - min(_t(s["at"]) for s in moving)
     for s in moving:
         s["at"] = mediatime.text(_t(s["at"]) + delta)
+        if lane is not None:
+            if lane == 0:
+                s.pop("lane", None)
+            else:
+                s["lane"] = lane
     _follow(out, {s["id"] for s in moving}, delta)
     _tidy(out)
     check(out)

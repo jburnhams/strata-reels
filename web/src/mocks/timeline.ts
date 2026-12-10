@@ -6,7 +6,17 @@ import { type FilterBody, filterEdit } from './filters'
 import { tapeScenes } from './tape'
 
 type Stem = { stem: string; gain_db: number; mute: boolean }
-type Shot = { id: string; source_id: number; start: string; end: string; at: string; gain_db: number; stems: Stem[] }
+type Shot = {
+  id: string
+  source_id: number
+  start: string
+  end: string
+  at: string
+  gain_db: number
+  stems: Stem[]
+  lane?: number
+  domain?: 'video' | 'audio'
+}
 type Group = { id: string; name: string; how: string; members: string[] }
 type Doc = { version: 1; seq: number; shots: Shot[]; groups: Group[]; filters?: Record<string, unknown>[] }
 type State = { id: number; label: string; created: string; doc: Doc }
@@ -50,36 +60,96 @@ const save = (steps: TimelineSteps = [], doc: Doc, label: string): TimelineSteps
   { id: (head(steps)?.id ?? 0) + 1, label, created: new Date(Date.UTC(2026, 11, 8, 12, steps.length)).toISOString(), doc },
 ]
 
-type AddBody = { base: number | null; source_id: number; kind: 'chapter' | 'scene' | 'shot'; index: number; at?: string | null }
+type AddBody = {
+  base: number | null
+  source_id: number
+  kind: 'chapter' | 'scene' | 'shot' | 'source'
+  index?: number
+  at?: string | null
+  lane?: number | null
+}
 
-/** Adds a chapter or scene of the fixture tape as a group of its shots (as the server expands it), a shot alone. */
-export function addTo(steps: TimelineSteps | undefined, b: AddBody): TimelineSteps | Refusal {
+type PlayableMember = { id: number; name: string; kind: string; duration: number | null }
+
+/** Adds a chapter or scene of the fixture tape as a group of its shots (as the server expands it), a shot or whole source alone. */
+export function addTo(steps: TimelineSteps | undefined, b: AddBody, member?: PlayableMember): TimelineSteps | Refusal {
   if ((head(steps)?.id ?? null) !== b.base) return stale()
   const doc = structuredClone(head(steps)?.doc ?? empty())
+  const idx = b.index ?? 0
   const scenes = tapeScenes.scenes
+  const domain: 'video' | 'audio' = member?.kind === 'audio' ? 'audio' : 'video'
+  const lane = b.lane ?? 0
   const found =
-    b.kind === 'shot'
-      ? scenes.flatMap(s => s.cuts).filter(c => c.shot === b.index)
-      : b.kind === 'scene'
-        ? scenes.filter(s => s.index === b.index).flatMap(s => s.cuts)
-        : (tapeScenes.chapters?.find(c => c.index === b.index)?.scenes ?? []).flatMap(i =>
-            scenes.filter(s => s.index === i).flatMap(s => s.cuts),
-          )
-  if (!found.length) return { detail: `This tape has no ${b.kind} ${b.index}.`, status: 404 }
-  let at = b.at ? num(b.at) : end(doc)
+    b.kind === 'source'
+      ? member?.duration
+        ? [{ start: 0, end: member.duration }]
+        : []
+      : b.kind === 'shot'
+        ? scenes.flatMap(s => s.cuts).filter(c => c.shot === idx)
+        : b.kind === 'scene'
+          ? scenes.filter(s => s.index === idx).flatMap(s => s.cuts)
+          : (tapeScenes.chapters?.find(c => c.index === idx)?.scenes ?? []).flatMap(i =>
+              scenes.filter(s => s.index === i).flatMap(s => s.cuts),
+            )
+  if (b.kind === 'source' && !(member?.duration && member.duration > 0)) {
+    return { detail: `${member?.name ?? 'source'} has no playable duration`, status: 400 }
+  }
+  if (!found.length) return { detail: `This tape has no ${b.kind} ${idx}.`, status: 404 }
+  const sameLane = doc.shots.filter(s => (s.domain ?? 'video') === domain && (s.lane ?? 0) === lane)
+  let at = b.at ? num(b.at) : Math.max(0, ...sameLane.map(s => num(s.at) + num(s.end) - num(s.start)))
   const ids: string[] = []
   for (const r of found) {
     doc.seq += 1
     const id = `s${doc.seq}`
     ids.push(id)
-    doc.shots.push({ id, source_id: b.source_id, start: String(r.start), end: String(r.end), at: String(at), gain_db: 0, stems: [] })
+    const entry: Shot = { id, source_id: b.source_id, start: String(r.start), end: String(r.end), at: String(at), gain_db: 0, stems: [] }
+    if (lane !== 0) entry.lane = lane
+    if (domain !== 'video') entry.domain = domain
+    doc.shots.push(entry)
     at += r.end - r.start
   }
-  if (b.kind !== 'shot') {
+  if (b.kind !== 'shot' && b.kind !== 'source') {
     doc.seq += 1
-    doc.groups.push({ id: `g${doc.seq}`, name: `${b.kind === 'scene' ? 'Scene' : 'Chapter'} ${b.index + 1}`, how: b.kind, members: ids })
+    doc.groups.push({ id: `g${doc.seq}`, name: `${b.kind === 'scene' ? 'Scene' : 'Chapter'} ${idx + 1}`, how: b.kind, members: ids })
   }
-  return save(steps, doc, `Added ${b.kind} ${b.index + 1}`)
+  return save(steps, doc, b.kind === 'source' ? `Added ${member?.name ?? 'source'}` : `Added ${b.kind} ${idx + 1}`)
+}
+
+export function addAllTo(
+  steps: TimelineSteps | undefined,
+  b: { base: number | null; stack?: boolean },
+  members: PlayableMember[],
+): TimelineSteps | Refusal {
+  if ((head(steps)?.id ?? null) !== b.base) return stale()
+  const playable = members.filter(m => (m.kind === 'video' || m.kind === 'audio') && (m.duration ?? 0) > 0)
+  if (!playable.length) return { detail: 'there are no video or audio sources in this project to add', status: 400 }
+  const doc = structuredClone(head(steps)?.doc ?? empty())
+  const stack = b.stack ?? true
+  const nextLane = (dom: 'video' | 'audio') => {
+    const used = doc.shots.filter(s => (s.domain ?? 'video') === dom).map(s => s.lane ?? 0)
+    return used.length ? Math.max(...used) + 1 : 0
+  }
+  const cursors = { video: nextLane('video'), audio: nextLane('audio') }
+  for (const m of playable) {
+    const dom: 'video' | 'audio' = m.kind === 'audio' ? 'audio' : 'video'
+    const lane = stack ? cursors[dom]++ : 0
+    const sameLane = doc.shots.filter(s => (s.domain ?? 'video') === dom && (s.lane ?? 0) === lane)
+    const at = stack ? 0 : Math.max(0, ...sameLane.map(s => num(s.at) + num(s.end) - num(s.start)))
+    doc.seq += 1
+    const entry: Shot = {
+      id: `s${doc.seq}`,
+      source_id: m.id,
+      start: '0',
+      end: String(m.duration),
+      at: String(at),
+      gain_db: 0,
+      stems: [],
+    }
+    if (lane !== 0) entry.lane = lane
+    if (dom !== 'video') entry.domain = dom
+    doc.shots.push(entry)
+  }
+  return save(steps, doc, `Added all ${playable.length} sources`)
 }
 
 type EditBody = FilterBody & {
@@ -89,6 +159,7 @@ type EditBody = FilterBody & {
   group?: string | null
   name?: string
   at?: string | null
+  lane?: number | null
   start?: string | null
   end?: string | null
   revision?: number | null
@@ -97,8 +168,18 @@ type EditBody = FilterBody & {
 }
 
 function overlaps(d: Doc): boolean {
-  const placed = d.shots.map(s => [num(s.at), num(s.at) + num(s.end) - num(s.start)]).sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0))
-  return placed.some((p, i) => i > 0 && (p[0] ?? 0) < (placed[i - 1]?.[1] ?? 0) - 1e-9)
+  const byLane = new Map<string, number[][]>()
+  for (const s of d.shots) {
+    const key = `${s.domain ?? 'video'}:${String(s.lane ?? 0)}`
+    const list = byLane.get(key) ?? []
+    list.push([num(s.at), num(s.at) + num(s.end) - num(s.start)])
+    byLane.set(key, list)
+  }
+  for (const list of byLane.values()) {
+    list.sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0))
+    if (list.some((p, i) => i > 0 && (p[0] ?? 0) < (list[i - 1]?.[1] ?? 0) - 1e-9)) return true
+  }
+  return false
 }
 
 /** One edit, as `timeline_doc` does it; an edit that would overlap shots is the server's 400. */
@@ -118,7 +199,13 @@ export function editTo(steps: TimelineSteps | undefined, b: EditBody): TimelineS
     const group = doc.groups.find(g => g.id === b.group)
     const moving = group ? doc.shots.filter(s => group.members.includes(s.id)) : [shot(b.shots?.[0])].flatMap(s => s ?? [])
     const by = num(b.at ?? '0') - Math.min(...moving.map(s => num(s.at)))
-    for (const s of moving) s.at = String(num(s.at) + by)
+    for (const s of moving) {
+      s.at = String(num(s.at) + by)
+      if (b.lane !== undefined && b.lane !== null) {
+        if (b.lane === 0) delete s.lane
+        else s.lane = b.lane
+      }
+    }
     label = group ? 'Moved a group' : 'Moved a shot'
   } else if (b.op === 'trim') {
     const s = shot(b.shots?.[0])

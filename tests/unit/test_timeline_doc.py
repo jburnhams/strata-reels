@@ -309,3 +309,33 @@ def test_two_cameras_may_not_overlap_but_touching_ones_and_other_filters_may():
         td.add_filter(one, "camera", at="3", length="4", params={"waypoints": [{"t": 0, "zoom": 1}]})
     td.add_filter(one, "camera", at="4", length="2", params={"waypoints": [{"t": 0, "zoom": 1}]})
     td.add_filter(one, "focus", at="1", length="2")
+
+
+def test_multilane_video_and_audio_shots_overlap_across_lanes_but_not_on_the_same_lane():
+    doc, v0 = td.add(td.empty(), 1, [("0", "10")], how="source", name="Adam.mov", at="0", lane=0, domain="video")
+    doc, v1 = td.add(doc, 2, [("0", "10")], how="source", name="Hannah.mp4", at="0", lane=1, domain="video")
+    doc, a0 = td.add(doc, 3, [("0", "10")], how="source", name="song.mp3", at="0", lane=0, domain="audio")
+    assert doc["groups"] == []  # `source` adds ungrouped
+    assert [(td.shot_domain(s), td.shot_lane(s)) for s in doc["shots"]] == [
+        ("video", 0),
+        ("video", 1),
+        ("audio", 0),
+    ]
+    # Moving v1 onto lane 0 at the same time overlaps v0 and is refused; moving to lane 2 succeeds.
+    with pytest.raises(ValueError, match="same moment"):
+        td.move(doc, shot=v1[0], at="0", lane=0)
+    moved = td.move(doc, shot=v1[0], at="2", lane=2)
+    assert td.shot_lane(td.by_id(moved, v1[0])) == 2
+    # Moving back to lane 0 after v0 ends clears the explicit `lane` key.
+    back = td.move(moved, shot=v1[0], at="10", lane=0)
+    assert "lane" not in td.by_id(back, v1[0])
+    assert td.shot_domain(td.by_id(back, a0[0])) == "audio"
+    assert td.shot_lane(td.by_id(back, v0[0])) == 0
+    # Helpers validate corrupt lane/domain values, and group moves refuse lane changes.
+    with pytest.raises(ValueError, match="whole number"):
+        td.shot_lane({"id": "bad", "lane": True})
+    with pytest.raises(ValueError, match="video or audio"):
+        td.shot_domain({"id": "bad", "domain": "audoi"})
+    grouped, gid = td.group(doc, [v0[0], v1[0]], "Pair")
+    with pytest.raises(ValueError, match="one shot at a time"):
+        td.move(grouped, group_id=gid, at="0", lane=2)

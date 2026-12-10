@@ -67,9 +67,12 @@ import {
   lanesOf,
   readDoc,
   seconds,
+  shotDomain,
+  shotLane,
   shotOfItem,
   stemLabel,
   text,
+  validateShotChange,
 } from './timelineDoc'
 
 export function TimelinePanel({ project }: { project: ProjectDetail }) {
@@ -125,9 +128,10 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         json: { name: 'Group', shots: [], ...edit, base: revision.current },
       }),
     )
-  const send = useAsyncAction(post, { onError: () => void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) }) })
+  const onError = () => void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) })
+  const send = useAsyncAction(post, { onError })
   const add = useAsyncAction(
-    async (source_id: number, kind: 'chapter' | 'scene' | 'shot', index: number) => {
+    async (source_id: number, kind: 'chapter' | 'scene' | 'shot' | 'source', index: number) => {
       await saved(
         await api.post('/api/projects/{project_id}/timeline/add', {
           path: { project_id: project.id },
@@ -135,7 +139,18 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         }),
       )
     },
-    { onError: () => void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) }) },
+    { onError },
+  )
+  const addAll = useAsyncAction(
+    async () => {
+      await saved(
+        await api.post('/api/projects/{project_id}/timeline/add-all', {
+          path: { project_id: project.id },
+          json: { base: revision.current, stack: true },
+        }),
+      )
+    },
+    { onError },
   )
 
   const byId = useMemo(() => new Map(doc.shots.map(s => [s.id, s])), [doc.shots])
@@ -164,25 +179,26 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   // A filter already gone (deleted from the panel, which leaves its bar in the selection until the next choice) is not
   // deleted twice: the server refuses an id it no longer has.
   const onDelete = (ids: string[]) => void remove.run(ids.filter(i => !isFilterItem(i) || filterById.has(filterOfItem(i))))
-  const error = send.error ?? add.error ?? remove.error
+  const error = send.error ?? add.error ?? addAll.error ?? remove.error
   // A filter's bar is chosen on its own: the shots chosen, the filter chosen, and what the Timeline shows chosen are three views of one set.
   const shotsChosen = [...selected].filter(i => !isFilterItem(i))
   const filterChosen = [...selected].filter(isFilterItem).map(filterOfItem)
   const chosen = shotsChosen
   const one = chosen.length === 1 ? byId.get(chosen[0] as string) : undefined
   const chosenGroups = doc.groups.filter(g => g.members.some(m => selected.has(m)))
+  const primaryShots = useMemo(() => doc.shots.filter(s => shotDomain(s) === 'video' && shotLane(s) === 0), [doc.shots])
   const clips = useMemo(
     () =>
-      doc.shots.map(s => ({
+      primaryShots.map(s => ({
         id: s.id,
         src: api.url(`/api/sources/${s.source_id}/proxy`),
         start: seconds(s.start),
         end: seconds(s.end),
         label: nameOf(s.source_id),
       })),
-    [doc.shots, nameOf],
+    [primaryShots, nameOf],
   )
-  const first = project.members.find(m => m.id === doc.shots[0]?.source_id) ?? project.members[0]
+  const first = project.members.find(m => m.id === primaryShots[0]?.source_id) ?? project.members[0]
   // Room past the last shot, or nothing could be moved later: the axis is always a little longer than the edit.
   const end = Math.max(tl.duration_seconds + 30, 60)
 
@@ -194,7 +210,15 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         </Alert>
       )}
       <div className="grid gap-6 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] xl:items-start">
-        <Browser project={project} onAdd={(s, k, i) => void add.run(s, k, i)} />
+        <Browser
+          project={project}
+          onAdd={(s, k, i) => void add.run(s, k, i)}
+          addPhase={add.phase}
+          addError={add.error}
+          onAddAll={() => void addAll.run()}
+          addAllPhase={addAll.phase}
+          addAllError={addAll.error}
+        />
         <section aria-label="Preview" className="grid min-w-0 gap-3">
           <EditListPlayer
             label="Preview of the timeline"
@@ -246,7 +270,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
             const f = isFilterItem(id) ? filterById.get(filterOfItem(id)) : undefined
             if (f) return validateFilterChange(f, next)
             if (id.includes(':')) return 'Move the shot, not its sound.'
-            return next.lane === 'video' ? null : 'A shot stays on the video lane.'
+            return validateShotChange(byId.get(id) as DocShot, next)
           }}
           onItemChange={onItemChange}
           onGroupMove={onGroupMove}
@@ -394,14 +418,44 @@ export function stemChoices(
   ]
 }
 
-/** What to add from: one of the project's tapes, and whether to list its chapters, scenes or shots. */
-function Browser({ project, onAdd }: { project: ProjectDetail; onAdd: (source: number, kind: Kind, index: number) => void }) {
+/** What to add from: one of the project's sources, and whether to list its chapters, scenes or shots (or add all sources stacked). */
+function Browser({
+  project,
+  onAdd,
+  addPhase,
+  addError,
+  onAddAll,
+  addAllPhase,
+  addAllError,
+}: {
+  project: ProjectDetail
+  onAdd: (source: number, kind: Kind | 'source', index: number) => void
+  addPhase: Phase
+  addError?: string
+  onAddAll: () => void
+  addAllPhase: Phase
+  addAllError?: string
+}) {
   const [tape, setTape] = useState(String(project.members[0]?.id ?? ''))
   const [kind, setKind] = useState<Kind>('scene')
   const id = Number(tape)
+  const selectedSource = project.members.find(m => m.id === id)
+  const playableCount = project.members.filter(m => m.kind === 'video' || m.kind === 'audio').length
   return (
     <section aria-label="Add from a tape" className="grid min-w-0 content-start gap-3">
-      <h2 className="type-heading">Add from a tape</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="type-heading">Add from a tape</h2>
+        {playableCount > 0 && (
+          <AsyncButton
+            variant="outline"
+            size="sm"
+            phase={addAllPhase}
+            error={addAllError}
+            labels={{ idle: 'Add all sources', pending: 'Adding…', done: 'Added' }}
+            onPress={onAddAll}
+          />
+        )}
+      </div>
       {project.members.length === 0 ? (
         <EmptyState title="No tapes yet">Add footage on the Sources tab first.</EmptyState>
       ) : (
@@ -413,17 +467,36 @@ function Browser({ project, onAdd }: { project: ProjectDetail; onAdd: (source: n
               </option>
             ))}
           </NativeSelect>
-          <ToggleGroup
-            label="What to add"
-            value={kind}
-            onChange={v => setKind(v as Kind)}
-            options={[
-              { value: 'chapter', label: 'Chapters' },
-              { value: 'scene', label: 'Scenes' },
-              { value: 'shot', label: 'Shots' },
-            ]}
-          />
-          <Pieces id={id} kind={kind} onAdd={onAdd} />
+          {selectedSource?.kind === 'audio' ? (
+            <div className="flex items-center justify-between gap-2 rounded-surface border p-3">
+              <span className="type-body-sm">
+                {selectedSource.duration === null ? 'Audio track' : format.runningTime(selectedSource.duration)}
+              </span>
+              <AsyncButton
+                variant="outline"
+                size="sm"
+                disabled={selectedSource.duration === null}
+                phase={addPhase}
+                error={addError}
+                labels={{ idle: 'Add audio track', pending: 'Adding…', done: 'Added' }}
+                onPress={() => onAdd(id, 'source', 0)}
+              />
+            </div>
+          ) : (
+            <>
+              <ToggleGroup
+                label="What to add"
+                value={kind}
+                onChange={v => setKind(v as Kind)}
+                options={[
+                  { value: 'chapter', label: 'Chapters' },
+                  { value: 'scene', label: 'Scenes' },
+                  { value: 'shot', label: 'Shots' },
+                ]}
+              />
+              <Pieces id={id} kind={kind} onAdd={onAdd} />
+            </>
+          )}
         </>
       )}
     </section>

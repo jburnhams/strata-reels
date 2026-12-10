@@ -266,3 +266,69 @@ def test_the_filter_kinds_list_each_with_its_domain_settings_and_the_presets(cli
     assert body["presets"] == [
         {"name": "pause", "label": "Paused VHS", "kind": "pause", "companions": ["gain", "hiss"]}
     ]
+
+
+def test_add_source_and_add_all_stack_videos_and_audio_tracks(client: TestClient, engine, tmp_path):
+    audio_probe = {**TAPE, "streams": [st for st in TAPE["streams"] if st["codec_type"] == "audio"]}
+    with Session(engine) as s:
+        v1_f = tmp_path / "adam.mp4"
+        v1_f.write_bytes(b"v1" * 200)
+        v1, _ = sources.add(s, str(v1_f), probe=answer(TAPE))
+        v2_f = tmp_path / "hannah.mp4"
+        v2_f.write_bytes(b"v2" * 200)
+        v2, _ = sources.add(s, str(v2_f), probe=answer(TAPE))
+        a1_f = tmp_path / "song.mp3"
+        a1_f.write_bytes(b"a1" * 200)
+        a1, _ = sources.add(s, str(a1_f), probe=answer(audio_probe))
+        p = projects.create(s, "Jingle Bells")
+        projects.add_source(s, p, v1)
+        projects.add_source(s, p, v2)
+        projects.add_source(s, p, a1)
+        s.commit()
+        pid, a1_id = p.id, a1.id
+
+    base = f"/api/projects/{pid}/timeline"
+    # Add all sources stacked onto their own lanes at 0:00 (no scenes needed).
+    r = client.post(f"{base}/add-all", json={"base": None, "stack": True})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    shots_out = body["doc"]["shots"]
+    assert len(shots_out) == 3
+    assert [(s.get("domain", "video"), s.get("lane", 0), s["at"]) for s in shots_out] == [
+        ("video", 0, "0"),
+        ("video", 1, "0"),
+        ("audio", 0, "0"),
+    ]
+
+    # Single audio source can also be added directly via `kind="source"` onto a new lane.
+    r2 = client.post(
+        f"{base}/add",
+        json={"base": body["revision"], "source_id": a1_id, "kind": "source", "lane": 1, "at": "0"},
+    )
+    assert r2.status_code == 201, r2.text
+    assert len(r2.json()["doc"]["shots"]) == 4
+
+    # Calling add-all with stack=False appends sequentially on lane 0 of each domain.
+    r3 = client.post(f"{base}/add-all", json={"base": r2.json()["revision"], "stack": False})
+    assert r3.status_code == 201, r3.text
+    shots3 = r3.json()["doc"]["shots"]
+    assert len(shots3) == 7
+    video_lane0 = [s for s in shots3 if s.get("domain", "video") == "video" and s.get("lane", 0) == 0]
+    assert len(video_lane0) == 3
+
+    # An image source cannot be added via kind="source".
+    img_probe = {
+        **TAPE,
+        "format": {**TAPE["format"], "format_name": "image2", "duration": "1.0"},
+        "streams": [TAPE["streams"][0]],
+    }
+    with Session(engine) as s:
+        img_f = tmp_path / "photo.jpg"
+        img_f.write_bytes(b"jpg" * 100)
+        img, _ = sources.add(s, str(img_f), probe=answer(img_probe))
+        projects.add_source(s, projects.get(s, pid), img)
+        s.commit()
+        img_id = img.id
+    bad_img = client.post(f"{base}/add", json={"base": r3.json()["revision"], "source_id": img_id, "kind": "source"})
+    assert bad_img.status_code == 400
+    assert "not a video or audio source" in bad_img.json()["detail"]
