@@ -1,6 +1,9 @@
 """Unit-suite only: the hypothesis profile and ffmpeg's stand-in for derived assets (the shared fixtures are in
 tests/conftest.py and the strata-python plugin)."""
 
+from __future__ import annotations
+
+import array
 import os
 from fractions import Fraction
 
@@ -144,10 +147,43 @@ PROXY_PROBE = {
 
 
 @pytest.fixture
-def tape_models(fake_models, tmp_path_factory):
+def tape_models(fake_models, tmp_path_factory, monkeypatch: pytest.MonkeyPatch):
     """strata-models, stood in for over real HTTP (strata-python's `fake_models`), answering shots, vectors, speech,
-    faces, descriptions and who speaks when (with voice tracks as real files) for the tape. Its settings are set, so each result's provenance has a model and a settings
-    hash."""
+    faces, descriptions, audio stems, and who speaks when (with voice tracks as real files) for the tape. Its settings
+    are set, so each result's provenance has a model and a settings hash."""
+    from app import stems
+
+    stems_dir = tmp_path_factory.mktemp("models-stems")
+
+    def separate_audio(_params):
+        # Write tiny raw float32 PCM buffers (20s at 48 kHz = small & covers sample diarize turns) as stand-in FLACs.
+        pcm = array.array("f", [0.1] * (stems.SAMPLE_RATE * 20)).tobytes()
+        out = {}
+        for name in stems.ALL_STEMS:
+            p = stems_dir / f"{name}.flac"
+            if not p.exists():
+                p.write_bytes(pcm)
+            out[name] = str(p)
+        return {
+            "stems": out,
+            "levels_db": dict.fromkeys(stems.ALL_STEMS, -18.0),
+            "duration": 20.0,
+            "sample_rate": stems.SAMPLE_RATE,
+        }
+
+    def read_f32(path: str, *, sample_rate: int = stems.SAMPLE_RATE) -> array.array[float]:
+        buf = array.array("f")
+        with open(path, "rb") as f:
+            buf.frombytes(f.read())
+        return buf
+
+    def write_f32(samples: array.array[float], out_path: str, *, sample_rate: int = stems.SAMPLE_RATE) -> None:
+        with open(out_path, "wb") as f:
+            f.write(samples.tobytes())
+
+    monkeypatch.setattr(stems, "_read_f32_mono", read_f32)
+    monkeypatch.setattr(stems, "_write_flac_mono", write_f32)
+
     fake_models.results.update(
         {
             "shot-boundaries": SHOTS,
@@ -159,6 +195,7 @@ def tape_models(fake_models, tmp_path_factory):
             "scene-describe": describe_scene,
             "chapter-name": name_chapter,
             "diarize": diarize_into(str(tmp_path_factory.mktemp("models-out"))),
+            "separate-audio": separate_audio,
         }
     )
     fake_models.models.update(
@@ -171,6 +208,7 @@ def tape_models(fake_models, tmp_path_factory):
             "scene-describe": "qwen3.5-9b-vl",
             "chapter-name": "qwen3.5-9b-vl",
             "diarize": "pyannote-community-1",
+            "separate-audio": "bandit-v2-multi",
         }
     )
     fake_models.options.update({"shot-boundaries": {"threshold": 0.3}, "image-embed": {"half": True}})
