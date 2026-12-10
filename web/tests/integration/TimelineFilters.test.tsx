@@ -1,9 +1,11 @@
-import { cleanup } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
 import { renderWithStrata } from 'strata-react/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { filterKinds } from '../../src/mocks/filters'
+import { FilterPanel } from '../../src/screens/FilterPanel'
 import { type FilterEditorProps, registerFilterEditor, unregisterFilterEditor } from '../../src/screens/filterEditors'
 import { ParamForm } from '../../src/screens/ParamForm'
 import { openApp, screen, waitFor, within } from '../utils/render'
@@ -276,7 +278,7 @@ describe('The settings form', { timeout: 20_000 }, () => {
     const { user, form } = await open('vhs')
     within(form).getByRole('slider', { name: 'Roll wraps' }).focus()
     await user.keyboard('{ArrowRight}')
-    await user.click(screen.getByRole('button', { name: 'Delete selection' })) // not the panel's own button
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selection' })) // not the panel's own button
     await waitFor(() => expect(doc().filters).toHaveLength(0))
     const revisions = mock.timelines[1]?.length
     await new Promise(r => setTimeout(r, 800)) // past the slider's rest
@@ -377,5 +379,44 @@ describe('Edge cases of the filter panel', { timeout: 20_000 }, () => {
     await user.keyboard('{ArrowRight}')
     unmount()
     expect(changes).toEqual([['roll_wraps', 2]])
+  })
+
+  it('drops a flushing slider edit when the chosen filter is removed from the panel', async () => {
+    const edits: unknown[] = []
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const filter = {
+      id: 'f-dead',
+      kind: 'vhs',
+      domain: 'picture' as const,
+      lane: 0,
+      at: '0',
+      length: '3',
+      attach: null,
+      params: {},
+      seed: 0,
+      label: '',
+      link: [],
+    }
+    const ui = (filters: readonly (typeof filter)[]) => (
+      <QueryClientProvider client={qc}>
+        <FilterPanel
+          filters={filters}
+          shots={[]}
+          chosen={filters[0]?.id}
+          shot={undefined}
+          position={0}
+          phase="idle"
+          onEdit={e => edits.push(e)}
+          onChoose={() => {}}
+        />
+      </QueryClientProvider>
+    )
+    const user = userEvent.setup()
+    const { rerender } = renderWithStrata(ui([filter]))
+    const slider = await screen.findByRole('slider', { name: 'Roll wraps' })
+    slider.focus()
+    await user.keyboard('{ArrowRight}')
+    rerender(ui([]))
+    expect(edits).toEqual([])
   })
 })

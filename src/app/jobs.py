@@ -252,11 +252,13 @@ def _store_faces(ctx: Context) -> dict[str, Any]:
     with Session(_records(), expire_on_commit=False) as s:
         source = _source(s, ctx)
         r, new = people.store(s, source, job_id=ctx.app.job_id)
+        source_id = source.id
+        result = _found(ctx, r, new, tracks=len(r.payload["faces"]))
         try:
             people.precompute(s, source, job_id=ctx.app.job_id)
         except Exception:
-            log.warning("precompute after store_faces failed for source %s", source.id, exc_info=True)
-        return _found(ctx, r, new, tracks=len(r.payload["faces"]))
+            log.warning("precompute after store_faces failed for source %s", source_id, exc_info=True)
+        return result
 
 
 def _all_named(ctx: Context) -> bool:
@@ -270,11 +272,13 @@ def _cast(ctx: Context) -> dict[str, Any]:
     with Session(_records(), expire_on_commit=False) as s:
         source = _source(s, ctx)
         r, new = people.cast(s, source, job_id=ctx.app.job_id)
+        source_id = source.id
+        result = _found(ctx, r, new, people=len(r.payload["names"]))
         try:
             people.precompute(s, source, job_id=ctx.app.job_id)
         except Exception:
-            log.warning("precompute after cast failed for source %s", source.id, exc_info=True)
-        return _found(ctx, r, new, people=len(r.payload["names"]))
+            log.warning("precompute after cast failed for source %s", source_id, exc_info=True)
+        return result
 
 
 def _transcript(ctx: Context) -> dict[str, Any]:

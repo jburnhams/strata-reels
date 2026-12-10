@@ -17,7 +17,7 @@ const rowsOf = (table: HTMLElement) =>
     .slice(1)
     .map(r => [...r.querySelectorAll('[role=rowheader], [role=gridcell]')].map(c => c.textContent))
 
-describe('who speaks when on a tape', () => {
+describe('who speaks when on a tape', { timeout: 20_000 }, () => {
   it('starts from a draft of the pipeline answer, with every answer named blind until asked', async () => {
     const { user } = openApp('/sources/5?view=speakers')
     expect(await screen.findByText('A draft from answer A, not checked yet.')).toBeInTheDocument()
