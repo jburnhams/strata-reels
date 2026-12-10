@@ -526,7 +526,7 @@ describe('a tape', () => {
         }),
       )
       await user.clear(atFieldOpen)
-      await user.type(atFieldOpen, '1:00')
+      await user.type(atFieldOpen, '10:00')
       await user.click(screen.getByRole('button', { name: 'Split here' }))
       await waitFor(() => expect(atFieldOpen).toHaveAccessibleDescription(/split refused by server/))
 

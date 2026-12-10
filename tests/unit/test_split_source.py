@@ -156,3 +156,67 @@ def test_split_rejects_non_video_and_out_of_range_points(client: TestClient, eng
     assert client.post(f"/api/sources/{vid}/split", json={"at": 0.0}).status_code == 400
     assert client.post(f"/api/sources/{vid}/split", json={"at": 99999.0}).status_code == 400
     assert client.post("/api/sources/99999/split", json={"at": 5.0}).status_code == 404
+
+
+def test_make_clip_file_and_media_info_coverage(engine: Engine, tmp_path, monkeypatch: pytest.MonkeyPatch):
+    import subprocess
+
+    from strata_python import media
+
+    commands: list[list[str]] = []
+
+    def fake_run(cmd: list[str], *, check: bool = False, **_k):
+        assert check is True
+        commands.append(cmd)
+        out = cmd[-1]
+        with open(out, "wb") as f:
+            f.write(b"mp4bytes")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(media, "probe", answer(TAPE))
+
+    silent_probe = {**TAPE, "streams": [st for st in TAPE["streams"] if st["codec_type"] == "video"]}
+    with Session(engine) as s:
+        v_f = tmp_path / "audio_vid.mkv"
+        v_f.write_bytes(b"av" * 500)
+        v, _ = sources.add(s, str(v_f), probe=answer(TAPE))
+        v.sha256 = "11" * 32
+        v.clip_start = 10.0
+        v.clip_end = 25.0
+        v.duration = 15.0
+
+        sv_f = tmp_path / "silent_vid.mkv"
+        sv_f.write_bytes(b"sv" * 500)
+        sv, _ = sources.add(s, str(sv_f), probe=answer(silent_probe))
+        sv.sha256 = "22" * 32
+        sv.clip_end = 12.0
+        sv.duration = 12.0
+        s.commit()
+
+        # Before clip stage runs, media_info refuses a clipped source.
+        with pytest.raises(ValueError, match="no derived clip yet"):
+            derived.media_info(s, v)
+
+        # make_clip runs ffmpeg with -ss, -t, and audio encode; second call returns cached row.
+        r1, is_new1 = derived.make_clip(s, v)
+        assert is_new1 is True
+        assert "-ss" in commands[0]
+        assert "-t" in commands[0]
+        assert "-c:a" in commands[0]
+        r2, is_new2 = derived.make_clip(s, v)
+        assert (r2.id, is_new2) == (r1.id, False)
+
+        # Deleting the derived file on disk causes make_clip to rebuild at the same path.
+        os.remove(derived.path_of(r1))
+        r3, is_new3 = derived.make_clip(s, v)
+        assert (r3.id, is_new3) == (r1.id, True)
+
+        # Silent video uses -an and omits -ss when clip_start is None.
+        r_silent, new_silent = derived.make_clip(s, sv)
+        assert new_silent is True
+        assert "-an" in commands[-1]
+        assert "-ss" not in commands[-1]
+        clip_path, clip_sha, _ = derived.media_info(s, sv)
+        assert clip_path == derived.path_of(r_silent)
+        assert clip_sha == r_silent.payload["sha256"]
