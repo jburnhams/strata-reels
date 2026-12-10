@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**Multi-lane timeline, audio sources, and "Add all sources" (branch `timeline-multilane-audio`).** Jonathan: add a way to put all video clips and an audio track from a project onto the timeline stacked on lanes ready for alignment.
+- `src/app/timeline_doc.py`: added optional `lane: int` and `domain: "video" | "audio"` on shots, per-`(domain, lane)` overlap checking in `check()`, `how="source"`, and `lane` support on `add()` and `move()`.
+- `src/app/timelines.py`, `src/app/timeline_render.py`, `src/app/server/app.py`: added `kind="source"` on `POST /api/projects/{id}/timeline/add` (works for audio-only and video sources without scenes), `POST /api/projects/{id}/timeline/add-all` (`stack: true` stacks each video and audio source onto its own lane at `0:00`), and lane-0 video filtering in single-lane `timeline_render.plan`; `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `web/src/screens/timelineDoc.ts`, `web/src/screens/TimelinePanel.tsx`, `web/src/mocks/timeline.ts`, `web/src/mocks/handlers.ts`: rendered stacked `Video N` and `Audio` lanes, added **Add all sources** and **Add audio track** controls, and validated cross-domain shot drags.
+- `tests/unit/test_timeline_doc.py`, `tests/unit/test_timelines.py`, `web/tests/unit/timelineDoc.test.ts`, `web/tests/integration/TimelinePanel.test.tsx`, and timeline visual baselines updated.
+
 **Transcribe audio-only sources with `vad_filter=False` (branch `audio-transcript-no-vad`).** Jonathan: fix transcript so it finds lyrics on audio-only sources like `jingle bells.mp3`.
 - `src/app/speech.py`: added `ASK_AUDIO` / `AUDIO_PARAMETERS` (`vad_filter: False`) for audio-only sources (`sources.kind(source) == "audio"`), since Silero VAD strips singing over music while video tapes keep `vad_filter: True`.
 - `src/app/jobs.py`: included `speech.AUDIO_PARAMETERS` in the `transcript` stage version so existing audio-only sources re-run automatically while existing video transcripts remain cached.

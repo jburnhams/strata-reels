@@ -566,6 +566,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/timeline/add-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Timeline Add All */
+        post: operations["post_timeline_add_all_api_projects__project_id__timeline_add_all_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/timeline/edit": {
         parameters: {
             query?: never;
@@ -4002,21 +4019,39 @@ export interface components {
             state: "queued" | "running" | "done" | "failed" | "cancelled";
         };
         /**
+         * TimelineAddAllIn
+         * @description Add every playable video and audio source in the project to the timeline.
+         */
+        TimelineAddAllIn: {
+            /** Base */
+            base?: number | null;
+            /**
+             * Stack
+             * @default true
+             */
+            stack: boolean;
+        };
+        /**
          * TimelineAddIn
-         * @description Add a chapter, scene or shot (numbered from 0 as the browser shows them) of one of the project's tapes.
+         * @description Add a chapter, scene, shot (numbered from 0 as the browser shows them), or whole source of the project.
          */
         TimelineAddIn: {
             /** At */
             at?: string | null;
             /** Base */
             base?: number | null;
-            /** Index */
+            /**
+             * Index
+             * @default 0
+             */
             index: number;
             /**
              * Kind
              * @enum {string}
              */
-            kind: "chapter" | "scene" | "shot";
+            kind: "chapter" | "scene" | "shot" | "source";
+            /** Lane */
+            lane?: number | null;
             /** Source Id */
             source_id: number;
         };
@@ -5406,6 +5441,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["TimelineAddIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_timeline_add_all_api_projects__project_id__timeline_add_all_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimelineAddAllIn"];
             };
         };
         responses: {

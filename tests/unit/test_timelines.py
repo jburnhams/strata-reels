@@ -266,3 +266,44 @@ def test_the_filter_kinds_list_each_with_its_domain_settings_and_the_presets(cli
     assert body["presets"] == [
         {"name": "pause", "label": "Paused VHS", "kind": "pause", "companions": ["gain", "hiss"]}
     ]
+
+
+def test_add_source_and_add_all_stack_videos_and_audio_tracks(client: TestClient, engine, tmp_path):
+    audio_probe = {**TAPE, "streams": [st for st in TAPE["streams"] if st["codec_type"] == "audio"]}
+    with Session(engine) as s:
+        v1_f = tmp_path / "adam.mp4"
+        v1_f.write_bytes(b"v1" * 200)
+        v1, _ = sources.add(s, str(v1_f), probe=answer(TAPE))
+        v2_f = tmp_path / "hannah.mp4"
+        v2_f.write_bytes(b"v2" * 200)
+        v2, _ = sources.add(s, str(v2_f), probe=answer(TAPE))
+        a1_f = tmp_path / "song.mp3"
+        a1_f.write_bytes(b"a1" * 200)
+        a1, _ = sources.add(s, str(a1_f), probe=answer(audio_probe))
+        p = projects.create(s, "Jingle Bells")
+        projects.add_source(s, p, v1)
+        projects.add_source(s, p, v2)
+        projects.add_source(s, p, a1)
+        s.commit()
+        pid, a1_id = p.id, a1.id
+
+    base = f"/api/projects/{pid}/timeline"
+    # Add all sources stacked onto their own lanes at 0:00 (no scenes needed).
+    r = client.post(f"{base}/add-all", json={"base": None, "stack": True})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    shots_out = body["doc"]["shots"]
+    assert len(shots_out) == 3
+    assert [(s.get("domain", "video"), s.get("lane", 0), s["at"]) for s in shots_out] == [
+        ("video", 0, "0"),
+        ("video", 1, "0"),
+        ("audio", 0, "0"),
+    ]
+
+    # Single audio source can also be added directly via `kind="source"` onto a new lane.
+    r2 = client.post(
+        f"{base}/add",
+        json={"base": body["revision"], "source_id": a1_id, "kind": "source", "lane": 1, "at": "0"},
+    )
+    assert r2.status_code == 201, r2.text
+    assert len(r2.json()["doc"]["shots"]) == 4

@@ -5545,8 +5545,31 @@
     "title": "Task",
     "type": "object"
    },
+   "TimelineAddAllIn": {
+    "description": "Add every playable video and audio source in the project to the timeline.",
+    "properties": {
+     "base": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base"
+     },
+     "stack": {
+      "default": true,
+      "title": "Stack",
+      "type": "boolean"
+     }
+    },
+    "title": "TimelineAddAllIn",
+    "type": "object"
+   },
    "TimelineAddIn": {
-    "description": "Add a chapter, scene or shot (numbered from 0 as the browser shows them) of one of the project's tapes.",
+    "description": "Add a chapter, scene, shot (numbered from 0 as the browser shows them), or whole source of the project.",
     "properties": {
      "at": {
       "anyOf": [
@@ -5571,6 +5594,7 @@
       "title": "Base"
      },
      "index": {
+      "default": 0,
       "title": "Index",
       "type": "integer"
      },
@@ -5578,10 +5602,22 @@
       "enum": [
        "chapter",
        "scene",
-       "shot"
+       "shot",
+       "source"
       ],
       "title": "Kind",
       "type": "string"
+     },
+     "lane": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lane"
      },
      "source_id": {
       "title": "Source Id",
@@ -5590,8 +5626,7 @@
     },
     "required": [
      "source_id",
-     "kind",
-     "index"
+     "kind"
     ],
     "title": "TimelineAddIn",
     "type": "object"
@@ -8290,6 +8325,55 @@
      }
     },
     "summary": "Post Timeline Add"
+   }
+  },
+  "/api/projects/{project_id}/timeline/add-all": {
+   "post": {
+    "operationId": "post_timeline_add_all_api_projects__project_id__timeline_add_all_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TimelineAddAllIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TimelineOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Timeline Add All"
    }
   },
   "/api/projects/{project_id}/timeline/edit": {

@@ -147,7 +147,10 @@ def plan(
     items: list[Piece | Fraction] = []
     cursor = lo
     origin: Fraction | None = None
-    for shot in sorted(doc["shots"], key=lambda s: (mediatime.rational(s["at"]), s["id"])):
+    for shot in sorted(
+        (s for s in doc["shots"] if timeline_doc.shot_domain(s) == "video" and timeline_doc.shot_lane(s) == 0),
+        key=lambda s: (mediatime.rational(s["at"]), s["id"]),
+    ):
         a = mediatime.rational(shot["at"])
         b = a + mediatime.rational(shot["end"]) - mediatime.rational(shot["start"])
         if b <= lo or a >= hi:

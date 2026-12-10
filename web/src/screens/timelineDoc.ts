@@ -6,9 +6,41 @@ import { format, type TimelineChange, type TimelineGroup, type TimelineItem, typ
 
 /** One stem a shot plays in place of its mix. */
 export type DocStem = { stem: string; gain_db: number; mute: boolean }
-export type DocShot = { id: string; source_id: number; start: string; end: string; at: string; gain_db: number; stems: DocStem[] }
+export type ShotDomain = 'video' | 'audio'
+export type DocShot = {
+  id: string
+  source_id: number
+  start: string
+  end: string
+  at: string
+  gain_db: number
+  stems: DocStem[]
+  lane?: number
+  domain?: ShotDomain
+}
 export type DocGroup = { id: string; name: string; how: string; members: string[] }
 export type Doc = { shots: DocShot[]; groups: DocGroup[] }
+
+export const shotLane = (s: DocShot): number => s.lane ?? 0
+export const shotDomain = (s: DocShot): ShotDomain => (s.domain === 'audio' ? 'audio' : 'video')
+export const shotLaneId = (s: DocShot): string => {
+  const lane = shotLane(s)
+  if (shotDomain(s) === 'audio') return `audio:${String(lane)}`
+  return lane === 0 ? 'video' : `video:${String(lane)}`
+}
+
+export function parseShotLane(id: string): { domain: ShotDomain; lane: number } | null {
+  if (id === 'video') return { domain: 'video', lane: 0 }
+  if (id.startsWith('video:')) {
+    const n = Number(id.slice(6))
+    return Number.isInteger(n) && n >= 0 ? { domain: 'video', lane: n } : null
+  }
+  if (id.startsWith('audio:')) {
+    const n = Number(id.slice(6))
+    return Number.isInteger(n) && n >= 0 ? { domain: 'audio', lane: n } : null
+  }
+  return null
+}
 
 /** Seconds from `mediatime` text: a whole or decimal number, or a fraction ("1001/30"). */
 export function seconds(text: string): number {
@@ -34,25 +66,36 @@ export const stemLabel = (stem: string): string =>
 /** An item of a stem's sub-lane is named `<shot>:<stem>`; this is the shot it belongs to (a shot's own id has no colon). */
 export const shotOfItem = (id: string): string => (id.includes(':') ? id.slice(0, id.indexOf(':')) : id)
 
-/** The lanes: the video lane, then one sub-lane for each stem any shot plays instead of its mix, in order of first use. */
+/** The lanes: video lanes (just `Video` when only lane 0 is used, else `Video 1`, `Video 2`, ...), then audio-source lanes
+ *  (`Audio` / `Audio 1`, ...), then one sub-lane for each stem any shot plays instead of its mix, in order of first use. */
 export function lanesOf(doc: Doc): TimelineLane[] {
+  const videoNums = [...new Set(doc.shots.filter(s => shotDomain(s) === 'video').map(shotLane))].sort((a, b) => a - b)
+  const videoLanes: TimelineLane[] =
+    videoNums.length <= 1 && (videoNums[0] ?? 0) === 0
+      ? [{ id: 'video', label: 'Video' }]
+      : videoNums.map(n => ({ id: n === 0 ? 'video' : `video:${String(n)}`, label: `Video ${String(n + 1)}` }))
+  const audioNums = [...new Set(doc.shots.filter(s => shotDomain(s) === 'audio').map(shotLane))].sort((a, b) => a - b)
+  const audioLanes: TimelineLane[] = audioNums.map(n => ({
+    id: `audio:${String(n)}`,
+    label: audioNums.length === 1 && n === 0 ? 'Audio' : `Audio ${String(n + 1)}`,
+  }))
   const stems = [...new Set(doc.shots.flatMap(s => s.stems.map(t => t.stem)))]
-  return [{ id: 'video', label: 'Video' }, ...stems.map(t => ({ id: `stem:${t}`, label: stemLabel(t) }))]
+  return [...videoLanes, ...audioLanes, ...stems.map(t => ({ id: `stem:${t}`, label: stemLabel(t) }))]
 }
 
-/** The shots as the Timeline's items: each on the video lane named by its tape and where on it, then under it the stems it
- *  plays (same time and length, a muted one says so). */
+/** The shots as the Timeline's items: each on its domain's lane named by its source and where on it, then under it the
+ *  stems it plays (same time and length, a muted one says so). */
 export function itemsOf(doc: Doc, nameOf: (sourceId: number) => string): TimelineItem[] {
   const groupOf = new Map<string, string>()
   for (const g of doc.groups) for (const m of g.members) groupOf.set(m, g.id)
   return doc.shots.flatMap(s => [
     {
       id: s.id,
-      lane: 'video',
+      lane: shotLaneId(s),
       start: seconds(s.at),
       length: lengthOf(s),
       label: `${nameOf(s.source_id)} from ${format.runningTime(seconds(s.start))}`,
-      kind: 'video',
+      kind: shotDomain(s),
       group: groupOf.get(s.id),
     },
     ...s.stems.map(t => ({
@@ -69,7 +112,19 @@ export function itemsOf(doc: Doc, nameOf: (sourceId: number) => string): Timelin
 export const groupsOf = (doc: Doc): TimelineGroup[] => doc.groups.map(g => ({ id: g.id, label: g.name }))
 
 /** What a move or trim of one shot on the Timeline asks of the server (src/app/server/app.py TimelineEditIn). */
-export type ShotEdit = { op: 'move'; shots: string[]; at: string } | { op: 'trim'; shots: string[]; start?: string; end?: string }
+export type ShotEdit =
+  | { op: 'move'; shots: string[]; at: string; lane?: number }
+  | { op: 'trim'; shots: string[]; start?: string; end?: string }
+
+/** Refuse dragging a shot onto a lane of the other domain (or a filter/stem lane). */
+export function validateShotChange(shot: DocShot, next: TimelineChange): string | null {
+  const parsed = parseShotLane(next.lane)
+  const dom = shotDomain(shot)
+  if (!parsed || parsed.domain !== dom) {
+    return dom === 'audio' ? 'An audio track stays on an audio lane.' : 'A shot stays on the video lane.'
+  }
+  return null
+}
 
 /** A move keeps the length; a trim of the right edge keeps the start; a trim of the left edge keeps the end on the timeline
  *  (the server moves `at` with it). The Timeline reports only changes, so there is no "nothing changed" answer. */
@@ -77,7 +132,13 @@ export function editOfChange(shot: DocShot, next: TimelineChange): ShotEdit {
   const at = seconds(shot.at)
   const length = lengthOf(shot)
   const EPS = 0.0005
-  if (Math.abs(next.length - length) < EPS) return { op: 'move', shots: [shot.id], at: text(next.start) }
+  if (Math.abs(next.length - length) < EPS) {
+    const parsed = parseShotLane(next.lane)
+    const lane = parsed && parsed.lane !== shotLane(shot) ? parsed.lane : undefined
+    return lane === undefined
+      ? { op: 'move', shots: [shot.id], at: text(next.start) }
+      : { op: 'move', shots: [shot.id], at: text(next.start), lane }
+  }
   if (Math.abs(next.start - at) < EPS) return { op: 'trim', shots: [shot.id], end: text(seconds(shot.start) + next.length) }
   return { op: 'trim', shots: [shot.id], start: text(seconds(shot.start) + (next.start - at)) }
 }

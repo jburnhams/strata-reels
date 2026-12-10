@@ -337,13 +337,21 @@ class ReelIn(BaseModel):
 
 
 class TimelineAddIn(BaseModel):
-    """Add a chapter, scene or shot (numbered from 0 as the browser shows them) of one of the project's tapes."""
+    """Add a chapter, scene, shot (numbered from 0 as the browser shows them), or whole source of the project."""
 
     base: int | None = None
     source_id: int
-    kind: Literal["chapter", "scene", "shot"]
-    index: int
+    kind: Literal["chapter", "scene", "shot", "source"]
+    index: int = 0
     at: str | None = None
+    lane: int | None = None
+
+
+class TimelineAddAllIn(BaseModel):
+    """Add every playable video and audio source in the project to the timeline."""
+
+    base: int | None = None
+    stack: bool = True
 
 
 class TimelineRenderIn(BaseModel):
@@ -515,7 +523,23 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.post("/api/projects/{project_id}/timeline/add", status_code=201)
     def post_timeline_add(project_id: int, b: TimelineAddIn, s: DbSession) -> timelines.TimelineOut:
         project = projects.get(s, project_id)
-        timelines.add(s, project, b.base, source_id=b.source_id, kind=b.kind, index=b.index, at=b.at, author=WHO)
+        timelines.add(
+            s,
+            project,
+            b.base,
+            source_id=b.source_id,
+            kind=b.kind,
+            index=b.index,
+            at=b.at,
+            lane=b.lane,
+            author=WHO,
+        )
+        return timelines.get(s, project)
+
+    @app.post("/api/projects/{project_id}/timeline/add-all", status_code=201)
+    def post_timeline_add_all(project_id: int, b: TimelineAddAllIn, s: DbSession) -> timelines.TimelineOut:
+        project = projects.get(s, project_id)
+        timelines.add_all(s, project, b.base, stack=b.stack, author=WHO)
         return timelines.get(s, project)
 
     @app.post("/api/projects/{project_id}/timeline/edit")

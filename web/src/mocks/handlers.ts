@@ -54,7 +54,7 @@ import {
   thumbnailSvg,
   waitingScenes,
 } from './tape'
-import { addTo, editTo, stateOf, stepsOf, type TimelineSteps, timelineRenderOf } from './timeline'
+import { addAllTo, addTo, editTo, stateOf, stepsOf, type TimelineSteps, timelineRenderOf } from './timeline'
 
 /** What the mock server holds. Writes change it, so a test can add a source and see it listed. */
 export const mock = {
@@ -229,6 +229,7 @@ export const paths = {
   filterKinds: '/api/filter-kinds',
   timeline: '/api/projects/:id/timeline',
   timelineAdd: '/api/projects/:id/timeline/add',
+  timelineAddAll: '/api/projects/:id/timeline/add-all',
   timelineEdit: '/api/projects/:id/timeline/edit',
   timelineSteps: '/api/projects/:id/timeline/revisions',
   timelineRender: '/api/projects/:id/timeline/render',
@@ -680,7 +681,18 @@ export const handlers = [
   http.post(at(paths.timelineAdd), async ({ params, request }) => {
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)
-    const made = addTo(mock.timelines[p.id], (await request.json()) as Parameters<typeof addTo>[1])
+    const body = (await request.json()) as Parameters<typeof addTo>[1]
+    const made = addTo(mock.timelines[p.id], body, sourceOf(body.source_id))
+    if ('detail' in made) return HttpResponse.json(made, { status: made.status })
+    mock.timelines[p.id] = made
+    return HttpResponse.json(stateOf(p.id, made), { status: 201 })
+  }),
+  http.post(at(paths.timelineAddAll), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const body = (await request.json()) as Parameters<typeof addAllTo>[1]
+    const members = p.sourceIds.map(id => sourceOf(id)).filter(s => s !== undefined)
+    const made = addAllTo(mock.timelines[p.id], body, members)
     if ('detail' in made) return HttpResponse.json(made, { status: made.status })
     mock.timelines[p.id] = made
     return HttpResponse.json(stateOf(p.id, made), { status: 201 })
