@@ -26,13 +26,15 @@ from sqlalchemy.orm import Session
 from strata_python import media
 from strata_python.clients import models as sm
 
-from app import results
+from app import results, sources
 from app.models import Result, Source
 
 ROLE = "transcribe"
 APP = "strata-reels"
 # Asked of strata-models with every job; part of the cache key, so a change here is a new request.
 ASK: dict[str, Any] = {"word_timestamps": True, "vad_filter": True}
+# Audio-only sources are often songs or soundtracks where Silero VAD drops singing over instruments.
+ASK_AUDIO: dict[str, Any] = {"word_timestamps": True, "vad_filter": False}
 NO_SPEECH = 0.6  # Whisper's no_speech_threshold
 LOW_LOGPROB = -1.0  # Whisper's logprob_threshold
 LOW_WORDS = (
@@ -49,6 +51,7 @@ DOUBT = {
     "fastest": FASTEST,
 }
 PARAMETERS: dict[str, Any] = {**ASK, "doubt": DOUBT}
+AUDIO_PARAMETERS: dict[str, Any] = {**ASK_AUDIO, "doubt": DOUBT}
 SAID_CHARS = 1500  # the most of a scene's speech given to the describer: a few minutes of talk
 
 
@@ -129,13 +132,16 @@ def transcribe(db: Session, source: Source, *, job_id: int | None = None) -> tup
         raise ValueError(f"{source.name} has no content hash yet: its speech waits for the hash job")
     if not has_sound(source):
         raise ValueError(f"{source.name} has no sound: there is nothing to transcribe")
+    audio_only = sources.kind(source) == "audio"
+    ask_opts = ASK_AUDIO if audio_only else ASK
+    params = AUDIO_PARAMETERS if audio_only else PARAMETERS
     now = sm.role_settings(ROLE)
     if now is not None:
         planned = results.Provenance(role=ROLE, model=now.model, settings_hash=now.settings_hash)
-        found = results.find(db, results.cache_key("transcript", [source.sha256], planned, PARAMETERS))
+        found = results.find(db, results.cache_key("transcript", [source.sha256], planned, params))
         if found is not None:
             return found, False
-    ask = {"path": os.path.abspath(source.path), **ASK}
+    ask = {"path": os.path.abspath(source.path), **ask_opts}
     results.release(db)
     answer, served = sm.run_with_provenance(ROLE, ask, APP, priority="low")
     return results.record(
@@ -144,7 +150,7 @@ def transcribe(db: Session, source: Source, *, job_id: int | None = None) -> tup
         "transcript",
         results.Provenance.of(ROLE, dataclasses.asdict(served)),
         inputs=[source.sha256],
-        parameters=PARAMETERS,
+        parameters=params,
         payload=payload_of(answer),
         job_id=job_id,
     )
