@@ -138,6 +138,7 @@ from strata_python.workflow.web import add_workflow
 
 from app import (
     __version__,
+    align,
     browse,
     chapters,
     clips,
@@ -354,6 +355,13 @@ class TimelineAddAllIn(BaseModel):
     stack: bool = True
 
 
+class TimelineAlignIn(BaseModel):
+    """Align every other shot on the timeline to a chosen reference shot (usually an audio track)."""
+
+    base: int | None = None
+    reference_shot_id: str
+
+
 class TimelineRenderIn(BaseModel):
     """What to render of the timeline: how (`profile`, the steps `skip`ped in place of its own) and which part (a window)."""
 
@@ -541,6 +549,11 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         project = projects.get(s, project_id)
         timelines.add_all(s, project, b.base, stack=b.stack, author=WHO)
         return timelines.get(s, project)
+
+    @app.post("/api/projects/{project_id}/timeline/align")
+    def post_timeline_align(project_id: int, b: TimelineAlignIn, s: DbSession) -> align.AlignTimelineOut:
+        project = projects.get(s, project_id)
+        return align.align_timeline(s, project, b.base, reference_shot_id=b.reference_shot_id, author=WHO)
 
     @app.post("/api/projects/{project_id}/timeline/edit")
     def post_timeline_edit(project_id: int, b: TimelineEditIn, s: DbSession) -> timelines.TimelineOut:

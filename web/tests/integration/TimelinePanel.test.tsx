@@ -291,6 +291,14 @@ describe('Timeline tab', () => {
     const shots = mock.timelines[1]?.at(-1)?.doc.shots ?? []
     expect(shots.some(s => s.domain === 'audio' && s.lane === 1)).toBe(true)
     expect(shots.some(s => (s.domain ?? 'video') === 'video' && (s.lane ?? 0) === 0)).toBe(true)
+
+    // "Align to jingle bells.mp3" runs alignment and displays the per-clip alignment report.
+    await user.click(await screen.findByRole('button', { name: 'Align to jingle bells.mp3' }))
+    expect(await screen.findByText('Aligned to jingle bells.mp3')).toBeInTheDocument()
+    expect(screen.getByText(/-5\.00s \(gcc-phat, score 42\)/)).toBeInTheDocument()
+    expect(screen.getByText(/\+1\.50s \(gcc-phat, score 42\)/)).toBeInTheDocument()
+    expect(screen.getByText(/no confident audio match found/)).toBeInTheDocument()
+    expect(screen.getAllByText(/unchanged/).length).toBeGreaterThan(0)
   })
 
   it('says there are no stems yet for a tape that has not been split', async () => {

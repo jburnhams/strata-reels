@@ -48,6 +48,7 @@ export type IdentifyResult = Schema<'IdentifyOut'>
 /** Someone the face store knows already, to add a group to. */
 export type Known = Schema<'Known'>
 export type Job = Schema<'Task'>
+export type AlignTimeline = Schema<'AlignTimelineOut'>
 export type JobsPage = Schema<'Page_Task_'>
 /** A tape's way through its pipeline (`jobs.TAPE`), from strata-python's shared workflow routes. */
 export type WorkflowRun = Schema<'WorkflowRun'>

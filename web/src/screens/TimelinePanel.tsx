@@ -43,7 +43,7 @@ import {
   useLoad,
   useTimelineZoom,
 } from 'strata-react'
-import { api, keys, type ProjectDetail, type Scenes, type Step, type TimelineEdit, type TimelineState } from '../api'
+import { type AlignTimeline, api, keys, type ProjectDetail, type Scenes, type Step, type TimelineEdit, type TimelineState } from '../api'
 import { FilterPanel } from './FilterPanel'
 import {
   filterEditOfChange,
@@ -107,6 +107,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   const allItems = useMemo(() => [...items, ...filterItems(filters)], [items, filters])
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [position, setPosition] = useState(0)
+  const [alignReport, setAlignReport] = useState<AlignTimeline | null>(null)
   const zoom = useTimelineZoom({ initial: 1, min: 0.02, max: 120 })
   const player = useRef<EditListState | null>(null)
 
@@ -152,6 +153,17 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     },
     { onError },
   )
+  const alignAudio = useAsyncAction(
+    async (referenceShotId: string) => {
+      const res = await api.post('/api/projects/{project_id}/timeline/align', {
+        path: { project_id: project.id },
+        json: { base: revision.current, reference_shot_id: referenceShotId },
+      })
+      await saved(res.timeline)
+      setAlignReport(res)
+    },
+    { onError },
+  )
 
   const byId = useMemo(() => new Map(doc.shots.map(s => [s.id, s])), [doc.shots])
   const onItemChange = (id: string, next: TimelineChange) => {
@@ -179,7 +191,8 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   // A filter already gone (deleted from the panel, which leaves its bar in the selection until the next choice) is not
   // deleted twice: the server refuses an id it no longer has.
   const onDelete = (ids: string[]) => void remove.run(ids.filter(i => !isFilterItem(i) || filterById.has(filterOfItem(i))))
-  const error = send.error ?? add.error ?? addAll.error ?? remove.error
+  const error = send.error ?? add.error ?? addAll.error ?? alignAudio.error ?? remove.error
+  const refAudio = useMemo(() => doc.shots.find(s => shotDomain(s) === 'audio'), [doc.shots])
   // A filter's bar is chosen on its own: the shots chosen, the filter chosen, and what the Timeline shows chosen are three views of one set.
   const shotsChosen = [...selected].filter(i => !isFilterItem(i))
   const filterChosen = [...selected].filter(isFilterItem).map(filterOfItem)
@@ -234,6 +247,15 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
       <section aria-label="Timeline" className="grid min-w-0 gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="type-heading mr-auto">Timeline</h2>
+          {refAudio && doc.shots.length > 1 && (
+            <AsyncButton
+              variant="outline"
+              phase={alignAudio.phase}
+              error={alignAudio.error}
+              labels={{ idle: `Align to ${nameOf(refAudio.source_id)}`, pending: 'Aligning…', done: 'Aligned' }}
+              onPress={() => void alignAudio.run(refAudio.id)}
+            />
+          )}
           <Button
             variant="outline"
             disabled={chosen.length < 2}
@@ -253,6 +275,20 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           </Button>
           <TimelineZoomControls zoom={{ zoomIn: zoom.zoomIn, zoomOut: zoom.zoomOut, fit: () => zoom.fit(900, end) }} />
         </div>
+        {alignReport && (
+          <Alert tone="info" title={`Aligned to ${alignReport.reference_source_name}`}>
+            <ul className="grid gap-1 text-sm">
+              {alignReport.alignments.map(a => (
+                <li key={a.shot_id}>
+                  <strong>{a.source_name}</strong>:{' '}
+                  {a.applied
+                    ? `${a.offset_s >= 0 ? '+' : ''}${a.offset_s.toFixed(2)}s (${a.method}, score ${a.confidence})`
+                    : (a.detail ?? 'unchanged')}
+                </li>
+              ))}
+            </ul>
+          </Alert>
+        )}
         <Timeline
           label="Project timeline"
           lanes={lanes}

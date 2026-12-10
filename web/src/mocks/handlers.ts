@@ -230,6 +230,7 @@ export const paths = {
   timeline: '/api/projects/:id/timeline',
   timelineAdd: '/api/projects/:id/timeline/add',
   timelineAddAll: '/api/projects/:id/timeline/add-all',
+  timelineAlign: '/api/projects/:id/timeline/align',
   timelineEdit: '/api/projects/:id/timeline/edit',
   timelineSteps: '/api/projects/:id/timeline/revisions',
   timelineRender: '/api/projects/:id/timeline/render',
@@ -696,6 +697,40 @@ export const handlers = [
     if ('detail' in made) return HttpResponse.json(made, { status: made.status })
     mock.timelines[p.id] = made
     return HttpResponse.json(stateOf(p.id, made), { status: 201 })
+  }),
+  http.post(at(paths.timelineAlign), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const body = (await request.json()) as { base: number | null; reference_shot_id: string }
+    const steps = mock.timelines[p.id] ?? []
+    const head = steps.at(-1)
+    if ((head?.id ?? null) !== body.base || !head) {
+      return HttpResponse.json({ detail: 'The timeline has changed since you loaded it' }, { status: 409 })
+    }
+    const doc = structuredClone(head.doc)
+    const refShot = doc.shots.find(s => s.id === body.reference_shot_id)
+    const refName = (refShot && sourceOf(refShot.source_id)?.name) ?? 'audio'
+    const alignments = doc.shots
+      .filter(s => s.id !== body.reference_shot_id)
+      .map((s, i) => ({
+        shot_id: s.id,
+        source_id: s.source_id,
+        source_name: sourceOf(s.source_id)?.name ?? `Source ${s.source_id}`,
+        offset_s: i === 0 ? -5.0 : i === 1 ? 1.5 : 0,
+        method: i < 2 ? ('gcc-phat' as const) : ('unchanged' as const),
+        confidence: i < 2 ? 42.0 : 1.2,
+        applied: i < 2,
+        detail: i === 2 ? 'no confident audio match found' : null,
+      }))
+    const nextSteps = [...steps, { id: head.id + 1, label: `Aligned 2 clips to ${refName}`, created: new Date().toISOString(), doc }]
+    mock.timelines[p.id] = nextSteps
+    return HttpResponse.json({
+      timeline: stateOf(p.id, nextSteps),
+      reference_shot_id: body.reference_shot_id,
+      reference_source_name: refName,
+      shift_s: 5.0,
+      alignments,
+    })
   }),
   http.post(at(paths.timelineEdit), async ({ params, request }) => {
     const p = projectOf(params.id)
