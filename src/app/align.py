@@ -25,16 +25,18 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import Field
 from sqlalchemy.orm import Session
-from strata_python import mediatime
+from strata_python import media, mediatime
 from strata_python.contracts import ApiModel
 
-from app import speech, timeline_doc, timelines
+from app import results, speech, timeline_doc, timelines
 from app.models import Project, Source
 
 log = logging.getLogger(__name__)
 
 SR = 16000
 HOP = 320  # 20 ms -> 50 Hz feature frame rate
+DECODE_TIMEOUT_S = 60.0
+MAX_ANALYSE_S = 600.0  # cap analysed audio per shot so long tapes stay bounded in memory & latency
 Method = Literal["gcc-phat", "chroma", "transcript", "unchanged"]
 
 # Confidence thresholds (validated on multi-clip Jingle Bells singing + instrumental recordings).
@@ -74,16 +76,27 @@ def _next_pow2(n: int) -> int:
     return 1 << (max(1, n) - 1).bit_length()
 
 
-def decode_audio(path: str, *, start: float = 0.0, duration: float | None = None, sr: int = SR) -> NDArray[np.float32]:
-    """Decode mono float32 PCM from `path` using ffmpeg."""
-    cmd: list[str] = ["ffmpeg", "-v", "error"]
+def decode_audio(
+    path: str,
+    *,
+    start: float = 0.0,
+    duration: float | None = None,
+    sr: int = SR,
+    timeout: float = DECODE_TIMEOUT_S,
+    max_duration: float | None = MAX_ANALYSE_S,
+) -> NDArray[np.float32]:
+    """Decode mono float32 PCM from `path` using ffmpeg (bounded to `max_duration` seconds and `timeout`)."""
+    cmd: list[str] = [media.tool("ffmpeg"), "-v", "error"]
     if start > 0:
         cmd += ["-ss", f"{start:.4f}"]
     cmd += ["-i", path]
-    if duration is not None and duration > 0:
-        cmd += ["-t", f"{duration:.4f}"]
+    limit = duration
+    if max_duration is not None and max_duration > 0:
+        limit = max_duration if limit is None or limit <= 0 else min(limit, max_duration)
+    if limit is not None and limit > 0:
+        cmd += ["-t", f"{limit:.4f}"]
     cmd += ["-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "pipe:1"]
-    raw = subprocess.check_output(cmd)  # noqa: S603 - fixed ffmpeg argv with source path
+    raw = subprocess.check_output(cmd, timeout=timeout)  # noqa: S603 - fixed ffmpeg argv with source path
     return np.frombuffer(raw, dtype=np.float32).copy()
 
 
@@ -289,6 +302,61 @@ def _segments_in(db: Session, source: Source, start: float, end: float) -> list[
     return out
 
 
+def _shift_filter_cluster(doc: dict[str, Any], cluster: list[dict[str, Any]], delta: Fraction) -> bool:
+    """Shift a linked-filter cluster by a single clamped `delta` so link spacing holds, refreshing `attach.offset`."""
+    clamped = max(delta, -min(mediatime.rational(item["at"]) for item in cluster))
+    changed = False
+    for item in cluster:
+        old_at = mediatime.rational(item["at"])
+        new_at = old_at + clamped
+        if new_at != old_at:
+            item["at"] = mediatime.text(new_at)
+            changed = True
+        attach = item.get("attach")
+        if attach is not None:
+            shot_at = mediatime.rational(timeline_doc.by_id(doc, attach["shot"])["at"])
+            new_off = mediatime.text(new_at - shot_at)
+            if attach.get("offset") != new_off:
+                attach["offset"] = new_off
+                changed = True
+    return changed
+
+
+def _move_filters_after_align(doc: dict[str, Any], shot_deltas: Mapping[str, Fraction], shift: Fraction) -> bool:
+    """Move all filters after alignment, preserving linked-filter clusters and nudging any overlapping cameras."""
+    filters = doc.get("filters", [])
+    if not filters:
+        return False
+    changed = False
+    seen: set[str] = set()
+    for f in filters:
+        if f["id"] in seen:
+            continue
+        cluster = timeline_doc._linked(doc, f)  # pyright: ignore[reportPrivateUsage]
+        for item in cluster:
+            seen.add(item["id"])
+        ordered = sorted(cluster, key=lambda x: (mediatime.rational(x["at"]), str(x["id"])))
+        attached_deltas = [shot_deltas[x["attach"]["shot"]] for x in ordered if x.get("attach") is not None]
+        delta = attached_deltas[0] if attached_deltas else shift
+        if _shift_filter_cluster(doc, cluster, delta):
+            changed = True
+
+    # Resolve any camera-filter overlaps introduced by moving attached cameras together so `check()` succeeds.
+    remaining = [f for f in filters if f["kind"] == "camera"]
+    prev_end: Fraction | None = None
+    while remaining:
+        remaining.sort(key=lambda x: (mediatime.rational(x["at"]), str(x["id"])))
+        cam = remaining.pop(0)
+        cur_at = mediatime.rational(cam["at"])
+        if prev_end is not None and cur_at < prev_end:
+            cluster = timeline_doc._linked(doc, cam)  # pyright: ignore[reportPrivateUsage]
+            if _shift_filter_cluster(doc, cluster, prev_end - cur_at):
+                changed = True
+            cur_at = mediatime.rational(cam["at"])
+        prev_end = cur_at + mediatime.rational(cam["length"])
+    return changed
+
+
 def align_timeline(
     db: Session,
     project: Project,
@@ -309,114 +377,175 @@ def align_timeline(
     if ref_source is None:
         raise KeyError(f"there is no source {ref_shot['source_id']}")
 
+    ref_path = ref_source.path
+    ref_name = ref_source.name
     ref_start = float(mediatime.rational(ref_shot["start"]))
     ref_end = float(mediatime.rational(ref_shot["end"]))
-    ref_at = float(mediatime.rational(ref_shot["at"]))
-    ref_segments = _segments_in(db, ref_source, ref_start, ref_end)
+    ref_at = mediatime.rational(ref_shot["at"])
+    ref_segments = _segments_in(db, ref_source, ref_start, min(ref_end, ref_start + MAX_ANALYSE_S))
 
-    targets: list[tuple[dict[str, Any], Source, float, float, list[dict[str, Any]]]] = []
+    group_of: dict[str, dict[str, Any]] = {}
+    for g in doc.get("groups", []):
+        if len(g["members"]) > 1:
+            for m in g["members"]:
+                group_of[m] = g
+    ref_group_members: set[str] = (
+        set(group_of[reference_shot_id]["members"]) if reference_shot_id in group_of else set()
+    )
+
+    # Capture plain values before releasing the DB session so ffmpeg/FFT never holds a connection.
+    targets: list[tuple[dict[str, Any], int, str, str, float, float, list[dict[str, Any]]]] = []
+    fixed_alignments: list[AlignmentOut] = []
     for s in doc["shots"]:
         if s["id"] == reference_shot_id:
             continue
         src = db.get(Source, s["source_id"])
         if src is None:
             continue
+        if s["id"] in ref_group_members:
+            fixed_alignments.append(
+                AlignmentOut(
+                    shot_id=s["id"],
+                    source_id=src.id,
+                    source_name=src.name,
+                    offset_s=round(float(mediatime.rational(s["at"]) - ref_at), 3),
+                    method="unchanged",
+                    confidence=0.0,
+                    applied=False,
+                    detail="grouped with reference track",
+                )
+            )
+            continue
         st = float(mediatime.rational(s["start"]))
         en = float(mediatime.rational(s["end"]))
-        targets.append((s, src, st, en, _segments_in(db, src, st, en)))
+        targets.append((s, src.id, src.name, src.path, st, en, _segments_in(db, src, st, min(en, st + MAX_ANALYSE_S))))
 
-    if not targets:
+    if not targets and not fixed_alignments:
         raise ValueError("add at least one other clip to align to the reference track")
 
-    ref_pcm = decode_audio(ref_source.path, start=ref_start, duration=ref_end - ref_start)
-    ref_chroma = _chroma_cens(ref_pcm)
+    results.release(db)
 
-    def _align_one(
-        item: tuple[dict[str, Any], Source, float, float, list[dict[str, Any]]],
-    ) -> tuple[dict[str, Any], AlignmentOut]:
-        shot, src, st, en, segs = item
-        try:
-            pcm = decode_audio(src.path, start=st, duration=en - st)
-            offset_s, method, conf, applied, detail = align_pair(
-                ref_pcm, pcm, ref_chroma=ref_chroma, ref_segments=ref_segments, clip_segments=segs
-            )
-        except Exception as exc:
-            log.warning("alignment failed for shot %s (%s): %s", shot["id"], src.name, exc)
+    results_list: list[tuple[dict[str, Any], AlignmentOut]] = []
+    if targets:
+        ref_pcm = decode_audio(ref_path, start=ref_start, duration=ref_end - ref_start)
+        ref_chroma = _chroma_cens(ref_pcm)
+
+        def _align_one(
+            item: tuple[dict[str, Any], int, str, str, float, float, list[dict[str, Any]]],
+        ) -> tuple[dict[str, Any], AlignmentOut]:
+            shot, src_id, src_name, src_path, st, en, segs = item
+            try:
+                pcm = decode_audio(src_path, start=st, duration=en - st)
+                offset_s, method, conf, applied, detail = align_pair(
+                    ref_pcm, pcm, ref_chroma=ref_chroma, ref_segments=ref_segments, clip_segments=segs
+                )
+            except Exception as exc:
+                log.warning("alignment failed for shot %s (%s): %s", shot["id"], src_name, exc)
+                return shot, AlignmentOut(
+                    shot_id=shot["id"],
+                    source_id=src_id,
+                    source_name=src_name,
+                    offset_s=0.0,
+                    method="unchanged",
+                    confidence=0.0,
+                    applied=False,
+                    detail=str(exc),
+                )
             return shot, AlignmentOut(
                 shot_id=shot["id"],
-                source_id=src.id,
-                source_name=src.name,
-                offset_s=0.0,
-                method="unchanged",
-                confidence=0.0,
-                applied=False,
-                detail=str(exc),
+                source_id=src_id,
+                source_name=src_name,
+                offset_s=offset_s,
+                method=method,
+                confidence=conf,
+                applied=applied,
+                detail=detail,
             )
-        return shot, AlignmentOut(
-            shot_id=shot["id"],
-            source_id=src.id,
-            source_name=src.name,
-            offset_s=offset_s,
-            method=method,
-            confidence=conf,
-            applied=applied,
-            detail=detail,
-        )
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
-        results_list = [fut.result() for fut in [pool.submit(_align_one, t) for t in targets]]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+            results_list = [fut.result() for fut in [pool.submit(_align_one, t) for t in targets]]
 
     # Compute desired timeline positions (may be negative for pre-roll before the reference track).
-    desired_at: dict[str, Fraction] = {reference_shot_id: Fraction(str(round(ref_at, 3)))}
-    alignments: list[AlignmentOut] = []
+    # Keep the reference shot's exact rational position so it never drifts sub-frame on repeated runs.
+    desired_at: dict[str, Fraction] = {reference_shot_id: ref_at}
+    align_by_shot: dict[str, AlignmentOut] = {a.shot_id: a for a in fixed_alignments}
+    for shot in doc["shots"]:
+        if shot["id"] in ref_group_members and shot["id"] != reference_shot_id:
+            desired_at[shot["id"]] = mediatime.rational(shot["at"])
     for shot, res in results_list:
-        alignments.append(res)
+        align_by_shot[shot["id"]] = res
         if res.applied:
-            desired_at[shot["id"]] = Fraction(str(round(ref_at + res.offset_s, 3)))
+            desired_at[shot["id"]] = ref_at + Fraction(str(round(res.offset_s, 3)))
         else:
             desired_at[shot["id"]] = mediatime.rational(shot["at"])
+
+    # Keep grouped shots together: align each multi-shot group as a unit from its highest-confidence match.
+    shot_by_id = {s["id"]: s for s in doc["shots"]}
+    for g in doc.get("groups", []):
+        members = [m for m in g["members"] if m in shot_by_id]
+        if len(members) <= 1 or reference_shot_id in members:
+            continue
+        matched = [m for m in members if m in align_by_shot and align_by_shot[m].applied]
+        if not matched:
+            continue
+        leader = max(matched, key=lambda m: align_by_shot[m].confidence)
+        group_delta = desired_at[leader] - mediatime.rational(shot_by_id[leader]["at"])
+        for m in members:
+            desired_at[m] = mediatime.rational(shot_by_id[m]["at"]) + group_delta
+            if m != leader and m in align_by_shot:
+                prev = align_by_shot[m]
+                align_by_shot[m] = prev.model_copy(
+                    update={
+                        "offset_s": round(float(desired_at[m] - ref_at), 3),
+                        "applied": True,
+                        "detail": f"moved with group {g['name']}",
+                    }
+                )
+
+    alignments = [align_by_shot[s["id"]] for s in doc["shots"] if s["id"] in align_by_shot]
 
     min_at = min(desired_at.values())
     shift = -min_at if min_at < 0 else Fraction(0)
 
-    # Apply shifted positions and resolve any same-lane overlap by moving colliding shots onto a free lane.
+    # Apply shifted positions to shots and record per-shot deltas.
+    shot_deltas: dict[str, Fraction] = {}
     for s in doc["shots"]:
         old_at = mediatime.rational(s["at"])
         new_at = desired_at.get(s["id"], old_at) + shift
         s["at"] = mediatime.text(new_at)
-        delta = new_at - old_at
-        if delta != 0:
-            timeline_doc._follow(doc, {s["id"]}, delta)  # pyright: ignore[reportPrivateUsage]
+        shot_deltas[s["id"]] = new_at - old_at
 
-    # Shift free (unattached) filters by the same `shift` so they stay aligned with the content.
-    if shift != 0:
-        for f in doc.get("filters", []):
-            if f.get("attach") is None:
-                f["at"] = mediatime.text(mediatime.rational(f["at"]) + shift)
+    filter_changed = _move_filters_after_align(doc, shot_deltas, shift)
 
     # Ensure no two shots on the same (domain, lane) overlap after alignment.
     occupied: dict[tuple[str, int], list[tuple[Fraction, Fraction]]] = {}
-    for s in doc["shots"]:
+    lane_changed = False
+    for s in sorted(doc["shots"], key=lambda x: (mediatime.rational(x["at"]), str(x["id"]))):
         dom = timeline_doc.shot_domain(s)
-        lane = timeline_doc.shot_lane(s)
+        orig_lane = timeline_doc.shot_lane(s)
+        lane = orig_lane
         a = mediatime.rational(s["at"])
         b = a + mediatime.rational(s["end"]) - mediatime.rational(s["start"])
         while any(a < eb and b > ea for ea, eb in occupied.get((dom, lane), ())):
             lane += 1
+        if lane != orig_lane:
+            lane_changed = True
         if lane == 0:
             s.pop("lane", None)
         else:
             s["lane"] = lane
         occupied.setdefault((dom, lane), []).append((a, b))
 
-    timeline_doc._tidy(doc)  # pyright: ignore[reportPrivateUsage]
-    applied_count = sum(1 for a in alignments if a.applied)
-    label = f"Aligned {applied_count} clip{'s' if applied_count != 1 else ''} to {ref_source.name}"
-    timelines.save(db, project, base, doc, label=label, author=author)
+    changed = any(d != 0 for d in shot_deltas.values()) or lane_changed or filter_changed
+    if changed:
+        timeline_doc._tidy(doc)  # pyright: ignore[reportPrivateUsage]
+        applied_count = sum(1 for a in alignments if a.applied)
+        label = f"Aligned {applied_count} clip{'s' if applied_count != 1 else ''} to {ref_name}"
+        timelines.save(db, project, base, doc, label=label, author=author)
     return AlignTimelineOut(
         timeline=timelines.get(db, project),
         reference_shot_id=reference_shot_id,
-        reference_source_name=ref_source.name,
+        reference_source_name=ref_name,
         shift_s=round(float(shift), 3),
         alignments=alignments,
     )

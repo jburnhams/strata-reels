@@ -129,7 +129,10 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         json: { name: 'Group', shots: [], ...edit, base: revision.current },
       }),
     )
-  const onError = () => void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) })
+  const onError = () => {
+    setAlignReport(null)
+    void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) })
+  }
   const send = useAsyncAction(post, { onError })
   const add = useAsyncAction(
     async (source_id: number, kind: 'chapter' | 'scene' | 'shot' | 'source', index: number) => {
@@ -275,8 +278,15 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           </Button>
           <TimelineZoomControls zoom={{ zoomIn: zoom.zoomIn, zoomOut: zoom.zoomOut, fit: () => zoom.fit(900, end) }} />
         </div>
-        {alignReport && (
-          <Alert tone="info" title={`Aligned to ${alignReport.reference_source_name}`}>
+        {alignReport && alignReport.timeline.revision === tl.revision && (
+          <Alert
+            tone="info"
+            title={
+              alignReport.alignments.some(a => a.applied)
+                ? `Aligned to ${alignReport.reference_source_name}`
+                : `No confident match to ${alignReport.reference_source_name}`
+            }
+          >
             <ul className="grid gap-1 text-sm">
               {alignReport.alignments.map(a => (
                 <li key={a.shot_id}>
