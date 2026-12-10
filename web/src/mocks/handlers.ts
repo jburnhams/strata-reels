@@ -24,6 +24,7 @@ import type {
   TimelineRenderIn,
   WorkflowRun,
 } from '../api'
+import { seconds } from '../screens/timelineDoc'
 import { ACCEPT } from '../upload'
 import { filterKinds } from './filters'
 import { initialSources, systemModelsDown as modelsDown, systemNearlyFull as nearlyFull, pal, readSource, systemStatus } from './fixtures'
@@ -230,6 +231,7 @@ export const paths = {
   timeline: '/api/projects/:id/timeline',
   timelineAdd: '/api/projects/:id/timeline/add',
   timelineAddAll: '/api/projects/:id/timeline/add-all',
+  timelineAlign: '/api/projects/:id/timeline/align',
   timelineEdit: '/api/projects/:id/timeline/edit',
   timelineSteps: '/api/projects/:id/timeline/revisions',
   timelineRender: '/api/projects/:id/timeline/render',
@@ -696,6 +698,89 @@ export const handlers = [
     if ('detail' in made) return HttpResponse.json(made, { status: made.status })
     mock.timelines[p.id] = made
     return HttpResponse.json(stateOf(p.id, made), { status: 201 })
+  }),
+  http.post(at(paths.timelineAlign), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const body = (await request.json()) as { base: number | null; reference_shot_id: string }
+    const steps = mock.timelines[p.id] ?? []
+    const head = steps.at(-1)
+    if ((head?.id ?? null) !== body.base || !head) {
+      return HttpResponse.json({ detail: 'The timeline has changed since you loaded it' }, { status: 409 })
+    }
+    const doc = structuredClone(head.doc)
+    const refShot = doc.shots.find(s => s.id === body.reference_shot_id)
+    if (!refShot) {
+      return HttpResponse.json({ detail: `there is no shot ${body.reference_shot_id} on the timeline` }, { status: 404 })
+    }
+    const refName = sourceOf(refShot.source_id)?.name ?? `Source ${refShot.source_id}`
+    const refAt = seconds(refShot.at)
+    const alignments = doc.shots
+      .filter(s => s.id !== body.reference_shot_id)
+      .map((s, i) => {
+        const name = sourceOf(s.source_id)?.name ?? `Source ${s.source_id}`
+        const unmatched = name.includes('unmatched') || i >= 2
+        return {
+          shot_id: s.id,
+          source_id: s.source_id,
+          source_name: name,
+          offset_s: unmatched ? 0 : i === 0 ? -5.0 : 1.5,
+          method: unmatched ? ('unchanged' as const) : ('gcc-phat' as const),
+          confidence: unmatched ? 1.2 : 42.0,
+          applied: !unmatched,
+          detail: unmatched && i === 2 ? 'no confident audio match found' : null,
+        }
+      })
+    const desiredAt = new Map<string, number>([[refShot.id, refAt]])
+    for (const s of doc.shots) {
+      if (s.id === refShot.id) continue
+      const a = alignments.find(x => x.shot_id === s.id)
+      desiredAt.set(s.id, a?.applied ? refAt + a.offset_s : seconds(s.at))
+    }
+    const minAt = Math.min(...desiredAt.values())
+    const shift = minAt < 0 ? -minAt : 0
+    let moved = false
+    for (const s of doc.shots) {
+      const oldAt = seconds(s.at)
+      const nextAt = (desiredAt.get(s.id) ?? oldAt) + shift
+      if (Math.abs(nextAt - oldAt) > 1e-6) moved = true
+      s.at = String(Math.round(nextAt * 1000) / 1000)
+    }
+    const occupied = new Map<string, Array<[number, number]>>()
+    for (const s of doc.shots) {
+      const dom = s.domain ?? 'video'
+      let lane = s.lane ?? 0
+      const a = seconds(s.at)
+      const b = a + seconds(s.end) - seconds(s.start)
+      while ((occupied.get(`${dom}:${lane}`) ?? []).some(([ea, eb]) => a < eb && b > ea)) {
+        lane += 1
+        moved = true
+      }
+      if (lane === 0) delete s.lane
+      else s.lane = lane
+      const key = `${dom}:${lane}`
+      occupied.set(key, [...(occupied.get(key) ?? []), [a, b]])
+    }
+    const appliedCount = alignments.filter(a => a.applied).length
+    const nextSteps = moved
+      ? [
+          ...steps,
+          {
+            id: head.id + 1,
+            label: `Aligned ${appliedCount} clip${appliedCount === 1 ? '' : 's'} to ${refName}`,
+            created: new Date().toISOString(),
+            doc,
+          },
+        ]
+      : steps
+    mock.timelines[p.id] = nextSteps
+    return HttpResponse.json({
+      timeline: stateOf(p.id, nextSteps),
+      reference_shot_id: body.reference_shot_id,
+      reference_source_name: refName,
+      shift_s: Math.round(shift * 1000) / 1000,
+      alignments,
+    })
   }),
   http.post(at(paths.timelineEdit), async ({ params, request }) => {
     const p = projectOf(params.id)

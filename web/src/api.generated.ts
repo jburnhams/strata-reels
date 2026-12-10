@@ -583,6 +583,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/timeline/align": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Timeline Align */
+        post: operations["post_timeline_align_api_projects__project_id__timeline_align_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/timeline/edit": {
         parameters: {
             query?: never;
@@ -1723,6 +1740,55 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AlignTimelineOut
+         * @description The updated timeline after aligning clips to a reference track, plus per-clip alignment details.
+         */
+        AlignTimelineOut: {
+            /** Alignments */
+            alignments: components["schemas"]["AlignmentOut"][];
+            /** Reference Shot Id */
+            reference_shot_id: string;
+            /** Reference Source Name */
+            reference_source_name: string;
+            /**
+             * Shift S
+             * @description seconds the whole timeline was shifted right to preserve pre-roll
+             */
+            shift_s: number;
+            timeline: components["schemas"]["TimelineOut"];
+        };
+        /**
+         * AlignmentOut
+         * @description How one shot on the timeline was aligned to the reference track.
+         */
+        AlignmentOut: {
+            /** Applied */
+            applied: boolean;
+            /**
+             * Confidence
+             * @description signal strength (SNR for gcc-phat, z-score for chroma, matches for transcript)
+             */
+            confidence: number;
+            /** Detail */
+            detail: string | null;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "gcc-phat" | "chroma" | "transcript" | "unchanged";
+            /**
+             * Offset S
+             * @description seconds the clip starts relative to the reference track (negative = pre-roll)
+             */
+            offset_s: number;
+            /** Shot Id */
+            shot_id: string;
+            /** Source Id */
+            source_id: number;
+            /** Source Name */
+            source_name: string;
+        };
         /**
          * Analysis
          * @description Which of the source's results exist, for the page's finding and its waiting words.
@@ -4056,6 +4122,16 @@ export interface components {
             source_id: number;
         };
         /**
+         * TimelineAlignIn
+         * @description Align every other shot on the timeline to a chosen reference shot (usually an audio track).
+         */
+        TimelineAlignIn: {
+            /** Base */
+            base?: number | null;
+            /** Reference Shot Id */
+            reference_shot_id: string;
+        };
+        /**
          * TimelineEditIn
          * @description One edit of the timeline, saved as its own revision. Which fields are read depends on `op`.
          */
@@ -5486,6 +5562,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TimelineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_timeline_align_api_projects__project_id__timeline_align_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimelineAlignIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlignTimelineOut"];
                 };
             };
             /** @description Validation Error */

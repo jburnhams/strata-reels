@@ -291,6 +291,57 @@ describe('Timeline tab', () => {
     const shots = mock.timelines[1]?.at(-1)?.doc.shots ?? []
     expect(shots.some(s => s.domain === 'audio' && s.lane === 1)).toBe(true)
     expect(shots.some(s => (s.domain ?? 'video') === 'video' && (s.lane ?? 0) === 0)).toBe(true)
+
+    // "Align to jingle bells.mp3" runs alignment, moves shots for pre-roll, and displays the per-clip alignment report.
+    await user.click(await screen.findByRole('button', { name: 'Align to jingle bells.mp3' }))
+    expect(await screen.findByText('Aligned to jingle bells.mp3')).toBeInTheDocument()
+    expect(screen.getByText(/-5\.00s \(gcc-phat, score 42\)/)).toBeInTheDocument()
+    expect(screen.getByText(/\+1\.50s \(gcc-phat, score 42\)/)).toBeInTheDocument()
+    expect(screen.getByText(/no confident audio match found/)).toBeInTheDocument()
+    expect(screen.getAllByText(/unchanged/).length).toBeGreaterThan(0)
+    const alignedRef = mock.timelines[1]?.at(-1)?.doc.shots.find(s => s.source_id === audioId)
+    expect(alignedRef?.at).toBe('5')
+
+    // Any subsequent edit clears the stale alignment report banner.
+    await user.click(await screen.findByRole('button', { name: 'Add all sources' }, { timeout: 4000 }))
+    await waitFor(() => expect(screen.queryByText('Aligned to jingle bells.mp3')).not.toBeInTheDocument())
+  })
+
+  it('shows a no-match banner when alignment finds no confident audio match', async () => {
+    const audioId = 101
+    const clipId = 102
+    mock.sources.push(
+      {
+        id: audioId,
+        name: 'jingle bells.mp3',
+        kind: 'audio',
+        path: '/music/jingle bells.mp3',
+        size: 1_000_000,
+        duration: 105.6,
+        video: null,
+        added: '2026-12-10T09:00:00Z',
+      },
+      {
+        id: clipId,
+        name: 'unmatched-clip.mp4',
+        kind: 'video',
+        path: '/video/unmatched-clip.mp4',
+        size: 1_000_000,
+        duration: 30,
+        video: { codec: 'h264', field_order: null, height: 1080, rate: '30', width: 1920 },
+        added: '2026-12-10T09:00:00Z',
+      },
+    )
+    mock.projects[0]!.sourceIds = [audioId, clipId]
+
+    const { user } = openApp('/projects/1?tab=timeline')
+    await screen.findByRole('region', { name: 'Add from a tape' })
+    await user.click(screen.getByRole('button', { name: 'Add all sources' }))
+    await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
+    await user.click(await screen.findByRole('button', { name: 'Align to jingle bells.mp3' }))
+    expect(await screen.findByText('No confident match to jingle bells.mp3')).toBeInTheDocument()
+    // No-op alignment does not save a spurious revision.
+    expect(mock.timelines[1]?.length).toBe(1)
   })
 
   it('says there are no stems yet for a tape that has not been split', async () => {

@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**Timeline audio alignment (`POST /api/projects/{id}/timeline/align`) (branch `timeline-audio-align`).** Jonathan: align stacked video clips on a timeline to a master audio track, extending the timeline to preserve pre-roll before the song.
+- `pyproject.toml`, `uv.lock`: added `numpy>=2.0` for local FFT audio alignment.
+- `src/app/align.py` **new**: aligns each clip independently to the reference track via bandpassed GCC-PHAT (waveform, ±1–5 ms), 12-bin Chroma CENS (`sqrt(overlap)`-weighted melody/chord fallback), and transcript word-bigram fallback; shifts all shots and free filters right when clips have pre-roll so the earliest starts at `0:00`, saving one immutable timeline revision.
+- `src/app/server/app.py`, `web/src/screens/TimelinePanel.tsx`, `web/src/api.ts`, `web/src/mocks/handlers.ts`: added `POST /api/projects/{id}/timeline/align`, **Align to `<audio>`** button in the Timeline toolbar when an audio track is present, and per-clip offset/method/confidence summary; `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `tests/unit/test_align.py` **new**, `web/tests/integration/TimelinePanel.test.tsx`.
+
 **Multi-lane timeline, audio sources, and "Add all sources" (branch `timeline-multilane-audio`).** Jonathan: add a way to put all video clips and an audio track from a project onto the timeline stacked on lanes ready for alignment.
 - `src/app/timeline_doc.py`: added optional `lane: int` and `domain: "video" | "audio"` on shots, per-`(domain, lane)` overlap checking in `check()`, `how="source"`, and `lane` support on `add()` and `move()`.
 - `src/app/timelines.py`, `src/app/timeline_render.py`, `src/app/server/app.py`: added `kind="source"` on `POST /api/projects/{id}/timeline/add` (works for audio-only and video sources without scenes), `POST /api/projects/{id}/timeline/add-all` (`stack: true` stacks each video and audio source onto its own lane at `0:00`), and lane-0 video filtering in single-lane `timeline_render.plan`; `web/openapi.json` and `web/src/api.generated.ts` regenerated.

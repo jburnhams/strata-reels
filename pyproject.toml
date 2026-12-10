@@ -9,6 +9,7 @@ description = "An AI-guided video editor: it works out what is in the footage an
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "numpy>=2.0",
     # The shared server code (settings, web serving, CLI commands, contracts, the database, the test plugin and the gate).
     # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg.
     # While 0.x a minor release may break, so cap below the next minor; dependabot moves the lock inside the range.

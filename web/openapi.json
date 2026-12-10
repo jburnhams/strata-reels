@@ -1,6 +1,107 @@
 {
  "components": {
   "schemas": {
+   "AlignTimelineOut": {
+    "description": "The updated timeline after aligning clips to a reference track, plus per-clip alignment details.",
+    "properties": {
+     "alignments": {
+      "items": {
+       "$ref": "#/components/schemas/AlignmentOut"
+      },
+      "title": "Alignments",
+      "type": "array"
+     },
+     "reference_shot_id": {
+      "title": "Reference Shot Id",
+      "type": "string"
+     },
+     "reference_source_name": {
+      "title": "Reference Source Name",
+      "type": "string"
+     },
+     "shift_s": {
+      "description": "seconds the whole timeline was shifted right to preserve pre-roll",
+      "title": "Shift S",
+      "type": "number"
+     },
+     "timeline": {
+      "$ref": "#/components/schemas/TimelineOut"
+     }
+    },
+    "required": [
+     "timeline",
+     "reference_shot_id",
+     "reference_source_name",
+     "shift_s",
+     "alignments"
+    ],
+    "title": "AlignTimelineOut",
+    "type": "object"
+   },
+   "AlignmentOut": {
+    "description": "How one shot on the timeline was aligned to the reference track.",
+    "properties": {
+     "applied": {
+      "title": "Applied",
+      "type": "boolean"
+     },
+     "confidence": {
+      "description": "signal strength (SNR for gcc-phat, z-score for chroma, matches for transcript)",
+      "title": "Confidence",
+      "type": "number"
+     },
+     "detail": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Detail"
+     },
+     "method": {
+      "enum": [
+       "gcc-phat",
+       "chroma",
+       "transcript",
+       "unchanged"
+      ],
+      "title": "Method",
+      "type": "string"
+     },
+     "offset_s": {
+      "description": "seconds the clip starts relative to the reference track (negative = pre-roll)",
+      "title": "Offset S",
+      "type": "number"
+     },
+     "shot_id": {
+      "title": "Shot Id",
+      "type": "string"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     },
+     "source_name": {
+      "title": "Source Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "shot_id",
+     "source_id",
+     "source_name",
+     "offset_s",
+     "method",
+     "confidence",
+     "applied",
+     "detail"
+    ],
+    "title": "AlignmentOut",
+    "type": "object"
+   },
    "Analysis": {
     "description": "Which of the source's results exist, for the page's finding and its waiting words.",
     "properties": {
@@ -5631,6 +5732,31 @@
     "title": "TimelineAddIn",
     "type": "object"
    },
+   "TimelineAlignIn": {
+    "description": "Align every other shot on the timeline to a chosen reference shot (usually an audio track).",
+    "properties": {
+     "base": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base"
+     },
+     "reference_shot_id": {
+      "title": "Reference Shot Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "reference_shot_id"
+    ],
+    "title": "TimelineAlignIn",
+    "type": "object"
+   },
    "TimelineEditIn": {
     "description": "One edit of the timeline, saved as its own revision. Which fields are read depends on `op`.",
     "properties": {
@@ -8374,6 +8500,55 @@
      }
     },
     "summary": "Post Timeline Add All"
+   }
+  },
+  "/api/projects/{project_id}/timeline/align": {
+   "post": {
+    "operationId": "post_timeline_align_api_projects__project_id__timeline_align_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TimelineAlignIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AlignTimelineOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Timeline Align"
    }
   },
   "/api/projects/{project_id}/timeline/edit": {
