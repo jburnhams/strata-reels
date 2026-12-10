@@ -4603,6 +4603,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string | null;
+                refresh?: boolean;
             };
             header?: never;
             path?: never;
@@ -6316,7 +6317,9 @@ export interface operations {
     };
     get_cast_reference_packs_api_sources__source_id__cast_reference_packs_get: {
         parameters: {
-            query?: never;
+            query?: {
+                refresh?: boolean;
+            };
             header?: never;
             path: {
                 source_id: number;
@@ -6641,7 +6644,9 @@ export interface operations {
     };
     get_people_api_sources__source_id__people_get: {
         parameters: {
-            query?: never;
+            query?: {
+                refresh?: boolean;
+            };
             header?: never;
             path: {
                 source_id: number;

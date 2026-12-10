@@ -7024,6 +7024,16 @@
        ],
        "title": "Q"
       }
+     },
+     {
+      "in": "query",
+      "name": "refresh",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Refresh",
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -9553,6 +9563,16 @@
        "title": "Source Id",
        "type": "integer"
       }
+     },
+     {
+      "in": "query",
+      "name": "refresh",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Refresh",
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -10019,6 +10039,16 @@
       "schema": {
        "title": "Source Id",
        "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "refresh",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Refresh",
+       "type": "boolean"
       }
      }
     ],

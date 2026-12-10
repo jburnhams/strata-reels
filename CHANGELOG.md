@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-10
+
+**Precompute and durably cache People tab views (branch `people-precompute-cache`).** Jonathan: the people tab is slow to load, improve by precomputing.
+- `src/app/people.py`: persisted `people-view` and settled `cast-packs-view` snapshots as durable `Result` rows (keyed on face store, answers/skips, capture-date overrides, and cast), parallelized `name_of` lookups, cached `known` identities in memory with in-memory `q` filtering and invalidation on naming, read durable `people-view` snapshots in `project_people`, and added `precompute` / `warm_all` / `invalidate_cast_packs`.
+- `src/app/jobs.py`: precompute People tab views at the end of `store_faces` and `cast`.
+- `src/app/server/app.py`: wired `GET /api/people` to `people.known`, added optional `refresh` query flag on `/api/sources/{id}/people`, `/api/sources/{id}/cast-reference-packs`, and `/api/people`, invalidated `cast-packs-view` on slot regeneration, and started a background startup warmer (`people.warm_all`) when the server boots; `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `tests/unit/test_people.py`: added unit tests for durable `people-view` precomputation, `known` caching/invalidation, and settled vs running `cast-packs-view` caching.
+
 ## 2026-12-09
 
 **People tab: view and re-answer skipped groups, and combined person combobox (branch `people-skipped-and-combobox`).** Jonathan: on the people page, add a way to see and re-answer skipped people, and combine "Someone else: their name" and "Or someone named before" into one combobox whose button is "Add to" when a known person is selected or "Create person" when typing a new name.

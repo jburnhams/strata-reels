@@ -437,3 +437,114 @@ def test_skipped_groups_can_be_listed_and_reanswered(engine, tmp_path, tape_face
         cleared = people.people_of(s, one, done=False)
         assert cleared.skipped == 0
         assert cleared.skipped_groups == []
+
+
+def test_precompute_persists_people_view_and_serves_without_face_store_calls(engine, tmp_path, tape_faces, monkeypatch):
+    src = added(engine, tmp_path)
+    with Session(engine) as s:
+        tracked(s, src)
+        people.answer(s, src, ["1", "2"], "name", author="person", name="Ann")
+        monkeypatch.setattr(people, "list_identity_packs", lambda _pid: [])
+        row = people.precompute(s, src)
+        assert row is not None
+        assert row.kind == people.VIEW_KIND
+
+        # Simulate a server restart: RAM caches are empty, durable SQLite snapshot remains.
+        people._kept.clear()  # pyright: ignore[reportPrivateUsage]
+        people._seen_views.clear()  # pyright: ignore[reportPrivateUsage]
+        people._forgotten_views.clear()  # pyright: ignore[reportPrivateUsage]
+
+        calls: list[str] = []
+        real_images = fs.images
+        real_group = fs.group_tracks
+        monkeypatch.setattr(fs, "images", lambda *a, **k: (calls.append("images"), real_images(*a, **k))[1])
+        monkeypatch.setattr(fs, "group_tracks", lambda *a, **k: (calls.append("group"), real_group(*a, **k))[1])
+
+        got = people.people_of(s, src, done=True)
+        assert got.done is True
+        assert [p.name for p in got.people] == ["Ann"]
+        assert got.named == 2
+        assert calls == []
+
+        proj = people.project_people(s, [src])
+        assert [p.name for p in proj.people] == ["Ann"]
+        assert calls == []
+
+        refreshed = people.people_of(s, src, done=False, refresh=True)
+        assert refreshed.done is False
+        assert "images" in calls
+
+
+def test_known_identities_cached_filtered_and_invalidated_on_name(engine, tmp_path, tape_faces, monkeypatch):
+    src = added(engine, tmp_path)
+    fs.create_identity(name="Ann", app="strata-reels")
+    calls: list[str | None] = []
+    real_identities = fs.identities
+    monkeypatch.setattr(fs, "identities", lambda *a, **k: (calls.append(k.get("q")), real_identities(*a, **k))[1])
+    with Session(engine) as s:
+        tracked(s, src)
+        first = people.known(s)
+        assert [p.name for p in first] == ["Ann"]
+        assert len(calls) == 1
+
+        filtered = people.known(s, q="an")
+        assert [p.name for p in filtered] == ["Ann"]
+        assert people.known(s, q="zzz") == []
+        assert len(calls) == 1  # filtered in memory, no extra strata-models call
+
+        people.answer(s, src, ["1"], "name", author="person", name="Bea")
+        after = people.known(s)
+        assert sorted(p.name or "" for p in after) == ["Ann", "Bea"]
+        assert len(calls) == 2
+
+
+def test_cast_reference_packs_caches_settled_skips_running_and_invalidates(engine, tmp_path, tape_faces, monkeypatch):
+    src = added(engine, tmp_path)
+    with Session(engine) as s:
+        tracked(s, src)
+        people.answer(s, src, ["1", "2"], "name", author="person", name="Ann")
+        ann_id = people.people_of(s, src, done=False).people[0].id
+
+        slot_status = ["running"]
+        pack_calls: list[int] = []
+
+        def fake_packs(pid: int) -> list[people.ReferencePack]:
+            pack_calls.append(pid)
+            return [
+                people.ReferencePack(
+                    id="pack-1",
+                    identity_id=pid,
+                    target_age=30.0,
+                    slots=[people.ReferencePackSlot(pose="front", status=slot_status[0])],
+                )
+            ]
+
+        monkeypatch.setattr(people, "list_identity_packs", fake_packs)
+        monkeypatch.setattr(people, "_estimate_dob", lambda _db, _who: "1970-01-01")
+
+        # While running=True, every call fetches live so polling sees progress.
+        r1 = people.cast_reference_packs(s, src)
+        assert r1.running is True
+        r2 = people.cast_reference_packs(s, src)
+        assert r2.running is True
+        assert len(pack_calls) == 2
+
+        # Once settled (running=False), the answer is persisted and reused even across restarts.
+        slot_status[0] = "ready"
+        r3 = people.cast_reference_packs(s, src)
+        assert r3.running is False
+        assert len(pack_calls) == 3
+
+        people._kept.clear()  # pyright: ignore[reportPrivateUsage]
+        people._seen_views.clear()  # pyright: ignore[reportPrivateUsage]
+        people._forgotten_views.clear()  # pyright: ignore[reportPrivateUsage]
+        r4 = people.cast_reference_packs(s, src)
+        assert r4.running is False
+        assert r4.people[0].packs[0].id == "pack-1"
+        assert len(pack_calls) == 3  # served from SQLite cast-packs-view
+
+        # Explicit invalidation (e.g. after slot regeneration) forces a live fetch.
+        people.invalidate_cast_packs(s, identity_id=ann_id)
+        r5 = people.cast_reference_packs(s, src)
+        assert r5.running is False
+        assert len(pack_calls) == 4

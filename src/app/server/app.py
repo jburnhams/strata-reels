@@ -119,7 +119,8 @@ types are generated from it."""
 
 import contextlib
 import os
-from collections.abc import AsyncGenerator, Sequence
+import threading
+from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Request, Response
@@ -129,7 +130,6 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from strata_python import web
 from strata_python.client import ServiceClient
-from strata_python.clients import faces as face_store
 from strata_python.clients import models
 from strata_python.db.web import DbSession, add_database
 from strata_python.tasks.web import add_jobs
@@ -450,7 +450,11 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     # Opened and migrated on the first request that needs it, so a server nobody records on makes no database.
     records = add_database(app, db.PROJECT, default=db.default_url)
     if run_jobs != "off":
-        _run_jobs(app, jobs.Runner(records, isolate=run_jobs == "processes"))
+        _run_jobs(
+            app,
+            jobs.Runner(records, isolate=run_jobs == "processes"),
+            warm=(lambda: people.warm_all(records.engine())) if run_jobs == "processes" else None,
+        )
 
     # Annotated with its model, so the schema names the page's fields (`StrataReelsSystemInfo`) and the web app's
     # type is generated, not written beside it.
@@ -800,9 +804,9 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         )
 
     @app.get("/api/sources/{source_id}/people")
-    def get_people(source_id: int, s: DbSession) -> people.People:
+    def get_people(source_id: int, s: DbSession, refresh: bool = False) -> people.People:
         source = one(s, source_id)
-        return people.people_of(s, source, done=named(source))
+        return people.people_of(s, source, done=named(source), refresh=refresh)
 
     @app.post("/api/sources/{source_id}/people")
     def post_people(source_id: int, b: AnswerIn, s: DbSession) -> people.People:
@@ -839,8 +843,8 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         return people.cast_ages(s, one(s, source_id))
 
     @app.get("/api/sources/{source_id}/cast-reference-packs")
-    def get_cast_reference_packs(source_id: int, s: DbSession) -> people.CastReferencePacks:
-        return people.cast_reference_packs(s, one(s, source_id))
+    def get_cast_reference_packs(source_id: int, s: DbSession, refresh: bool = False) -> people.CastReferencePacks:
+        return people.cast_reference_packs(s, one(s, source_id), refresh=refresh)
 
     @app.post("/api/sources/{source_id}/cast-reference-packs")
     def post_cast_reference_packs(source_id: int, b: GeneratePackIn, s: DbSession) -> people.CastReferencePacks:
@@ -849,8 +853,12 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         )
 
     @app.post("/api/people/{identity_id}/reference-packs/{pack_id}/regenerate")
-    def post_regenerate_pack_slot(identity_id: int, pack_id: str, b: RegenerateSlotIn) -> people.ReferencePack:
-        return people.regenerate_reference_pack_slot(identity_id, pack_id, pose=b.pose)
+    def post_regenerate_pack_slot(
+        identity_id: int, pack_id: str, b: RegenerateSlotIn, s: DbSession
+    ) -> people.ReferencePack:
+        pack = people.regenerate_reference_pack_slot(identity_id, pack_id, pose=b.pose)
+        people.invalidate_cast_packs(s, identity_id=identity_id)
+        return pack
 
     @app.get("/api/people/{identity_id}/reference-packs/{pack_id}/images/{pose}")
     def get_pack_image(identity_id: int, pack_id: str, pose: str, variant: str = "portrait") -> Response:
@@ -861,10 +869,8 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     web.add_files(app, people.links(), fill=people.fill_crop)
 
     @app.get("/api/people")
-    def get_known(q: str | None = None) -> list[Known]:
-        return [
-            Known(id=p.id, name=p.name, faces=p.faces) for p in face_store.identities(app=people.APP, q=q, limit=200)
-        ]
+    def get_known(s: DbSession, q: str | None = None, refresh: bool = False) -> list[Known]:
+        return [Known(id=p.id, name=p.name, faces=p.faces) for p in people.known(s, q=q, refresh=refresh)]
 
     def speakers_of(s: Session, source: sources.Source, reveal: bool) -> speakers.Speakers:
         q = jobs.queue(records.engine())
@@ -1188,7 +1194,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     return app
 
 
-def _run_jobs(app: FastAPI, runner: jobs.Runner) -> None:
+def _run_jobs(app: FastAPI, runner: jobs.Runner, *, warm: Callable[[], None] | None = None) -> None:
     """Start the runner with the server and stop it before the database is closed (add_database's lifespan is inside
     this one)."""
     inner = app.router.lifespan_context
@@ -1197,6 +1203,8 @@ def _run_jobs(app: FastAPI, runner: jobs.Runner) -> None:
     async def lifespan(a: Any) -> AsyncGenerator[Any]:
         async with inner(a) as state:
             runner.start()
+            if warm is not None:
+                threading.Thread(target=warm, name="people-warm", daemon=True).start()
             try:
                 yield state
             finally:

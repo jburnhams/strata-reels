@@ -30,6 +30,7 @@ import concurrent.futures
 import dataclasses
 import datetime
 import json
+import logging
 import os
 import threading
 import time
@@ -41,6 +42,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import Field
+from sqlalchemy import select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from strata_python import mediatime
 from strata_python.clients import faces as fs
@@ -52,6 +55,8 @@ from app import dates, derived, overrides, results, scenes, settings, shots
 from app.dates import EffectiveDate
 from app.models import Override, Result, Source
 
+log = logging.getLogger(__name__)
+
 ROLE = "face-tracks"
 APP = shots.APP
 TAG = APP  # every picture's app tag, made opt-in: other apps search these faces only when they name it
@@ -59,6 +64,12 @@ ASK: dict[str, Any] = {"stills": 3}  # fps and tracker are the role's (eval face
 MAX_SIDE = 1600  # face-tracks decodes stills at most this many pixels across (its default)
 STORE = results.Provenance(role="face-store")
 FOLDER = results.Provenance(role=ROLE)
+VIEW_KIND = "people-view"
+VIEW_PROVENANCE = results.Provenance(role=VIEW_KIND)
+VIEW_VERSION = 1
+PACKS_VIEW_KIND = "cast-packs-view"
+PACKS_VIEW_PROVENANCE = results.Provenance(role=PACKS_VIEW_KIND)
+PACKS_VIEW_VERSION = 1
 SKIP, SAID, CAPTURE_DATE = "face-skip", "face-said", "capture-date"
 VERSION = 1  # raise when `cast_of` changes what it gives for the same inputs
 
@@ -361,11 +372,27 @@ _kept: dict[tuple[str, str, object], tuple[float, Any]] = {}
 _kept_locks: dict[tuple[str, str, object], threading.Lock] = {}
 _kept_meta_lock = threading.Lock()
 _cast_ref_gen: dict[str, int] = {}
+_seen_views: dict[str, set[int]] = {}
+_forgotten_views: dict[str, set[int]] = {}
+
+
+def _db_url(db: Session) -> str:
+    return str(db.get_bind().engine.url)
+
+
+def _remember_view(url: str, result_id: int) -> None:
+    with _kept_meta_lock:
+        _seen_views.setdefault(url, set()).add(result_id)
+
+
+def _is_forgotten_view(url: str, result_id: int) -> bool:
+    with _kept_meta_lock:
+        return result_id in _forgotten_views.get(url, ())
 
 
 def _reuse(db: Session, what: str, key: object, make: Callable[[], Any]) -> Any:
     k = (
-        str(db.get_bind().engine.url),
+        _db_url(db),
         what,
         key,
     )  # the database too: tests (and a CLI beside the server) use their own
@@ -385,6 +412,10 @@ def _reuse(db: Session, what: str, key: object, make: Callable[[], Any]) -> Any:
 
 def forget() -> None:
     """Drop everything kept: the next read asks the face store again."""
+    with _kept_meta_lock:
+        for url, ids in _seen_views.items():
+            _forgotten_views.setdefault(url, set()).update(ids)
+        _seen_views.clear()
     _kept.clear()
     _cast_ref_gen.clear()
 
@@ -393,6 +424,22 @@ def _forget_old() -> None:
     now = time.monotonic()
     for k in [k for k, (at, _) in _kept.items() if now - at >= KEEP_S]:
         _kept.pop(k, None)
+
+
+def known(db: Session, *, q: str | None = None, refresh: bool = False) -> list[fs.Identity]:
+    """People the face store knows for this app, cached in memory so the People tab's combobox does not wait on
+    strata-models every time it mounts. Filtered in memory unless the full list hit the 200-item cap."""
+    _forget_old()
+    url = _db_url(db)
+    if refresh:
+        _kept.pop((url, "known_identities", None), None)
+    items: list[fs.Identity] = _reuse(db, "known_identities", None, lambda: fs.identities(app=APP, limit=200))
+    needle = (q or "").strip().lower()
+    if not needle:
+        return items
+    if len(items) >= 200:
+        return fs.identities(app=APP, q=q, limit=200)
+    return [p for p in items if needle in (p.name or "").lower()]
 
 
 def _identity_of(db: Session, who: int) -> fs.Identity:
@@ -513,7 +560,56 @@ class People(ApiModel):
     done: bool
 
 
-def people_of(db: Session, source: Source, *, done: bool) -> People:
+def _view_params(db: Session, source: Source, kept: Result) -> dict[str, Any]:
+    return {"store": kept.cache_key, "said": said_key(db, source), "version": VIEW_VERSION}
+
+
+def _current_view(db: Session, source: Source, kept: Result) -> Result | None:
+    want = _view_params(db, source, kept)
+    for r in results.current(db, source, VIEW_KIND):
+        if (
+            r.parameters.get("store") == want["store"]
+            and r.parameters.get("said") == want["said"]
+            and r.parameters.get("version") == want["version"]
+        ):
+            return r
+    return None
+
+
+def _save_view(db: Session, source: Source, kept: Result, view: People, *, job_id: int | None = None) -> Result:
+    params = _view_params(db, source, kept)
+    for r in results.current(db, source, VIEW_KIND):
+        if (
+            r.parameters.get("store") == params["store"]
+            and r.parameters.get("said") == params["said"]
+            and r.parameters.get("version") == params["version"]
+        ):
+            params["rev"] = int(r.parameters.get("rev", 0)) + 1
+            break
+    row, _ = results.record(
+        db,
+        source,
+        VIEW_KIND,
+        VIEW_PROVENANCE,
+        inputs=[source.sha256 or ""],
+        parameters=params,
+        payload=view.model_dump(mode="json"),
+        job_id=job_id,
+    )
+    _remember_view(_db_url(db), row.id)
+    return row
+
+
+def _names_of(db: Session, ids: Sequence[int]) -> dict[int, str | None]:
+    if not ids:
+        return {}
+    if len(ids) == 1:
+        return {ids[0]: name_of(db, ids[0])}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(ids))) as pool:
+        return {who: fut.result() for who, fut in [(w, pool.submit(name_of, db, w)) for w in ids]}
+
+
+def people_of(db: Session, source: Source, *, done: bool, refresh: bool = False) -> People:
     """The People tab: groups of the tracks left to decide, and the people named on the tape."""
     kept = current_store(db, source)
     tracked = current_tracks(db, source)
@@ -532,6 +628,18 @@ def people_of(db: Session, source: Source, *, done: bool) -> People:
             done=done,
         )
     _forget_old()
+    url = _db_url(db)
+    if refresh:
+        _kept.pop((url, "said", kept.id), None)
+        for k in [
+            k for k in _kept if k[0] == url and k[1] == "groups" and isinstance(k[2], tuple) and k[2][0] == kept.id
+        ]:
+            _kept.pop(k, None)
+    else:
+        cached = _current_view(db, source, kept)
+        if cached is not None and not _is_forgotten_view(url, cached.id):
+            _remember_view(url, cached.id)
+            return People.model_validate({**cached.payload, "done": done})
     faces: dict[str, list[int]] = kept.payload["faces"]
     said: dict[int, tuple[int | None, str | None]] = _reuse(
         db, "said", kept.id, lambda: decisions(faces, kept.payload["tag"])
@@ -572,13 +680,14 @@ def people_of(db: Session, source: Source, *, done: bool) -> People:
     mine: dict[int, list[str]] = defaultdict(list)
     for k, who in state.person.items():
         mine[who].append(k)
+    names = _names_of(db, list(mine.keys()))
     people: list[Person] = []
     for who, ks in mine.items():
         shown = members(source, [k for k in ks if k in by_id], faces, by_id)[0]
         people.append(
             Person(
                 id=who,
-                name=name_of(db, who),
+                name=names.get(who),
                 tracks=len(ks),
                 seconds=round(sum(by_id[k].end - by_id[k].start for k in ks if k in by_id), 1),
                 face=shown.face,
@@ -611,7 +720,7 @@ def people_of(db: Session, source: Source, *, done: bool) -> People:
         )
     skipped_groups.sort(key=lambda g: (-g.seconds, g.first, g.tracks[0]))
     counts = Counter(state.status.values())
-    return People(
+    view = People(
         waiting=None,
         groups=groups,
         skipped_groups=skipped_groups,
@@ -623,6 +732,8 @@ def people_of(db: Session, source: Source, *, done: bool) -> People:
         hidden=counts["hidden"],
         done=done,
     )
+    _save_view(db, source, kept, view)
+    return view
 
 
 def members(
@@ -675,13 +786,15 @@ class ProjectPeople(ApiModel):
 
 
 def project_people(db: Session, tapes: Sequence[Source]) -> ProjectPeople:
-    """Who is named across `tapes`, merged by the face store's identity. Reads only what each tape has decided (no
-    grouping of the open tracks: that is the tape's own tab, and the slow part of it)."""
-    per: dict[int, list[tuple[Source, list[str], float, Member | None]]] = defaultdict(list)
+    """Who is named across `tapes`, merged by the face store's identity. Uses each tape's precomputed `people-view`
+    snapshot when current; otherwise reads only what each tape has decided (no grouping of open tracks) with a single
+    shared app-image scan."""
+    per: dict[int, list[tuple[Source, int, float, int | None, str | None, str | None]]] = defaultdict(list)
     waiting: list[str] = []
     scan: list[fs.IndexedImage] | None = (
         None  # the app's whole picture list, read once however many tapes miss the cache
     )
+    url = _db_url(db)
 
     def decided(faces: dict[str, list[int]], tag: str) -> dict[int, tuple[int | None, str | None]]:
         nonlocal scan
@@ -696,6 +809,14 @@ def project_people(db: Session, tapes: Sequence[Source]) -> ProjectPeople:
             waiting.append(source.name)
             continue
         _forget_old()
+        cached = _current_view(db, source, kept)
+        if cached is not None and not _is_forgotten_view(url, cached.id):
+            _remember_view(url, cached.id)
+            for p in cached.payload.get("people", ()):
+                per[int(p["id"])].append(
+                    (source, int(p["tracks"]), float(p["seconds"]), p.get("face"), p.get("crop"), p.get("name"))
+                )
+            continue
         faces: dict[str, list[int]] = kept.payload["faces"]
         said: dict[int, tuple[int | None, str | None]] = _reuse(
             db, "said", kept.id, lambda f=faces, k=kept: decided(f, k.payload["tag"])
@@ -708,22 +829,36 @@ def project_people(db: Session, tapes: Sequence[Source]) -> ProjectPeople:
                 mine[who].append(k)
         for who, ks in mine.items():
             shown = members(source, ks, faces, by_id)[0]
-            per[who].append((source, ks, round(sum(by_id[k].end - by_id[k].start for k in ks), 1), shown))
+            per[who].append(
+                (
+                    source,
+                    len(ks),
+                    round(sum(by_id[k].end - by_id[k].start for k in ks), 1),
+                    shown.face,
+                    shown.crop,
+                    None,
+                )
+            )
+    need_names = [who for who, seen in per.items() if all(name is None for _, _, _, _, _, name in seen)]
+    fetched_names = _names_of(db, need_names)
     out: list[ProjectPerson] = []
     for who, seen in per.items():
         seen.sort(key=lambda t: (-t[2], t[0].id))
-        top = seen[0][3]
+        _, _, _, top_face, top_crop, _ = seen[0]
+        resolved_name = next((n for _, _, _, _, _, n in seen if n is not None), None)
+        if resolved_name is None:
+            resolved_name = fetched_names.get(who)
         out.append(
             ProjectPerson(
                 id=who,
-                name=name_of(db, who),
-                tracks=sum(len(ks) for _, ks, _, _ in seen),
-                seconds=round(sum(sec for _, _, sec, _ in seen), 1),
-                face=top.face if top else None,
-                crop=top.crop if top else None,
+                name=resolved_name,
+                tracks=sum(n for _, n, _, _, _, _ in seen),
+                seconds=round(sum(sec for _, _, sec, _, _, _ in seen), 1),
+                face=top_face,
+                crop=top_crop,
                 tapes=[
-                    PersonOnTape(source_id=t.id, source_name=t.name, tracks=len(ks), seconds=sec)
-                    for t, ks, sec, _ in seen
+                    PersonOnTape(source_id=t.id, source_name=t.name, tracks=n, seconds=sec)
+                    for t, n, sec, _, _, _ in seen
                 ],
             )
         )
@@ -777,12 +912,14 @@ def answer(
         who = None
         _told(db, kept, ids, None, "rejected")
     else:
+        url = _db_url(db)
         if person is None:
             if not (name or "").strip():
                 raise ValueError("a new person needs a name")
             made = fs.create_identity(name=(name or "").strip(), app=APP)
             person = made.id
-            _kept[(str(db.get_bind().engine.url), "name", person)] = (time.monotonic(), made.name)
+            _kept[(url, "name", person)] = (time.monotonic(), made.name)
+        _kept.pop((url, "known_identities", None), None)
         batch = fs.assign(ids, person, app=APP, note=source.name)
         who = person
         _told(db, kept, ids, person, "confirmed")
@@ -1472,8 +1609,106 @@ def _target_ages_for(ages: CastAges, pid: int, summary: PersonAgeSummary) -> lis
     return sorted(vals)
 
 
-def cast_reference_packs(db: Session, source: Source) -> CastReferencePacks:
-    """For every named person on this tape, compute needed target ages and fetch matching 5-pose packs from strata-models."""
+def _dates_key(db: Session, source: Source) -> list[int]:
+    kinds = set(dates.LEVEL_KIND.values())
+    return [o.id for o in overrides.active(db, "tape", source.id) if o.kind in kinds]
+
+
+def _packs_view_params(db: Session, source: Source, kept: Result) -> dict[str, Any]:
+    cast_res = current_cast(db, source)
+    return {
+        "store": kept.cache_key,
+        "said": said_key(db, source),
+        "dates": _dates_key(db, source),
+        "cast": None if cast_res is None else cast_res.cache_key,
+        "version": PACKS_VIEW_VERSION,
+    }
+
+
+def _current_packs_view(db: Session, source: Source, kept: Result) -> Result | None:
+    want = _packs_view_params(db, source, kept)
+    for r in results.current(db, source, PACKS_VIEW_KIND):
+        if (
+            r.parameters.get("store") == want["store"]
+            and r.parameters.get("said") == want["said"]
+            and r.parameters.get("dates") == want["dates"]
+            and r.parameters.get("cast") == want["cast"]
+            and r.parameters.get("version") == want["version"]
+        ):
+            return r
+    return None
+
+
+def _save_packs_view(
+    db: Session,
+    source: Source,
+    kept: Result,
+    payload: dict[str, Any],
+    *,
+    job_id: int | None = None,
+) -> Result:
+    params = _packs_view_params(db, source, kept)
+    for r in results.current(db, source, PACKS_VIEW_KIND):
+        if (
+            r.parameters.get("store") == params["store"]
+            and r.parameters.get("said") == params["said"]
+            and r.parameters.get("dates") == params["dates"]
+            and r.parameters.get("cast") == params["cast"]
+            and r.parameters.get("version") == params["version"]
+        ):
+            params["rev"] = int(r.parameters.get("rev", 0)) + 1
+            break
+    row, _ = results.record(
+        db,
+        source,
+        PACKS_VIEW_KIND,
+        PACKS_VIEW_PROVENANCE,
+        inputs=[source.sha256 or ""],
+        parameters=params,
+        payload=payload,
+        job_id=job_id,
+    )
+    _remember_view(_db_url(db), row.id)
+    return row
+
+
+def invalidate_cast_packs(db: Session, *, source: Source | None = None, identity_id: int | None = None) -> None:
+    """Mark cached `cast-packs-view` rows stale so the next read asks strata-models again."""
+    sources_list = [source] if source is not None else list(db.scalars(select(Source).order_by(Source.id)))
+    for src in sources_list:
+        kept = current_store(db, src)
+        if kept is None:
+            continue
+        cur = _current_packs_view(db, src, kept)
+        if cur is None or cur.payload.get("stale"):
+            continue
+        if identity_id is not None and not any(
+            int(p.get("identity_id", -1)) == identity_id for p in cur.payload.get("people", ())
+        ):
+            continue
+        _save_packs_view(db, src, kept, {"stale": True, "people": [], "running": False})
+
+
+def cast_reference_packs(
+    db: Session, source: Source, *, refresh: bool = False, job_id: int | None = None
+) -> CastReferencePacks:
+    """For every named person on this tape, compute needed target ages and fetch matching 5-pose packs from strata-models.
+    Settled (`running=False`) answers are persisted as a `cast-packs-view` result so opening the People tab does not wait
+    on strata-models every time."""
+    kept = current_store(db, source)
+    if kept is None:
+        return CastReferencePacks(people=[], running=False)
+    url = _db_url(db)
+    if not refresh:
+        cached = _current_packs_view(db, source, kept)
+        if (
+            cached is not None
+            and not _is_forgotten_view(url, cached.id)
+            and not cached.payload.get("stale")
+            and not cached.payload.get("running")
+        ):
+            _remember_view(url, cached.id)
+            return CastReferencePacks.model_validate(cached.payload)
     ages = cast_ages(db, source)
     out_people: list[CastPersonPacks] = []
     running = False
@@ -1498,7 +1733,9 @@ def cast_reference_packs(db: Session, source: Source) -> CastReferencePacks:
                 packs=packs,
             )
         )
-    return CastReferencePacks(people=out_people, running=running)
+    result = CastReferencePacks(people=out_people, running=running)
+    _save_packs_view(db, source, kept, result.model_dump(mode="json"), job_id=job_id)
+    return result
 
 
 def generate_cast_reference_packs(
@@ -1512,11 +1749,44 @@ def generate_cast_reference_packs(
     """Queue 5-pose target-age reference packs in strata-models for one person/age, or for all missing cast ages."""
     if identity_id is not None and target_age is not None:
         create_identity_pack(identity_id, target_age=target_age, gender=gender)
-        return cast_reference_packs(db, source)
-    current = cast_reference_packs(db, source)
+        return cast_reference_packs(db, source, refresh=True)
+    current = cast_reference_packs(db, source, refresh=True)
     for person in current.people:
         if identity_id is not None and person.identity_id != identity_id:
             continue
         for age in person.missing_ages:
             create_identity_pack(person.identity_id, target_age=float(age), gender=gender)
-    return cast_reference_packs(db, source)
+    return cast_reference_packs(db, source, refresh=True)
+
+
+def precompute(db: Session, source: Source, *, job_id: int | None = None) -> Result | None:
+    """Precompute and persist the People tab's views (`people-view`, `cast-packs-view`) and warm known identities so
+    opening the People tab does not wait on strata-models."""
+    kept = current_store(db, source)
+    tracked = current_tracks(db, source)
+    if kept is None or tracked is None:
+        return None
+    people_of(db, source, done=False)
+    try:
+        cast_reference_packs(db, source, job_id=job_id)
+    except Exception:
+        log.warning("precompute cast_reference_packs failed for source %s", source.id, exc_info=True)
+    try:
+        known(db)
+    except Exception:
+        log.warning("precompute known identities failed", exc_info=True)
+    return _current_view(db, source, kept)
+
+
+def warm_all(engine: Engine) -> None:
+    """Background startup warmer: warm known identities and precompute any tape missing a current People view."""
+    with Session(engine) as s:
+        try:
+            known(s)
+        except Exception:
+            log.warning("startup warm of known identities failed", exc_info=True)
+        for src in list(s.scalars(select(Source).order_by(Source.id))):
+            try:
+                precompute(s, src)
+            except Exception:
+                log.warning("startup precompute failed for source %s", src.id, exc_info=True)
