@@ -1,6 +1,8 @@
 """Unit-suite only: the hypothesis profile and ffmpeg's stand-in for derived assets (the shared fixtures are in
 tests/conftest.py and the strata-python plugin)."""
 
+from __future__ import annotations
+
 import array
 import os
 from fractions import Fraction
