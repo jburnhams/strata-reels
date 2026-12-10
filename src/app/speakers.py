@@ -79,7 +79,7 @@ def diarize(db: Session, source: Source, *, model: str | None = None, job_id: in
             return found, False
     if model is not None:  # a named model's settings are not known ahead: the stored answer stands until asked again
         found = next(iter(results.current(db, source, kind)), None)
-        if found is not None and os.path.isdir(derived.path_of(found)):
+        if found is not None and src_sha in (found.inputs or ()) and os.path.isdir(derived.path_of(found)):
             return found, False
     ask = {"path": os.path.abspath(src_path), **ASK}
     results.release(db)
@@ -123,10 +123,16 @@ def diarize(db: Session, source: Source, *, model: str | None = None, job_id: in
 def answers(db: Session, source: Source) -> list[Result]:
     """Every model's current answer about the source, one per model (the pipeline's first when two are the same
     model's), in a fixed blind order."""
+    expected_sha: str | None = None
+    if source.sha256 is not None:
+        try:
+            _, expected_sha, _ = derived.media_info(db, source)
+        except ValueError:
+            expected_sha = None
     found: dict[str, Result] = {}
     for kind in (KIND, *(kind_of(m) for m in MODELS)):
         for r in results.current(db, source, kind):
-            if r.span_start is None:
+            if r.span_start is None and (expected_sha is None or expected_sha in (r.inputs or ())):
                 found.setdefault(r.model or kind, r)
     return sorted(found.values(), key=lambda r: _blind_rank(source, r.model or r.kind))
 

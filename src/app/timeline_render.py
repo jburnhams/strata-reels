@@ -618,6 +618,7 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
             stem_labels[path] = f"stem:{src.id}:{name}"
         if audio and clip_off:
             cut_path = derived.media_info(db, src)[0]
+            stem_labels[cut_path] = f"source:{src.id}"
             span = mediatime.Span.of(it.start, it.end)
         else:
             cut_path = src.path

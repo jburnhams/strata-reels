@@ -107,6 +107,10 @@ def test_split_video_creates_second_source_updates_projects_and_reanalyses(
     assert all(j.state == "done" for j in ran)
     assert sorted(clip_calls) == sorted([(v1_id, 0.0, 1200.5), (second["id"], 1200.5, None)])
 
+    # Browser asset lookup (proxy/peaks/thumbnails) resolves the derived-clip hash for both split parts.
+    assert client.get(f"/api/sources/{v1_id}/proxy").status_code == 200
+    assert client.get(f"/api/sources/{second['id']}/proxy").status_code == 200
+
     # Direct clip download from the second source shifts the span by +clip_start on the untouched master file.
     with Session(engine) as s:
         s2 = s.get(Source, second["id"])

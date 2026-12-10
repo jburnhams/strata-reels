@@ -491,11 +491,15 @@ def checked(st: DbStore, source: Source | int) -> bool:
 
 def advance_tape(job: Job) -> dict[str, Any]:
     """The `workflow:tape` job: advance one tape as far as it goes. Raises the first stage's error after the stages
-    that do not need it have run, so the queue retries it and the next attempt starts there."""
+    that do not need it have run, so the queue retries it and the next attempt starts there. If the tape's inputs
+    change mid-run (e.g. a split or mark while a stage was running), re-advances once with the fresh inputs."""
     subject: str = job.options["subject"]  # not str(): a job without one is a bug, failed at once
-    inputs = inputs_of(subject)
     tape = Tape(source_id_of(subject), job.id)
-    return TAPE.advance(store(), subject, inputs, tape, stopping=lambda: job.stopping).as_json()
+    while True:
+        inputs = inputs_of(subject)
+        result = TAPE.advance(store(), subject, inputs, tape, stopping=lambda: job.stopping).as_json()
+        if job.stopping or inputs_of(subject) == inputs:
+            return result
 
 
 def render_reel(job: Job) -> dict[str, Any]:

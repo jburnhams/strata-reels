@@ -59,7 +59,7 @@ import { addAllTo, addTo, editTo, stateOf, stepsOf, type TimelineSteps, timeline
 
 /** What the mock server holds. Writes change it, so a test can add a source and see it listed. */
 export const mock = {
-  sources: [...initialSources] as Source[],
+  sources: structuredClone(initialSources) as Source[],
   /** The projects, each with the ids of its sources in order; the Library holds what the fixtures hold. */
   projects: initialProjects(),
   jobs: structuredClone(jobsPage.items),
@@ -115,7 +115,7 @@ const mockMotion = new Map<number, Record<string, unknown>>()
 /** Back to the healthy state: call between tests and stories. */
 export function resetMock() {
   mockMotion.clear()
-  mock.sources = [...initialSources]
+  mock.sources = structuredClone(initialSources)
   mock.projects = initialProjects()
   mock.jobs = structuredClone(jobsPage.items)
   mock.runs = {}

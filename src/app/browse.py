@@ -230,7 +230,11 @@ def _asset(db: Session, source: Source, kind: str) -> Result | None:
     """The current derived asset of `kind`, or None when it is not made or its file has gone."""
     if source.sha256 is None:
         return None
-    found = results.find(db, derived.key_for(source, kind))
+    try:
+        _, src_sha, _ = derived.media_info(db, source)
+    except ValueError:
+        return None
+    found = results.find(db, derived.key_for(source, kind, content_sha=src_sha))
     return found if found is not None and os.path.exists(derived.path_of(found)) else None
 
 

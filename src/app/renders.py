@@ -314,6 +314,8 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
                 stem_labels[st["path"]] = f"stem:{src.id}:{st['name']}"
             audio_stems = tuple(audio_stem_cls(st["path"], gain_db=st["gain_db"], mute=st["mute"]) for st in resolved)
             cut_path = derived.media_info(db, src)[0] if clip_off else src.path
+            if cut_path != src.path:
+                stem_labels[cut_path] = f"source:{src.id}"
             for a, b, g in pieces:
                 cuts.append(
                     render.Cut(

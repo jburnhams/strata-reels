@@ -26,6 +26,7 @@ from sqlalchemy import (
     MetaData,
     String,
     Text,
+    text,
     true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, MappedAsDataclass, mapped_column
@@ -46,6 +47,15 @@ def _now() -> datetime.datetime:
 
 class Source(Base):
     __tablename__ = "sources"
+    __table_args__ = (
+        Index(
+            "uq_sources_whole_fingerprint",
+            "fingerprint",
+            unique=True,
+            sqlite_where=text("clip_start IS NULL AND clip_end IS NULL"),
+            postgresql_where=text("clip_start IS NULL AND clip_end IS NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     fingerprint: Mapped[str] = mapped_column(String(80), index=True)

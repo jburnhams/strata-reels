@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from strata_python import files, media
 from strata_python.contracts import ApiModel
 
-from app.models import ProjectSource, Source
+from app.models import Project, ProjectSource, Source
 
 
 class SourceError(ValueError):
@@ -214,6 +214,11 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
     Ends `source` at `at` (`clip_end`) and creates a new `Source` record referencing the same underlying file from `at`
     to the previous end, adding the new source to every project `source` belongs to right after it. Raises `ValueError`
     for non-video sources or an out-of-range split point."""
+    # Lock and reload `source` so concurrent splits on the same video cannot compute overlapping intervals.
+    locked = db.scalars(select(Source).where(Source.id == source.id).with_for_update()).first()
+    if locked is None:
+        raise KeyError(f"there is no source {source.id}")
+    source = locked
     if kind(source) != "video":
         raise ValueError(f"{source.name} is not a video: only videos can be split")
     dur = source.duration
@@ -245,8 +250,13 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
     db.add(second)
     db.flush()
 
-    # Add `second` to every project `source` belongs to, directly after `source`'s position.
-    memberships = list(db.scalars(select(ProjectSource).where(ProjectSource.source_id == source.id)))
+    # Lock affected projects in stable order (same lock as projects.add_source) before shifting positions.
+    pids = sorted(db.scalars(select(ProjectSource.project_id).where(ProjectSource.source_id == source.id)))
+    if pids:
+        list(db.scalars(select(Project).where(Project.id.in_(pids)).order_by(Project.id).with_for_update()))
+    memberships = list(
+        db.scalars(select(ProjectSource).where(ProjectSource.source_id == source.id).order_by(ProjectSource.project_id))
+    )
     for m in memberships:
         later = list(
             db.scalars(

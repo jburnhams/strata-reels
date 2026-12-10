@@ -137,6 +137,8 @@ def make_clip(db: Session, source: Source, *, job_id: int | None = None) -> tupl
     results.release(db)
     made = make_clip_file(source, key)
     if found is not None:
+        found.payload = made.payload
+        db.commit()
         return found, True
     return results.record(
         db,

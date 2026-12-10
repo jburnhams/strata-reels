@@ -410,26 +410,22 @@ function SplitVideo({
   source,
   duration,
   time,
-  projectId,
   onDone,
 }: {
   source: Source
   duration: number
   time: number
-  projectId?: string
   onDone: (res: SplitSource) => void
 }) {
   const [open, setOpen] = useState(false)
   const [atText, setAtText] = useState('')
   const [name, setName] = useState('')
-  const [created, setCreated] = useState<Source | null>(null)
   const action = useAsyncAction(
     async ({ at, nextName }: { at: number; nextName: string }) => {
       const res = await api.post('/api/sources/{source_id}/split', {
         path: { source_id: source.id },
         json: { at, name: nextName.trim() || null },
       })
-      setCreated(res.second)
       setOpen(false)
       onDone(res)
     },
@@ -444,60 +440,53 @@ function SplitVideo({
     const parsed = parseSplitTime(atText)
     void action.run({ at: parsed ?? -1, nextName: name })
   }
-  const secondHref = created ? (projectId ? `/projects/${projectId}/sources/${created.id}` : `/sources/${created.id}`) : ''
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <Popover
-        label={`Split ${source.name}`}
-        open={open}
-        onOpenChange={o => {
-          setOpen(o)
-          if (o) {
-            setAtText(formatSplitTime(time > 0.1 && time < duration - 0.1 ? time : Math.round(duration / 2)))
-            setName('')
-          }
-        }}
-        trigger={
-          <Button size="sm" variant="outline">
-            <Scissors className="size-3.5" aria-hidden="true" />
-            Split video
-          </Button>
+    <Popover
+      label={`Split ${source.name}`}
+      open={open}
+      onOpenChange={o => {
+        setOpen(o)
+        if (o) {
+          setAtText(formatSplitTime(time > 0.1 && time < duration - 0.1 ? time : Math.round(duration / 2)))
+          setName('')
         }
-      >
-        <form onSubmit={onSubmit} noValidate className="grid gap-3">
-          <Field
-            label="Split at"
-            hint="Seconds or MM:SS (defaults to the playhead). Ends this video here and creates a new one for the rest."
-            error={action.fieldErrors.at ?? (action.phase === 'error' ? action.error : undefined)}
-          >
-            <Input value={atText} onChange={e => setAtText(e.target.value)} placeholder="1:23" />
-          </Field>
-          <Field label="Second video name" hint="Optional; defaults to Part 2.">
-            <Input value={name} onChange={e => setName(e.target.value)} placeholder="Part 2" />
-          </Field>
-          <div className="flex justify-end gap-2">
-            <AsyncButton
-              type="submit"
-              size="sm"
-              phase={action.phase}
-              error={action.error}
-              labels={{ idle: 'Split here', pending: 'Splitting…', done: 'Split', error: 'Try again' }}
-            />
-          </div>
-        </form>
-      </Popover>
-      {created && (
-        <p className="type-body-sm text-muted-foreground">
-          Created <TextLink to={secondHref}>{created.name}</TextLink>.
-        </p>
-      )}
-    </div>
+      }}
+      trigger={
+        <Button size="sm" variant="outline">
+          <Scissors className="size-3.5" aria-hidden="true" />
+          Split video
+        </Button>
+      }
+    >
+      <form onSubmit={onSubmit} noValidate className="grid gap-3">
+        <Field
+          label="Split at"
+          hint="Seconds or MM:SS (defaults to the playhead). Ends this video here and creates a new one for the rest."
+          error={action.fieldErrors.at ?? (action.phase === 'error' ? action.error : undefined)}
+        >
+          <Input value={atText} onChange={e => setAtText(e.target.value)} placeholder="1:23" />
+        </Field>
+        <Field label="Second video name" hint="Optional; defaults to Part 2.">
+          <Input value={name} onChange={e => setName(e.target.value)} placeholder="Part 2" />
+        </Field>
+        <div className="flex justify-end gap-2">
+          <AsyncButton
+            type="submit"
+            size="sm"
+            phase={action.phase}
+            error={action.error}
+            labels={{ idle: 'Split here', pending: 'Splitting…', done: 'Split', error: 'Try again' }}
+          />
+        </div>
+      </form>
+    </Popover>
   )
 }
 
 function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
   const { projectId } = useParams()
   const { source, scenes, analysis } = data
+  const [splitCreated, setSplitCreated] = useState<Source | null>(null)
   const player = useRef<MediaElementState | null>(null)
   // A quarter second is finer than any frame strip or transcript word needs, and React skips a render for the same value;
   // the Speakers tab cuts turns at the playhead, so there it is a tenth (the timeline's step).
@@ -594,19 +583,32 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
           </EmptyState>
         )}
         {analysis.peaks && <TapeSound sourceId={source.id} time={time} onSeek={seek} marks={marks} />}
-        {source.kind === 'video' && source.duration != null && source.duration > 0.2 && (
-          <SplitVideo
-            source={source}
-            duration={source.duration}
-            time={time}
-            projectId={projectId}
-            onDone={() => {
-              void queryClient.invalidateQueries({ queryKey: keys.sources })
-              void queryClient.invalidateQueries({ queryKey: keys.projects })
-              void queryClient.invalidateQueries({ queryKey: keys.scenes(source.id) })
-              poll()
-            }}
-          />
+        {((source.kind === 'video' && source.duration != null && source.duration > 0.2) || splitCreated) && (
+          <div className="flex flex-wrap items-center gap-3">
+            {source.kind === 'video' && source.duration != null && source.duration > 0.2 && (
+              <SplitVideo
+                source={source}
+                duration={source.duration}
+                time={time}
+                onDone={res => {
+                  setSplitCreated(res.second)
+                  void queryClient.invalidateQueries({ queryKey: keys.sources })
+                  void queryClient.invalidateQueries({ queryKey: keys.projects })
+                  void queryClient.invalidateQueries({ queryKey: keys.scenes(source.id) })
+                  poll()
+                }}
+              />
+            )}
+            {splitCreated && (
+              <p className="type-body-sm text-muted-foreground">
+                Created{' '}
+                <TextLink to={projectId ? `/projects/${projectId}/sources/${splitCreated.id}` : `/sources/${splitCreated.id}`}>
+                  {splitCreated.name}
+                </TextLink>
+                .
+              </p>
+            )}
+          </div>
         )}
         {contents.length > 0 && (
           <MediaContents

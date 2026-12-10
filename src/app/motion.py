@@ -131,6 +131,10 @@ def measure(
         if stored is not None:
             return stored, False
 
+    if source.duration is not None:
+        if start >= source.duration:
+            raise ValueError(f"start {start:.2f}s is past the end of {source.name} ({source.duration:.2f}s)")
+        seconds = min(seconds, source.duration - start)
     jobs.same_footage(source.path, source.fingerprint)
     path = source.path
     file_start = start + (source.clip_start or 0.0)
