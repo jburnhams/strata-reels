@@ -99,6 +99,22 @@ def test_the_transcript_records_what_made_it_and_is_asked_once(engine, tmp_path,
         assert speech.current(s, src) == r
 
 
+def test_audio_only_source_transcribes_without_vad_filter(engine, tmp_path, tape_models):
+    audio_probe = {**TAPE, "streams": [st for st in TAPE["streams"] if st["codec_type"] == "audio"]}
+    source = hashed(engine, tmp_path, raw=audio_probe)
+    with Session(engine) as s:
+        src = s.get(Source, source.id)
+        assert src is not None
+        assert sources.kind(src) == "audio"
+        r, new = speech.transcribe(s, src)
+        assert new
+        assert r.parameters == speech.AUDIO_PARAMETERS
+        job = tape_models.jobs[0]
+        assert (job["params"]["word_timestamps"], job["params"]["vad_filter"]) == (True, False)
+        assert speech.transcribe(s, src) == (r, False)
+        assert len(tape_models.jobs) == 1
+
+
 def test_the_transcript_needs_the_hash_and_sound(engine, tmp_path):
     with Session(engine) as s:
         f = tmp_path / "t.mkv"

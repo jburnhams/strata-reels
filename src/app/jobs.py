@@ -352,7 +352,7 @@ TAPE = Pipeline(
         step("store_faces", _video_only(_store_faces), needs=("face_tracks",), version=_version(people.TAG), label="Keep the faces"),
         gate("name_people", needs=("store_faces",), auto=_all_named, label="Name the people"),
         step("cast", _video_only(_cast), needs=("name_people", "scenes", "keyframes"), keys=("face_said",), version=people.VERSION, label="Find who is in each scene"),
-        step("transcript", _transcript, needs=("hash",), version=_version(speech.PARAMETERS), label="Write down what is said"),
+        step("transcript", _transcript, needs=("hash",), version=_version(speech.PARAMETERS, speech.AUDIO_PARAMETERS), label="Write down what is said"),
         step("speakers", _speakers, needs=("hash",), version=_version(speakers.PARAMETERS), label="Tell the voices apart"),
         step("describe", _video_only(_describe), needs=("scenes", "transcript", "cast"), version=_version(describe.PRESET, describe.FRAMES, speech.SAID_CHARS), label="Describe the scenes"),
         step("chapters", _video_only(_chapters), needs=("scenes", "describe"), keys=("chapter_marks",), version=_version(chapters.VERSION, chapters.PARAMETERS), label="Group the scenes into chapters"),

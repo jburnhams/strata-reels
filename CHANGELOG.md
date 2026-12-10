@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**Transcribe audio-only sources with `vad_filter=False` (branch `audio-transcript-no-vad`).** Jonathan: fix transcript so it finds lyrics on audio-only sources like `jingle bells.mp3`.
+- `src/app/speech.py`: added `ASK_AUDIO` / `AUDIO_PARAMETERS` (`vad_filter: False`) for audio-only sources (`sources.kind(source) == "audio"`), since Silero VAD strips singing over music while video tapes keep `vad_filter: True`.
+- `src/app/jobs.py`: included `speech.AUDIO_PARAMETERS` in the `transcript` stage version so existing audio-only sources re-run automatically while existing video transcripts remain cached.
+- `tests/unit/test_describe.py`: added `test_audio_only_source_transcribes_without_vad_filter`.
+
 **People precompute cache hardening (branch `people-precompute-hardening`).** Follow-up to PR #86 addressing late CodeRabbit and `strata-agent` review findings.
 - `src/app/jobs.py`: capture `source.id` and `_found(...)` before calling `people.precompute` in `_store_faces` and `_cast` so a rollback inside `precompute` cannot fail an already-committed stage.
 - `src/app/people.py`: refresh stale/missing snapshots in `precompute` (preventing worker `said` cache from persisting pre-answer decisions under a new `said_key`), include current chapter grouping in `_packs_view_params`, guard `_kept` reads/writes/clears under `_kept_meta_lock`, invalidate all tapes sharing an identity immediately after `create_identity_pack`, and guard `cast_reference_packs` saves against concurrent invalidations.
