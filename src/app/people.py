@@ -376,6 +376,7 @@ _max_view_id: dict[str, int] = {}
 _forgotten_upto: dict[str, int] = {}
 _revalidating: set[tuple[str, str, int]] = set()
 _packs_invalidation_gen: dict[str, int] = {}
+_packs_save_lock = threading.Lock()
 
 
 def _db_url(db: Session) -> str:
@@ -492,7 +493,8 @@ def known(db: Session, *, q: str | None = None, refresh: bool = False) -> list[f
     _forget_old()
     url = _db_url(db)
     if refresh:
-        _kept.pop((url, "known_identities", None), None)
+        with _kept_meta_lock:
+            _kept.pop((url, "known_identities", None), None)
     items: list[fs.Identity] = _reuse(db, "known_identities", None, lambda: fs.identities(app=APP, limit=200))
     needle = (q or "").strip().lower()
     if not needle:
@@ -524,7 +526,8 @@ def _estimate_dob(db: Session, who: int) -> str | None:
             return None
         dob = data.get("birth_date")
         if isinstance(dob, str) and dob.strip():
-            _kept.pop((str(db.get_bind().engine.url), "identity", who), None)
+            with _kept_meta_lock:
+                _kept.pop((_db_url(db), "identity", who), None)
             return dob.strip()
         return None
 
@@ -946,15 +949,15 @@ Answer = Literal["name", "not-faces", "skip"]
 
 def _told(db: Session, kept: Result, ids: Sequence[int], who: int | None, status: str) -> None:
     """An answer given here, into the tab's kept decisions (when it has them), so the next read shows it at once."""
-    url = str(db.get_bind().engine.url)
-    hit = _kept.get((url, "said", kept.id))
-    if hit is not None:
-        for f in ids:
-            hit[1][f] = (who, status)
+    url = _db_url(db)
     with _kept_meta_lock:
+        hit = _kept.get((url, "said", kept.id))
+        if hit is not None:
+            for f in ids:
+                hit[1][f] = (who, status)
         _cast_ref_gen[url] = _cast_ref_gen.get(url, 0) + 1
-    for k in [k for k in _kept if k[0] == url and k[1] == "cast_references"]:
-        _kept.pop(k, None)
+        for k in [k for k in list(_kept) if k[0] == url and k[1] == "cast_references"]:
+            _kept.pop(k, None)
 
 
 def answer(
@@ -993,8 +996,10 @@ def answer(
                 raise ValueError("a new person needs a name")
             made = fs.create_identity(name=(name or "").strip(), app=APP)
             person = made.id
-            _kept[(url, "name", person)] = (time.monotonic(), made.name)
-        _kept.pop((url, "known_identities", None), None)
+            with _kept_meta_lock:
+                _kept[(url, "name", person)] = (time.monotonic(), made.name)
+        with _kept_meta_lock:
+            _kept.pop((url, "known_identities", None), None)
         batch = fs.assign(ids, person, app=APP, note=source.name)
         who = person
         _told(db, kept, ids, person, "confirmed")
@@ -1727,24 +1732,35 @@ def _save_packs_view(
     )
 
 
-def invalidate_cast_packs(db: Session, *, source: Source | None = None, identity_id: int | None = None) -> None:
+def invalidate_cast_packs(
+    db: Session,
+    *,
+    source: Source | None = None,
+    identity_id: int | None = None,
+    identity_ids: Iterable[int] | None = None,
+) -> None:
     """Mark cached `cast-packs-view` rows stale so the next read asks strata-models again."""
     url = _db_url(db)
-    with _kept_meta_lock:
+    wanted: set[int] | None = None
+    if identity_ids is not None:
+        wanted = {int(i) for i in identity_ids}
+    elif identity_id is not None:
+        wanted = {int(identity_id)}
+    with _packs_save_lock:
         _packs_invalidation_gen[url] = _packs_invalidation_gen.get(url, 0) + 1
-    sources_list = [source] if source is not None else list(db.scalars(select(Source).order_by(Source.id)))
-    for src in sources_list:
-        kept = current_store(db, src)
-        if kept is None:
-            continue
-        cur = _current_packs_view(db, src, kept)
-        if cur is None or cur.payload.get("stale"):
-            continue
-        if identity_id is not None and not any(
-            int(p.get("identity_id", -1)) == identity_id for p in cur.payload.get("people", ())
-        ):
-            continue
-        _save_packs_view(db, src, kept, {"stale": True, "people": [], "running": False})
+        sources_list = [source] if source is not None else list(db.scalars(select(Source).order_by(Source.id)))
+        for src in sources_list:
+            kept = current_store(db, src)
+            if kept is None:
+                continue
+            cur = _current_packs_view(db, src, kept)
+            if cur is None or cur.payload.get("stale"):
+                continue
+            if wanted is not None and not any(
+                int(p.get("identity_id", -1)) in wanted for p in cur.payload.get("people", ())
+            ):
+                continue
+            _save_packs_view(db, src, kept, {"stale": True, "people": [], "running": False})
 
 
 def cast_reference_packs(
@@ -1757,10 +1773,10 @@ def cast_reference_packs(
     if kept is None:
         return CastReferencePacks(people=[], running=False)
     url = _db_url(db)
-    with _kept_meta_lock:
+    with _packs_save_lock:
         gen_before = _packs_invalidation_gen.get(url, 0)
-    cached = _current_packs_view(db, source, kept)
-    before_id = None if cached is None else cached.id
+        cached = _current_packs_view(db, source, kept)
+        before_id = None if cached is None else cached.id
     if refresh:
         _clear_kept_for_refresh(url, kept.id)
     elif (
@@ -1798,16 +1814,16 @@ def cast_reference_packs(
             )
         )
     result = CastReferencePacks(people=out_people, running=running)
-    if not running:
-        with _kept_meta_lock:
+    with _packs_save_lock:
+        if not running:
             gen_after = _packs_invalidation_gen.get(url, 0)
-        latest = _current_packs_view(db, source, kept)
-        latest_id = None if latest is None else latest.id
-        if gen_after == gen_before and latest_id == before_id:
-            _save_packs_view(db, source, kept, result.model_dump(mode="json"), job_id=job_id)
-    elif cached is not None and not cached.payload.get("stale"):
-        # Clear any previously settled snapshot once without writing on every subsequent running poll.
-        _save_packs_view(db, source, kept, {"stale": True, "people": [], "running": False}, job_id=job_id)
+            latest = _current_packs_view(db, source, kept)
+            latest_id = None if latest is None else latest.id
+            if gen_after == gen_before and latest_id == before_id:
+                _save_packs_view(db, source, kept, result.model_dump(mode="json"), job_id=job_id)
+        elif cached is not None and not cached.payload.get("stale"):
+            # Clear any previously settled snapshot once without writing on every subsequent running poll.
+            _save_packs_view(db, source, kept, {"stale": True, "people": [], "running": False}, job_id=job_id)
     return result
 
 
@@ -1825,12 +1841,17 @@ def generate_cast_reference_packs(
         invalidate_cast_packs(db, identity_id=identity_id)
         return cast_reference_packs(db, source, refresh=True)
     current = cast_reference_packs(db, source, refresh=True)
-    for person in current.people:
-        if identity_id is not None and person.identity_id != identity_id:
-            continue
-        for age in person.missing_ages:
-            create_identity_pack(person.identity_id, target_age=float(age), gender=gender)
-            invalidate_cast_packs(db, identity_id=person.identity_id)
+    touched: set[int] = set()
+    try:
+        for person in current.people:
+            if identity_id is not None and person.identity_id != identity_id:
+                continue
+            for age in person.missing_ages:
+                create_identity_pack(person.identity_id, target_age=float(age), gender=gender)
+                touched.add(person.identity_id)
+    finally:
+        if touched:
+            invalidate_cast_packs(db, identity_ids=touched)
     return cast_reference_packs(db, source, refresh=True)
 
 

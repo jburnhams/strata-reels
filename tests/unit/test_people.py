@@ -5,6 +5,7 @@ the person's decisions and people, and groups tracks by likeness."""
 
 import datetime
 import os
+import threading
 import time
 
 import pytest
@@ -646,20 +647,25 @@ def test_stale_while_revalidate_serves_immediately_and_refreshes_once_in_backgro
         tape_faces.faces.hidden.update(f for ids in kept.payload["faces"].values() for f in ids)
 
         started: list[int] = []
+        entered = threading.Event()
+        release = threading.Event()
         real_images = fs.images
 
         def slow_images(*a, **k):
             started.append(1)
-            time.sleep(0.05)
+            entered.set()
+            release.wait(timeout=5.0)
             return real_images(*a, **k)
 
         monkeypatch.setattr(fs, "images", slow_images)
 
         # Two back-to-back stale reads both return the stale payload immediately and spawn only one background refresh.
         first = people.people_of(s, src, done=False)
+        assert entered.wait(timeout=5.0)
         second = people.people_of(s, src, done=False)
         assert first.open == 2
         assert second.open == 2
+        release.set()
 
         # Wait for the background revalidation thread to record the refreshed snapshot.
         deadline = time.monotonic() + 5.0
@@ -743,3 +749,27 @@ def test_cast_packs_invalidation_during_fetch_and_cross_tape_generate(engine, tm
         before = len(pack_calls)
         people.cast_reference_packs(s, one)
         assert len(pack_calls) == before + 1
+
+        # Recording a new chapters grouping invalidates the cached cast-packs-view.
+        found_shots = shots.current(s, one)
+        assert found_shots is not None
+        sc_res, _ = results.record(
+            s,
+            one,
+            "scenes",
+            results.Provenance(role="scenes"),
+            inputs=[one.sha256 or ""],
+            parameters={"shots": found_shots.cache_key},
+            payload={"scenes": [{"start": "0", "end": "10", "shots": [0]}]},
+        )
+        results.record(
+            s,
+            one,
+            "chapters",
+            results.Provenance(role="chapters"),
+            inputs=[one.sha256 or ""],
+            parameters={"scenes": sc_res.cache_key, "rev": 1},
+            payload={"chapters": [{"start": "0", "scenes": [0]}]},
+        )
+        people.cast_reference_packs(s, one)
+        assert len(pack_calls) == before + 2
