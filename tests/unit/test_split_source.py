@@ -173,6 +173,7 @@ def test_make_clip_file_and_media_info_coverage(engine: Engine, tmp_path, monkey
             f.write(b"mp4bytes")
         return subprocess.CompletedProcess(cmd, 0)
 
+    monkeypatch.setattr(media, "tool", lambda name: name)
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(media, "probe", answer(TAPE))
 

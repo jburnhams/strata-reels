@@ -385,6 +385,16 @@ function TapeSteps({ id, run }: { id: number; run: Job<WorkflowRun> }) {
   )
 }
 
+/** Format seconds as `M:SS` (or `H:MM:SS`) so the pre-filled value round-trips through `parseSplitTime`. */
+function formatSplitTime(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds))
+  const h = Math.floor(whole / 3600)
+  const m = Math.floor((whole % 3600) / 60)
+  const s = whole % 60
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`
+}
+
 /** Parse a split timestamp given as seconds (`45.5`) or `MM:SS(.s)` / `HH:MM:SS(.s)`. */
 export function parseSplitTime(raw: string): number | null {
   const s = raw.trim()
@@ -443,7 +453,7 @@ function SplitVideo({
         onOpenChange={o => {
           setOpen(o)
           if (o) {
-            setAtText(format.duration(time > 0.1 && time < duration - 0.1 ? time : Math.round(duration / 2)))
+            setAtText(formatSplitTime(time > 0.1 && time < duration - 0.1 ? time : Math.round(duration / 2)))
             setName('')
           }
         }}
