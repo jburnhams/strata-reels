@@ -35,6 +35,8 @@ STAGES = [
     "cast",
     "transcript",
     "speakers",
+    "audio_stems",
+    "speaker_stems",
     "describe",
     "chapters",
     "name_chapters",
@@ -125,7 +127,7 @@ def test_a_cleared_stage_runs_again_and_finds_its_result_stored(engine: Engine, 
     (job,) = jobs.work(q)
     assert job.state == "done"
     # the shots and what follows them ran again, each finding the same request stored; the rest were not touched
-    assert made(source) == {"hash": None, "proxy": True, "thumbnails": True, "peaks": True, "transcript": True, "speakers": True} | {
+    assert made(source) == {"hash": None, "proxy": True, "thumbnails": True, "peaks": True, "transcript": True, "speakers": True, "audio_stems": True, "speaker_stems": True} | {
         "shots": False, "keyframes": False, "scenes": False, "colour": False, "faces": False, "describe": 0,
         "chapters": False, "name_chapters": 0, "face_tracks": False, "store_faces": False, "name_people": None,
         "cast": False, "still_colour": None,
@@ -254,7 +256,7 @@ def test_a_tape_added_again_checks_each_step_against_what_is_stored(engine: Engi
     (job,) = jobs.work(q)
     assert job.state == "done"
     assert made(source) == {"hash": None, "proxy": True, "thumbnails": False, "peaks": False, "shots": True} | {
-        "transcript": False, "speakers": False, "keyframes": True, "scenes": True, "colour": True, "faces": True, "describe": 2,
+        "transcript": False, "speakers": False, "audio_stems": False, "speaker_stems": False, "keyframes": True, "scenes": True, "colour": True, "faces": True, "describe": 2,
         "chapters": True, "name_chapters": 2, "face_tracks": True, "store_faces": True, "name_people": None,
         "cast": True, "still_colour": None,
     }  # fmt: skip
@@ -333,7 +335,7 @@ def test_a_sound_runs_only_the_stages_that_read_sound(engine: Engine, tmp_path, 
     (done,) = jobs.work(q)
     assert done.state == "done"
     assert done.result["state"] == "done"  # even the chapters check holds nothing back: there are no chapters
-    reads_sound = {"hash", "peaks", "transcript", "speakers"}
+    reads_sound = {"hash", "peaks", "transcript", "speakers", "audio_stems", "speaker_stems"}
     gates = {"name_people", "check_chapters"}  # approved by their policies, not skipped
     assert skipped(source) == sorted(set(STAGES) - reads_sound - gates)
     assert jobs.checked(jobs.store(), source)
@@ -385,3 +387,31 @@ def test_a_still_replaced_after_it_was_hashed_is_not_graded_as_the_old_one(engin
     assert job.state == "queued"  # an outside failure: tried again later
     assert "photo.png has changed since it was added" in (job.error or "")
     assert [j["role"] for j in tape_models.jobs] == ["colour-estimate"]  # the new bytes never went to strata-models
+
+
+def test_stems_are_created_on_import_and_backfilled_by_adopt(engine: Engine, tmp_path, tape_models):
+    from app import stems
+
+    source = add(engine, tmp_path, b"\x05" * 100_000, "music-video.mkv")
+    q = jobs.queue(engine)
+    jobs.ingest_later(q, source)
+    assert jobs.separating_stems(q, source) is True
+    (done,) = jobs.work(q)
+    assert done.state == "done"
+    assert jobs.separating_stems(q, source) is False
+    assert jobs.extracting_speakers(q, source) is False
+    with Session(engine) as s:
+        src = s.get(Source, source.id)
+        assert src is not None
+        assert stems.current(s, src) is not None
+        assert stems.active_speaker_stems(s, src) is not None
+
+    # Simulating an existing source missing stems: clearing audio_stems makes adopt() backfill both stages.
+    jobs.TAPE.clear(jobs.store(), jobs.subject_of(source), "audio_stems", by="test")
+    queued = jobs.adopt(q)
+    assert queued == [source.id]
+    assert jobs.separating_stems(q, source) is True
+    (backfill,) = jobs.work(q)
+    assert backfill.state == "done"
+    assert made(source)["audio_stems"] is False
+    assert made(source)["speaker_stems"] is False

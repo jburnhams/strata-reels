@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**Automatic audio stems and speaker tracks on import & backfill (branch `auto-stems-pipeline`).** Jonathan: automatically create tracks/stems for all sources with sound on import and backfill any existing sources missing them.
+- `src/app/jobs.py`: added `audio_stems` (`stems.decompose`) and `speaker_stems` (`stems.build_speaker_stems`) stages to the `TAPE` pipeline (and `audio_stems` to `RECHECKED`), so every new import automatically creates stems and per-speaker tracks and `adopt()` backfills all existing sources missing them on startup; `separating_stems` and `extracting_speakers` also report active pipeline runs.
+- `tests/unit/conftest.py`, `tests/unit/test_jobs.py`: added `separate-audio` stand-in to `tape_models` and coverage for automatic stem creation on import and `adopt()` backfill.
+
 **Timeline audio alignment (`POST /api/projects/{id}/timeline/align`) (branch `timeline-audio-align`).** Jonathan: align stacked video clips on a timeline to a master audio track, extending the timeline to preserve pre-roll before the song.
 - `pyproject.toml`, `uv.lock`: added `numpy>=2.0` for local FFT audio alignment.
 - `src/app/align.py` **new**: aligns each clip independently to the reference track via bandpassed GCC-PHAT (waveform, ±1–5 ms), 12-bin Chroma CENS (`sqrt(overlap)`-weighted melody/chord fallback), and transcript word-bigram fallback; shifts all shots and free filters right when clips have pre-roll so the earliest starts at `0:00`, saving one immutable timeline revision.

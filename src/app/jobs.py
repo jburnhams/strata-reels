@@ -38,6 +38,10 @@ Stages (each finds its result stored, and makes nothing, when the same request r
 - `speakers`: who speaks when, from strata-models' `diarize` with one sound file per voice, for a source with sound
   (`speakers`). Nothing reads it yet but the speakers screen; the descriptions will, once a voice is matched to a face.
   The other candidate models are asked only when the person asks to compare them (the `speakers` job, not a stage).
+- `audio_stems`: splits the soundtrack into `speech`, `music`, `sfx`, and `residual` FLAC stems via strata-models'
+  `separate-audio` (`stems.decompose`), for any source with sound.
+- `speaker_stems`: extracts per-speaker FLAC tracks (`speaker:S1`, ...) from the `speech` stem and diarization turns
+  (`stems.build_speaker_stems`), after `audio_stems` and `speakers`.
 - `describe`: a description of each scene, which needs the scenes, the transcript and the cast, so every description
   has its speech and its named people.
 - `chapters`: the scenes grouped by occasion (`chapters.group`, this app's own code over the scenes' pictures and
@@ -301,6 +305,39 @@ def _speakers(ctx: Context) -> dict[str, Any]:
         return _found(ctx, r, new, voices=r.payload["voices"])
 
 
+def _audio_stems(ctx: Context) -> dict[str, Any]:
+    with Session(_records(), expire_on_commit=False) as s:
+        source = _source(s, ctx)
+        if not speech.has_sound(source):
+            return {"result": None, "skipped": "no sound"}
+        _same_footage(source.path, source.fingerprint)
+        r, new = stems.decompose(s, source, job_id=ctx.app.job_id)
+        return _found(ctx, r, new, stems=len(r.payload.get("stems") or {}))
+
+
+def _speaker_stems(ctx: Context) -> dict[str, Any]:
+    with Session(_records(), expire_on_commit=False) as s:
+        source = _source(s, ctx)
+        if not speech.has_sound(source):
+            return {"result": None, "skipped": "no sound"}
+        audio_res = stems.current(s, source)
+        if audio_res is None:
+            return {"result": None, "skipped": "no audio stems"}
+        turns = stems.current_turns(s, source)
+        if not turns:
+            return {"result": None, "skipped": "no speaker turns"}
+        r, new = stems.build_speaker_stems(
+            s, source, stems_result=audio_res, turns=turns, separate_overlaps=True, job_id=ctx.app.job_id
+        )
+        return _found(
+            ctx,
+            r,
+            new,
+            tracks=len(r.payload.get("speaker_tracks") or {}),
+            degraded=bool(r.payload.get("degraded")),
+        )
+
+
 def _describe(ctx: Context) -> dict[str, Any]:
     with Session(_records(), expire_on_commit=False) as s:
         made = describe.describe(s, _source(s, ctx), job_id=ctx.app.job_id)
@@ -354,6 +391,8 @@ TAPE = Pipeline(
         step("cast", _video_only(_cast), needs=("name_people", "scenes", "keyframes"), keys=("face_said",), version=people.VERSION, label="Find who is in each scene"),
         step("transcript", _transcript, needs=("hash",), version=_version(speech.PARAMETERS, speech.AUDIO_PARAMETERS), label="Write down what is said"),
         step("speakers", _speakers, needs=("hash",), version=_version(speakers.PARAMETERS), label="Tell the voices apart"),
+        step("audio_stems", _audio_stems, needs=("hash",), version=_version(stems.PARAMETERS), label="Split the sound into stems"),
+        step("speaker_stems", _speaker_stems, needs=("audio_stems", "speakers"), version=_version(stems.SPEAKER_STEMS_KIND, stems.SAMPLE_RATE), label="Split each voice into a track"),
         step("describe", _video_only(_describe), needs=("scenes", "transcript", "cast"), version=_version(describe.PRESET, describe.FRAMES, speech.SAID_CHARS), label="Describe the scenes"),
         step("chapters", _video_only(_chapters), needs=("scenes", "describe"), keys=("chapter_marks",), version=_version(chapters.VERSION, chapters.PARAMETERS), label="Group the scenes into chapters"),
         step("name_chapters", _video_only(_name_chapters), needs=("chapters",), version=_version(chapters.NAME_PRESET, chapters.NAME_VERSION, chapters.NAMED_SCENES, chapters.SAID_CHARS), label="Name the chapters"),
@@ -376,6 +415,7 @@ RECHECKED = (
     "shots",
     "transcript",
     "speakers",
+    "audio_stems",
     "still_colour",  # a still has no shots to reach it through; added again, it asks whether strata-models' estimator changed
     "cast",
 )  # cast: a person renamed elsewhere
@@ -504,10 +544,27 @@ def separate_stems_later(q: Queue, source: Source | int) -> int:
     return q.enqueue(AUDIO_STEMS, {"source": sid}, domain=f"audio-stems:{sid}", dedupe=True)
 
 
-def separating_stems(q: Queue, source: Source | int) -> bool:
-    """Whether an `audio-stems` job for the tape is queued or running."""
+def _tape_stage_pending(q: Queue, source: Source | int, stage: str, *, include_blocked: bool = False) -> bool:
     sid = source if isinstance(source, int) else source.id
-    return bool(q.page(state=("queued", "running"), kind=AUDIO_STEMS, domain=f"audio-stems:{sid}", limit=1).items)
+    if not q.page(state=("queued", "running"), kind=TAPE.kind, domain=f"tape:source:{sid}", limit=1).items:
+        return False
+    subject = subject_of(sid)
+    try:
+        state = TAPE.status(store(), subject, inputs_of(subject)).states.get(stage)
+    except KeyError:
+        return False
+    active = ("ready", "running", "blocked") if include_blocked else ("ready", "running")
+    return state in active
+
+
+def separating_stems(q: Queue, source: Source | int) -> bool:
+    """Whether an `audio-stems` job or the tape pipeline's `audio_stems` stage is queued or running for the source."""
+    if isinstance(source, Source) and not speech.has_sound(source):
+        return False
+    sid = source if isinstance(source, int) else source.id
+    if q.page(state=("queued", "running"), kind=AUDIO_STEMS, domain=f"audio-stems:{sid}", limit=1).items:
+        return True
+    return _tape_stage_pending(q, sid, "audio_stems", include_blocked=True)
 
 
 SONGS = "songs"
@@ -573,9 +630,11 @@ def extract_speakers_later(q: Queue, source: Source | int, *, separate_overlaps:
 
 
 def extracting_speakers(q: Queue, source: Source | int) -> bool:
-    """Whether a `speaker-stems` job for the tape is queued or running."""
+    """Whether a `speaker-stems` job or the tape pipeline's `speaker_stems` stage is queued or running for the source."""
     sid = source if isinstance(source, int) else source.id
-    return bool(q.page(state=("queued", "running"), kind=SPEAKER_STEMS, domain=f"speaker-stems:{sid}", limit=1).items)
+    if q.page(state=("queued", "running"), kind=SPEAKER_STEMS, domain=f"speaker-stems:{sid}", limit=1).items:
+        return True
+    return _tape_stage_pending(q, sid, "speaker_stems")
 
 
 HANDLERS: dict[str, Handler] = {
