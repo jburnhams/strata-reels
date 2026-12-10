@@ -68,7 +68,7 @@
 //   view's one filled button while the tape waits for it: it says the chapters are right, which the
 //   weights are later fitted on (`./app fit-chapters`). A regroup after it asks again.
 import { useQueryClient } from '@tanstack/react-query'
-import { Download, Play } from 'lucide-react'
+import { Download, Play, Scissors } from 'lucide-react'
 import { type FormEvent, memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import {
@@ -120,6 +120,7 @@ import {
   type Scene,
   type Scenes,
   type Source,
+  type SplitSource,
   subjectOf,
   type Transcript,
   type WorkflowRun,
@@ -384,8 +385,110 @@ function TapeSteps({ id, run }: { id: number; run: Job<WorkflowRun> }) {
   )
 }
 
+/** Format seconds as `M:SS` (or `H:MM:SS`) so the pre-filled value round-trips through `parseSplitTime`. */
+function formatSplitTime(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds))
+  const h = Math.floor(whole / 3600)
+  const m = Math.floor((whole % 3600) / 60)
+  const s = whole % 60
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`
+}
+
+/** Parse a split timestamp given as seconds (`45.5`) or `MM:SS(.s)` / `HH:MM:SS(.s)`. */
+export function parseSplitTime(raw: string): number | null {
+  const s = raw.trim()
+  if (!s) return null
+  const parts = s.split(':')
+  if (parts.length > 3) return null
+  const nums = parts.map(Number)
+  if (nums.some(n => !Number.isFinite(n) || n < 0)) return null
+  return nums.reduce((acc, n) => acc * 60 + n, 0)
+}
+
+function SplitVideo({
+  source,
+  duration,
+  time,
+  onDone,
+}: {
+  source: Source
+  duration: number
+  time: number
+  onDone: (res: SplitSource) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [atText, setAtText] = useState('')
+  const [name, setName] = useState('')
+  const action = useAsyncAction(
+    async ({ at, nextName }: { at: number; nextName: string }) => {
+      const res = await api.post('/api/sources/{source_id}/split', {
+        path: { source_id: source.id },
+        json: { at, name: nextName.trim() || null },
+      })
+      setOpen(false)
+      onDone(res)
+    },
+    {
+      validate: ({ at }) => ({
+        at: at >= 0.1 && at <= duration - 0.1 ? undefined : `Enter a time between 0.1s and ${(duration - 0.1).toFixed(1)}s.`,
+      }),
+    },
+  )
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    const parsed = parseSplitTime(atText)
+    void action.run({ at: parsed ?? -1, nextName: name })
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Popover
+        label={`Split ${source.name}`}
+        open={open}
+        onOpenChange={o => {
+          setOpen(o)
+          if (o) {
+            setAtText(formatSplitTime(time > 0.1 && time < duration - 0.1 ? time : Math.round(duration / 2)))
+            setName('')
+          }
+        }}
+        trigger={
+          <Button size="sm" variant="outline">
+            <Scissors className="size-3.5" aria-hidden="true" />
+            Split video
+          </Button>
+        }
+      >
+        <form onSubmit={onSubmit} noValidate className="grid gap-3">
+          <Field
+            label="Split at"
+            hint="Seconds or MM:SS (defaults to the playhead). Ends this video here and creates a new one for the rest."
+            error={action.fieldErrors.at ?? (action.phase === 'error' ? action.error : undefined)}
+          >
+            <Input value={atText} onChange={e => setAtText(e.target.value)} placeholder="1:23" />
+          </Field>
+          <Field label="Second video name" hint="Optional; defaults to Part 2.">
+            <Input value={name} onChange={e => setName(e.target.value)} placeholder="Part 2" />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <AsyncButton
+              type="submit"
+              size="sm"
+              phase={action.phase}
+              error={action.error}
+              labels={{ idle: 'Split here', pending: 'Splitting…', done: 'Split', error: 'Try again' }}
+            />
+          </div>
+        </form>
+      </Popover>
+    </div>
+  )
+}
+
 function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
+  const { projectId } = useParams()
   const { source, scenes, analysis } = data
+  const [splitCreated, setSplitCreated] = useState<Source | null>(null)
   const player = useRef<MediaElementState | null>(null)
   // A quarter second is finer than any frame strip or transcript word needs, and React skips a render for the same value;
   // the Speakers tab cuts turns at the playhead, so there it is a tenth (the timeline's step).
@@ -482,6 +585,29 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
           </EmptyState>
         )}
         {analysis.peaks && <TapeSound sourceId={source.id} time={time} onSeek={seek} marks={marks} />}
+        {source.kind === 'video' && source.duration != null && source.duration > 0.2 && (
+          <SplitVideo
+            source={source}
+            duration={source.duration}
+            time={time}
+            onDone={res => {
+              setSplitCreated(res.second)
+              void queryClient.invalidateQueries({ queryKey: keys.sources })
+              void queryClient.invalidateQueries({ queryKey: keys.projects })
+              void queryClient.invalidateQueries({ queryKey: keys.scenes(source.id) })
+              poll()
+            }}
+          />
+        )}
+        {splitCreated && (
+          <p className="type-body-sm text-muted-foreground">
+            Created{' '}
+            <TextLink to={projectId ? `/projects/${projectId}/sources/${splitCreated.id}` : `/sources/${splitCreated.id}`}>
+              {splitCreated.name}
+            </TextLink>
+            .
+          </p>
+        )}
         {contents.length > 0 && (
           <MediaContents
             label="Chapters of the tape"

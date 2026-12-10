@@ -1464,6 +1464,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Split Source */
+        post: operations["post_split_source_api_sources__source_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/stems": {
         parameters: {
             query?: never;
@@ -2211,6 +2228,10 @@ export interface components {
              * Format: date-time
              */
             added: string;
+            /** Clip End */
+            clip_end: number | null;
+            /** Clip Start */
+            clip_start: number | null;
             /** Duration */
             duration: number | null;
             /** Id */
@@ -3820,6 +3841,18 @@ export interface components {
             saved: boolean;
             /** Waiting */
             waiting: string | null;
+        };
+        /** SplitSourceIn */
+        SplitSourceIn: {
+            /** At */
+            at: number;
+            /** Name */
+            name?: string | null;
+        };
+        /** SplitSourceOut */
+        SplitSourceOut: {
+            first: components["schemas"]["Described"];
+            second: components["schemas"]["Described"];
         };
         /**
          * StageEvent
@@ -7442,6 +7475,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_split_source_api_sources__source_id__split_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitSourceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitSourceOut"];
+                };
             };
             /** @description Validation Error */
             422: {

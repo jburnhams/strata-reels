@@ -17,6 +17,7 @@ keeps and where.
 - **Nothing runs before the content hash**: the inputs are the hash, so `make` refuses a source that has none."""
 
 import os
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -32,6 +33,7 @@ KINDS = ("proxy", "thumbnails", "peaks")
 PRODUCER = results.Provenance(role="ffmpeg")
 
 # What each kind is made with. Changing a value here (or strata-python's recipe) is a new request: a new asset.
+CLIP = {"crf": 18, "preset": "veryfast", "recipe": 1}
 PROXY = {"height": 540, "gop": "1/2", "crf": 23}
 THUMBNAILS = {"every": "10", "height": 180}
 PEAKS = {"per_second": 50, "rate": 8000}
@@ -80,20 +82,110 @@ def _info(source: Source) -> media.Probe:
     return media.Probe.from_json(source.path, source.probe)
 
 
-def make_proxy(source: Source, key: str) -> Made:
-    p = PROXY
+def clip_parameters(source: Source) -> dict[str, Any]:
+    start, end = sources.clip_bounds(source)
+    return {**CLIP, "clip_start": start, "clip_end": end}
+
+
+def make_clip_file(source: Source, key: str) -> Made:
+    """Cut a frame-accurate sub-clip for a split source (used by analysis & proxies; final renders still read the
+    original untouched master file at `clip_start + span`)."""
+    start, end = sources.clip_bounds(source)
     info = _info(source)
-    fields = derive.interlacing(source.path, info=info)
+    rel = os.path.join(folder(key), "clip.mp4")
+    out = os.path.join(settings.SETTINGS.home(), rel)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    tmp = f"{out}.part.mp4"
+    cmd: list[str] = [media.tool("ffmpeg"), "-nostdin", "-v", "error", "-y"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.6f}"]
+    cmd += ["-i", source.path]
+    if end is not None:
+        cmd += ["-t", f"{max(0.0, end - start):.6f}"]
+    cmd += ["-c:v", "libx264", "-crf", str(CLIP["crf"]), "-preset", str(CLIP["preset"]), "-pix_fmt", "yuv420p"]
+    if info.audio is not None:
+        cmd += ["-c:a", "aac", "-b:a", "192k"]
+    else:
+        cmd += ["-an"]
+    cmd += ["-movflags", "+faststart", tmp]
+    subprocess.run(cmd, check=True)  # noqa: S603 - fixed ffmpeg argv with source path
+    os.replace(tmp, out)
+    probed = media.probe(out)
+    return Made(
+        rel,
+        {
+            "sha256": files.sha256_hex(out),
+            "bytes": os.path.getsize(out),
+            "duration": probed.duration,
+            "probe": probed.raw,
+            "clip_start": start,
+            "clip_end": end,
+        },
+    )
+
+
+def make_clip(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Result, bool]:
+    """Create (or return the cached) frame-accurate derived sub-clip for a clipped source."""
+    if source.sha256 is None:
+        raise ValueError(f"{source.name} has no content hash yet: its clip waits for the hash job")
+    params = clip_parameters(source)
+    key = results.cache_key("clip", [source.sha256], PRODUCER, params)
+    found = results.find(db, key)
+    if found is not None and os.path.isfile(path_of(found)):
+        return found, False
+    source_sha = source.sha256
+    results.release(db)
+    made = make_clip_file(source, key)
+    if found is not None:
+        found.payload = made.payload
+        db.commit()
+        return found, True
+    return results.record(
+        db,
+        source,
+        "clip",
+        PRODUCER,
+        inputs=[source_sha],
+        parameters=params,
+        payload=made.payload,
+        file=made.file,
+        job_id=job_id,
+    )
+
+
+def media_info(db: Session, source: Source) -> tuple[str, str, media.Probe]:
+    """`(path, content_sha256, probe)` for analysis and derived assets of `source`.
+
+    For an unclipped source this is the original file (`source.path`, `source.sha256`, `source.probe`).
+    For a split source (`clip_start` / `clip_end`), this is its frame-accurate derived sub-clip so every downstream
+    stage (proxies, shots, transcript, speakers, stems, faces) operates on 0-based clip time with its own cache key."""
+    if source.sha256 is None:
+        raise ValueError(f"{source.name} has no content hash yet")
+    if not sources.is_clipped(source):
+        return source.path, source.sha256, _info(source)
+    key = results.cache_key("clip", [source.sha256], PRODUCER, clip_parameters(source))
+    found = results.find(db, key)
+    if found is None or not os.path.isfile(path_of(found)):
+        raise ValueError(f"{source.name} has no derived clip yet: analysis waits for the clip stage")
+    clip_path = path_of(found)
+    return clip_path, str(found.payload["sha256"]), media.Probe.from_json(clip_path, found.payload["probe"])
+
+
+def make_proxy(source: Source, key: str, *, path: str | None = None, info: media.Probe | None = None) -> Made:
+    p = PROXY
+    src_path = source.path if path is None else path
+    src_info = _info(source) if info is None else info
+    fields = derive.interlacing(src_path, info=src_info)
     rel = os.path.join(folder(key), "proxy.mp4")
     out = os.path.join(settings.SETTINGS.home(), rel)
     made = derive.proxy(
-        source.path,
+        src_path,
         out,
         height=int(p["height"]),
         gop=mediatime.rational(str(p["gop"])),
         crf=int(p["crf"]),
         interlace=fields,
-        info=info,
+        info=src_info,
         progress=_progress(source, "proxy"),
     )
     v = made.video
@@ -110,16 +202,18 @@ def make_proxy(source: Source, key: str) -> Made:
     )
 
 
-def make_thumbnails(source: Source, key: str) -> Made:
+def make_thumbnails(source: Source, key: str, *, path: str | None = None, info: media.Probe | None = None) -> Made:
     p = THUMBNAILS
+    src_path = source.path if path is None else path
+    src_info = _info(source) if info is None else info
     rel = os.path.join(folder(key), "thumbnails")
     target = os.path.join(settings.SETTINGS.home(), rel)
     thumbs = derive.thumbnails(
-        source.path,
+        src_path,
         target,
         every=mediatime.rational(str(p["every"])),
         height=int(p["height"]),
-        info=_info(source),
+        info=src_info,
         progress=_progress(source, "thumbnails"),
     )
     return Made(
@@ -128,12 +222,14 @@ def make_thumbnails(source: Source, key: str) -> Made:
     )
 
 
-def make_peaks(source: Source, key: str) -> Made:
+def make_peaks(source: Source, key: str, *, path: str | None = None, info: media.Probe | None = None) -> Made:
+    del info
     p = PEAKS
+    src_path = source.path if path is None else path
     rel = os.path.join(folder(key), "peaks.json")
     out = os.path.join(settings.SETTINGS.home(), rel)
     found = derive.peaks(
-        source.path, per_second=int(p["per_second"]), rate=int(p["rate"]), progress=_progress(source, "peaks")
+        src_path, per_second=int(p["per_second"]), rate=int(p["rate"]), progress=_progress(source, "peaks")
     )
     files.write_json_atomic(out, found.to_json(), indent=None)
     return Made(
@@ -148,17 +244,18 @@ def make_peaks(source: Source, key: str) -> Made:
 
 
 # Module level, so a unit test can stand in for ffmpeg (tests/unit/test_derived.py); the integration tests run these.
-MAKERS: dict[str, Callable[[Source, str], Made]] = {
+MAKERS: dict[str, Callable[..., Made]] = {
     "proxy": make_proxy,
     "thumbnails": make_thumbnails,
     "peaks": make_peaks,
 }
 
 
-def key_for(source: Source, kind: str) -> str:
-    if source.sha256 is None:
+def key_for(source: Source, kind: str, *, content_sha: str | None = None) -> str:
+    sha = source.sha256 if content_sha is None else content_sha
+    if sha is None:
         raise ValueError(f"{source.name} has no content hash yet: its {kind} waits for the hash job")
-    return results.cache_key(kind, [source.sha256], PRODUCER, parameters(kind))
+    return results.cache_key(kind, [sha], PRODUCER, parameters(kind))
 
 
 def make(db: Session, source: Source, kind: str, *, job_id: int | None = None) -> tuple[Result, bool]:
@@ -166,13 +263,14 @@ def make(db: Session, source: Source, kind: str, *, job_id: int | None = None) -
     ValueError for a source with no content hash or a kind reels does not make."""
     if kind not in MAKERS:
         raise ValueError(f"reels makes no {kind!r}: it makes {', '.join(KINDS)}")
-    key = key_for(source, kind)
+    src_path, src_sha, src_info = media_info(db, source)
+    key = key_for(source, kind, content_sha=src_sha)
     found = results.find(db, key)
     if found is not None and os.path.exists(path_of(found)):
         return found, False
-    assert source.sha256 is not None  # noqa: S101 - key_for refused it otherwise
     results.release(db)  # ffmpeg runs for minutes: the makers read only `source`'s columns, kept by the job's session
-    made = MAKERS[kind](source, key)
+    maker = MAKERS[kind]
+    made = maker(source, key, path=src_path, info=src_info) if sources.is_clipped(source) else maker(source, key)
     if found is not None:
         # The row is there but its file was deleted (a cleared cache): the same request, made again at the same path.
         # The row is not rewritten (results are append-only), so its payload describes the first file made.
@@ -182,7 +280,7 @@ def make(db: Session, source: Source, kind: str, *, job_id: int | None = None) -
         source,
         kind,
         PRODUCER,
-        inputs=[source.sha256],
+        inputs=[src_sha],
         parameters=parameters(kind),
         payload=made.payload,
         file=made.file,

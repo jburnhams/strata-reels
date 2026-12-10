@@ -16,6 +16,8 @@ export const initialSources: Source[] = [
     duration: 10_812.4,
     video: pal,
     added: '2026-11-09T09:12:00Z',
+    clip_start: null,
+    clip_end: null,
   },
   {
     id: 4,
@@ -26,6 +28,8 @@ export const initialSources: Source[] = [
     duration: 94.5,
     video: { codec: 'h264', width: 1920, height: 1080, rate: '30000/1001', field_order: 'progressive' },
     added: '2026-11-08T17:40:00Z',
+    clip_start: null,
+    clip_end: null,
   },
   {
     id: 3,
@@ -36,6 +40,8 @@ export const initialSources: Source[] = [
     duration: 1_204,
     video: null,
     added: '2026-11-07T11:05:00Z',
+    clip_start: null,
+    clip_end: null,
   },
   {
     id: 2,
@@ -46,6 +52,8 @@ export const initialSources: Source[] = [
     duration: 7_830,
     video: pal,
     added: '2026-11-06T20:31:00Z',
+    clip_start: null,
+    clip_end: null,
   },
   {
     id: 1,
@@ -56,13 +64,26 @@ export const initialSources: Source[] = [
     duration: 11_102.2,
     video: pal,
     added: '2026-11-06T19:02:00Z',
+    clip_start: null,
+    clip_end: null,
   },
 ]
 
 /** A new source, as the server describes a file it has just read: what `POST /api/sources` answers. */
 export function readSource(id: number, path: string): Source {
   const name = path.split('/').pop() ?? path
-  return { id, name, kind: 'video', path, size: 8.1e9, duration: 2_710, video: pal, added: '2026-11-09T09:30:00Z' }
+  return {
+    id,
+    name,
+    kind: 'video',
+    path,
+    size: 8.1e9,
+    duration: 2_710,
+    video: pal,
+    added: '2026-11-09T09:30:00Z',
+    clip_start: null,
+    clip_end: null,
+  }
 }
 
 export const GB = 1e9

@@ -127,15 +127,16 @@ def decompose(
         raise ValueError(f"{source.name} has no content hash yet: audio separation waits for the hash job")
     if not speech.has_sound(source):
         raise ValueError(f"{source.name} has no sound: nothing to separate")
+    src_path, src_sha, _ = derived.media_info(db, source)
 
     now = sm.role_settings(ROLE)
     if model is None and now is not None:
         planned = results.Provenance(role=ROLE, model=now.model, settings_hash=now.settings_hash)
-        found = results.find(db, results.cache_key(KIND, [source.sha256], planned, PARAMETERS))
+        found = results.find(db, results.cache_key(KIND, [src_sha], planned, PARAMETERS))
         if found is not None and _all_present(found):
             return found, False
 
-    ask = {"path": os.path.abspath(source.path), **PARAMETERS}
+    ask = {"path": os.path.abspath(src_path), **PARAMETERS}
     results.release(db)
     answer, served = sm.run_with_provenance(ROLE, ask, APP, priority="low", model=model)
     raw_stems = cast("dict[str, Any]", answer.get("stems") or {})
@@ -144,7 +145,7 @@ def decompose(
         raise ValueError(f"{source.name}: separate-audio answer missing stems {missing}")
 
     provenance = results.Provenance.of(ROLE, dataclasses.asdict(served))
-    rel = _folder(results.cache_key(KIND, [source.sha256], provenance, PARAMETERS), "stems")
+    rel = _folder(results.cache_key(KIND, [src_sha], provenance, PARAMETERS), "stems")
     folder = os.path.join(settings.SETTINGS.home(), rel)
     os.makedirs(folder, exist_ok=True)
 
@@ -167,7 +168,7 @@ def decompose(
         source,
         KIND,
         provenance,
-        inputs=[source.sha256],
+        inputs=[src_sha],
         parameters=PARAMETERS,
         payload={
             "stems": files,

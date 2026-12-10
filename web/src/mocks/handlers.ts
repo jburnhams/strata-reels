@@ -59,7 +59,7 @@ import { addAllTo, addTo, editTo, stateOf, stepsOf, type TimelineSteps, timeline
 
 /** What the mock server holds. Writes change it, so a test can add a source and see it listed. */
 export const mock = {
-  sources: [...initialSources] as Source[],
+  sources: structuredClone(initialSources) as Source[],
   /** The projects, each with the ids of its sources in order; the Library holds what the fixtures hold. */
   projects: initialProjects(),
   jobs: structuredClone(jobsPage.items),
@@ -115,7 +115,7 @@ const mockMotion = new Map<number, Record<string, unknown>>()
 /** Back to the healthy state: call between tests and stories. */
 export function resetMock() {
   mockMotion.clear()
-  mock.sources = [...initialSources]
+  mock.sources = structuredClone(initialSources)
   mock.projects = initialProjects()
   mock.jobs = structuredClone(jobsPage.items)
   mock.runs = {}
@@ -252,6 +252,7 @@ export const paths = {
   colourStudioPicture: '/api/projects/:id/colour-studio/:source/:way',
   projectSource: '/api/projects/:id/sources/:source',
   source: '/api/sources/:id',
+  sourceSplit: '/api/sources/:id/split',
   scenes: '/api/sources/:id/scenes',
   transcript: '/api/sources/:id/transcript',
   peaks: '/api/sources/:id/peaks',
@@ -913,6 +914,37 @@ export const handlers = [
   http.get(at(paths.source), ({ params }) => {
     const found = sourceOf(params.id)
     return found ? HttpResponse.json(found) : notFound(`there is no source ${String(params.id)}`)
+  }),
+  http.post(at(paths.sourceSplit), async ({ params, request }) => {
+    const s = sourceOf(params.id)
+    if (!s) return notFound(`there is no source ${String(params.id)}`)
+    const body = (await request.json()) as { at: number; name?: string | null }
+    if (s.kind !== 'video') return refused(`${s.name} is not a video: only videos can be split`)
+    if (s.duration == null || !(body.at >= 0.1 && body.at <= s.duration - 0.1)) {
+      return refused(`split point ${body.at}s is out of range`)
+    }
+    const baseStart = s.clip_start ?? 0
+    const oldEnd = s.clip_end ?? baseStart + s.duration
+    const splitAt = Math.round((baseStart + body.at) * 1e6) / 1e6
+    const dot = s.name.lastIndexOf('.')
+    const defaultName = dot > 0 ? `${s.name.slice(0, dot)} (Part 2)${s.name.slice(dot)}` : `${s.name} (Part 2)`
+    const nextId = Math.max(...mock.sources.map(x => x.id)) + 1
+    const second: Source = {
+      ...s,
+      id: nextId,
+      name: body.name?.trim() ? body.name.trim() : defaultName,
+      duration: Math.round((oldEnd - splitAt) * 1e6) / 1e6,
+      clip_start: splitAt,
+      clip_end: s.clip_end ?? null,
+    }
+    s.clip_end = splitAt
+    s.duration = Math.round((splitAt - baseStart) * 1e6) / 1e6
+    mock.sources.push(second)
+    for (const p of mock.projects) {
+      const idx = p.sourceIds.indexOf(s.id)
+      if (idx >= 0) p.sourceIds.splice(idx + 1, 0, second.id)
+    }
+    return HttpResponse.json({ first: s, second }, { status: 201 })
   }),
   // The tape (source 5) has every result; the others are still waiting for their scenes.
   http.get(at(paths.scenes), ({ params }) => {

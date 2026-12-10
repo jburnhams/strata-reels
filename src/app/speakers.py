@@ -69,23 +69,24 @@ def diarize(db: Session, source: Source, *, model: str | None = None, job_id: in
         raise ValueError(f"{source.name} has no content hash yet: its speakers wait for the hash job")
     if not speech.has_sound(source):
         raise ValueError(f"{source.name} has no sound: there is nobody to hear")
+    src_path, src_sha, _ = derived.media_info(db, source)
     kind = kind_of(model)
     now = sm.role_settings(ROLE)
     if model is None and now is not None:
         planned = results.Provenance(role=ROLE, model=now.model, settings_hash=now.settings_hash)
-        found = results.find(db, results.cache_key(kind, [source.sha256], planned, PARAMETERS))
+        found = results.find(db, results.cache_key(kind, [src_sha], planned, PARAMETERS))
         if found is not None and os.path.isdir(derived.path_of(found)):
             return found, False
     if model is not None:  # a named model's settings are not known ahead: the stored answer stands until asked again
         found = next(iter(results.current(db, source, kind)), None)
-        if found is not None and os.path.isdir(derived.path_of(found)):
+        if found is not None and src_sha in (found.inputs or ()) and os.path.isdir(derived.path_of(found)):
             return found, False
-    ask = {"path": os.path.abspath(source.path), **ASK}
+    ask = {"path": os.path.abspath(src_path), **ASK}
     results.release(db)
     answer, served = sm.run_with_provenance(ROLE, ask, APP, priority="low", model=model)
     got = sm.Diarization.from_json(answer)
     provenance = results.Provenance.of(ROLE, dataclasses.asdict(served))
-    rel = _folder(results.cache_key(kind, [source.sha256], provenance, PARAMETERS))
+    rel = _folder(results.cache_key(kind, [src_sha], provenance, PARAMETERS))
     folder = os.path.join(settings.SETTINGS.home(), rel)
     os.makedirs(folder, exist_ok=True)
     files: dict[str, str] = {}
@@ -106,7 +107,7 @@ def diarize(db: Session, source: Source, *, model: str | None = None, job_id: in
         source,
         kind,
         provenance,
-        inputs=[source.sha256],
+        inputs=[src_sha],
         parameters=PARAMETERS,
         payload={
             "turns": [[round(t.start, 3), round(t.end, 3), t.speaker] for t in got.turns],
@@ -122,10 +123,16 @@ def diarize(db: Session, source: Source, *, model: str | None = None, job_id: in
 def answers(db: Session, source: Source) -> list[Result]:
     """Every model's current answer about the source, one per model (the pipeline's first when two are the same
     model's), in a fixed blind order."""
+    expected_sha: str | None = None
+    if source.sha256 is not None:
+        try:
+            _, expected_sha, _ = derived.media_info(db, source)
+        except ValueError:
+            expected_sha = None
     found: dict[str, Result] = {}
     for kind in (KIND, *(kind_of(m) for m in MODELS)):
         for r in results.current(db, source, kind):
-            if r.span_start is None:
+            if r.span_start is None and (expected_sha is None or expected_sha in (r.inputs or ())):
                 found.setdefault(r.model or kind, r)
     return sorted(found.values(), key=lambda r: _blind_rank(source, r.model or r.kind))
 

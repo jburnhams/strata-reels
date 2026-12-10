@@ -1164,6 +1164,28 @@
       "title": "Added",
       "type": "string"
      },
+     "clip_end": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Clip End"
+     },
+     "clip_start": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Clip Start"
+     },
      "duration": {
       "anyOf": [
        {
@@ -1214,7 +1236,9 @@
      "size",
      "duration",
      "video",
-     "added"
+     "added",
+     "clip_start",
+     "clip_end"
     ],
     "title": "Described",
     "type": "object"
@@ -4946,6 +4970,46 @@
      "waiting"
     ],
     "title": "Speakers",
+    "type": "object"
+   },
+   "SplitSourceIn": {
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "number"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     }
+    },
+    "required": [
+     "at"
+    ],
+    "title": "SplitSourceIn",
+    "type": "object"
+   },
+   "SplitSourceOut": {
+    "properties": {
+     "first": {
+      "$ref": "#/components/schemas/Described"
+     },
+     "second": {
+      "$ref": "#/components/schemas/Described"
+     }
+    },
+    "required": [
+     "first",
+     "second"
+    ],
+    "title": "SplitSourceOut",
     "type": "object"
    },
    "StageEvent": {
@@ -11207,6 +11271,55 @@
      }
     },
     "summary": "Get Speaker Track"
+   }
+  },
+  "/api/sources/{source_id}/split": {
+   "post": {
+    "operationId": "post_split_source_api_sources__source_id__split_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SplitSourceIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SplitSourceOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Split Source"
    }
   },
   "/api/sources/{source_id}/stems": {

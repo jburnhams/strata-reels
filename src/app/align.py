@@ -379,6 +379,7 @@ def align_timeline(
 
     ref_path = ref_source.path
     ref_name = ref_source.name
+    ref_clip_off = ref_source.clip_start or 0.0
     ref_start = float(mediatime.rational(ref_shot["start"]))
     ref_end = float(mediatime.rational(ref_shot["end"]))
     ref_at = mediatime.rational(ref_shot["at"])
@@ -418,7 +419,18 @@ def align_timeline(
             continue
         st = float(mediatime.rational(s["start"]))
         en = float(mediatime.rational(s["end"]))
-        targets.append((s, src.id, src.name, src.path, st, en, _segments_in(db, src, st, min(en, st + MAX_ANALYSE_S))))
+        src_clip_off = src.clip_start or 0.0
+        targets.append(
+            (
+                s,
+                src.id,
+                src.name,
+                src.path,
+                st + src_clip_off,
+                en - st,
+                _segments_in(db, src, st, min(en, st + MAX_ANALYSE_S)),
+            )
+        )
 
     if not targets and not fixed_alignments:
         raise ValueError("add at least one other clip to align to the reference track")
@@ -427,15 +439,15 @@ def align_timeline(
 
     results_list: list[tuple[dict[str, Any], AlignmentOut]] = []
     if targets:
-        ref_pcm = decode_audio(ref_path, start=ref_start, duration=ref_end - ref_start)
+        ref_pcm = decode_audio(ref_path, start=ref_start + ref_clip_off, duration=ref_end - ref_start)
         ref_chroma = _chroma_cens(ref_pcm)
 
         def _align_one(
             item: tuple[dict[str, Any], int, str, str, float, float, list[dict[str, Any]]],
         ) -> tuple[dict[str, Any], AlignmentOut]:
-            shot, src_id, src_name, src_path, st, en, segs = item
+            shot, src_id, src_name, src_path, file_st, dur, segs = item
             try:
-                pcm = decode_audio(src_path, start=st, duration=en - st)
+                pcm = decode_audio(src_path, start=file_st, duration=dur)
                 offset_s, method, conf, applied, detail = align_pair(
                     ref_pcm, pcm, ref_chroma=ref_chroma, ref_segments=ref_segments, clip_segments=segs
                 )

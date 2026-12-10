@@ -104,25 +104,20 @@ def _frame(rate: mediatime.Rate, seconds: float) -> int:
     return rate.frame_at(rate.snap(mediatime.rational(f"{seconds:.6f}")))
 
 
-def _frames_known(source: Source) -> int | None:
-    v = media.Probe.from_json(source.path, source.probe).video
-    return None if v is None else v.frames
-
-
 def detect(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Result, bool]:
     """The source's current shots, asked of strata-models unless a result for the same request (same model, same
     settings) is stored, and whether it is new. ValueError for a source with no hash or no frame rate; strata-models'
     `Unavailable` and `JobFailed` pass through (the job queue retries them)."""
-    if source.sha256 is None:
-        raise ValueError(f"{source.name} has no content hash yet: its shots wait for the hash job")
+    src_path, src_sha, src_info = derived.media_info(db, source)
     rate = rate_of(source)
     now = sm.role_settings(ROLE)
     if now is not None:
         planned = results.Provenance(role=ROLE, model=now.model, settings_hash=now.settings_hash)
-        found = results.find(db, results.cache_key("shots", [source.sha256], planned, ASK))
+        found = results.find(db, results.cache_key("shots", [src_sha], planned, ASK))
         if found is not None:
             return found, False
-    ask = {"path": os.path.abspath(source.path), **ASK}
+    frames_known = None if src_info.video is None else src_info.video.frames
+    ask = {"path": os.path.abspath(src_path), **ASK}
     results.release(db)
     answer, served = sm.run_with_provenance(ROLE, ask, APP, priority="low")
     return results.record(
@@ -130,9 +125,9 @@ def detect(db: Session, source: Source, *, job_id: int | None = None) -> tuple[R
         source,
         "shots",
         results.Provenance.of(ROLE, dataclasses.asdict(served)),
-        inputs=[source.sha256],
+        inputs=[src_sha],
         parameters=ASK,
-        payload=payload_of(answer, rate, _frames_known(source)),
+        payload=payload_of(answer, rate, frames_known),
         job_id=job_id,
     )
 
@@ -179,21 +174,20 @@ def keyframe_parameters(shots: Result) -> dict[str, Any]:
 def keyframes(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Result, bool]:
     """The current keyframes of `source`'s current shots, made if they are not there (or their folder has gone), and
     whether they are new. KeyError before the shots are known."""
-    if source.sha256 is None:
-        raise ValueError(f"{source.name} has no content hash yet")
+    src_path, src_sha, src_info = derived.media_info(db, source)
     shots = current(db, source)
     if shots is None:
         raise KeyError(f"{source.name} has no shots yet: its keyframes wait for the shots step")
     params = keyframe_parameters(shots)
-    key = results.cache_key("keyframes", [source.sha256], derived.PRODUCER, params)
+    key = results.cache_key("keyframes", [src_sha], derived.PRODUCER, params)
     found = results.find(db, key)
     if found is not None and os.path.isdir(derived.path_of(found)):
         return found, False
     rel = os.path.join(derived.folder(key), "keyframes")
-    path, frames, info = source.path, keyframe_frames(shots.payload), media.Probe.from_json(source.path, source.probe)
+    frames = keyframe_frames(shots.payload)
     results.release(db)
     made = derive.frames(
-        path, os.path.join(settings.SETTINGS.home(), rel), frames, height=int(KEYFRAMES["height"]), info=info
+        src_path, os.path.join(settings.SETTINGS.home(), rel), frames, height=int(KEYFRAMES["height"]), info=src_info
     )
     if found is not None:
         return found, True  # the folder was cleared: made again at the same path, the row kept (append-only)
@@ -202,7 +196,7 @@ def keyframes(db: Session, source: Source, *, job_id: int | None = None) -> tupl
         source,
         "keyframes",
         derived.PRODUCER,
-        inputs=[source.sha256],
+        inputs=[src_sha],
         parameters=params,
         payload={"frames": [{"frame": f.number, "name": os.path.basename(f.path)} for f in made]},
         file=rel,

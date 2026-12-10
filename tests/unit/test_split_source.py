@@ -1,0 +1,227 @@
+"""Splitting a source video into multiple source records sharing one underlying file (`clip_start` / `clip_end`)."""
+
+from __future__ import annotations
+
+import os
+from fractions import Fraction
+
+import pytest
+from fastapi.testclient import TestClient
+from probes import AUDIO, STILL, TAPE, answer
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+from strata_python import files
+
+from app import clips, derived, jobs, looks, projects, settings, sources
+from app.models import ProjectSource, Source
+
+
+@pytest.fixture
+def engine(db_env: str) -> Engine:
+    return jobs._records()  # pyright: ignore[reportPrivateUsage]
+
+
+def _patch_clip_file(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, float, float | None]]:
+    """Stand in for ffmpeg clip transcoding in unit tests (real ffmpeg is covered by integration tests)."""
+    calls: list[tuple[int, float, float | None]] = []
+
+    def fake_make_clip(source: Source, key: str) -> derived.Made:
+        start, end = sources.clip_bounds(source)
+        calls.append((source.id, start, end))
+        rel = os.path.join(derived.folder(key), "clip.mp4")
+        out = os.path.join(settings.SETTINGS.home(), rel)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        body = f"clip:{source.id}:{start}:{end}".encode()
+        with open(out, "wb") as f:
+            f.write(body)
+        dur = (end - start) if end is not None else float(source.duration or 10.0)
+        probe = {**TAPE, "format": {**TAPE["format"], "duration": f"{dur:.6f}"}}
+        return derived.Made(
+            rel,
+            {
+                "sha256": files.sha256_hex(out),
+                "bytes": len(body),
+                "duration": dur,
+                "probe": probe,
+                "clip_start": start,
+                "clip_end": end,
+            },
+        )
+
+    monkeypatch.setattr(derived, "make_clip_file", fake_make_clip)
+    return calls
+
+
+def test_split_video_creates_second_source_updates_projects_and_reanalyses(
+    client: TestClient, engine: Engine, tmp_path, tape_models, monkeypatch: pytest.MonkeyPatch
+):
+    clip_calls = _patch_clip_file(monkeypatch)
+    with Session(engine) as s:
+        f = tmp_path / "christmas-1996.mkv"
+        f.write_bytes(b"vhs" * 2000)
+        v1, _ = sources.add(s, str(f), probe=answer(TAPE))
+        f2 = tmp_path / "summer-1997.mkv"
+        f2.write_bytes(b"sum" * 2000)
+        v2, _ = sources.add(s, str(f2), probe=answer(TAPE))
+        p = projects.create(s, "Archive")
+        projects.add_source(s, p, v1)
+        projects.add_source(s, p, v2)
+        look_id = looks.catalogue()[0].id
+        projects.set_source_look(s, p, v1, look_id, 0.6)
+        s.commit()
+        pid, v1_id, v2_id = p.id, v1.id, v2.id
+        orig_dur = float(v1.duration or 0.0)
+
+    # Split v1 at 1200.5 seconds.
+    resp = client.post(f"/api/sources/{v1_id}/split", json={"at": 1200.5})
+    assert resp.status_code == 201, resp.text
+    out = resp.json()
+    first, second = out["first"], out["second"]
+    assert first["id"] == v1_id
+    assert first["clip_start"] is None
+    assert first["clip_end"] == 1200.5
+    assert abs(first["duration"] - 1200.5) < 1e-4
+
+    assert second["id"] != v1_id
+    assert second["name"] == "christmas-1996 (Part 2).mkv"
+    assert second["path"] == first["path"]
+    assert second["clip_start"] == 1200.5
+    assert second["clip_end"] is None
+    assert abs(second["duration"] - (orig_dur - 1200.5)) < 1e-4
+
+    # Second source was inserted directly after first in the project, preserving look and shifting v2 down.
+    with Session(engine) as s:
+        rows = list(
+            s.scalars(select(ProjectSource).where(ProjectSource.project_id == pid).order_by(ProjectSource.position))
+        )
+        assert [(r.source_id, r.position, r.look, r.look_strength) for r in rows] == [
+            (v1_id, 1, look_id, 0.6),
+            (second["id"], 2, look_id, 0.6),
+            (v2_id, 3, None, 1.0),
+        ]
+
+    # Both halves had workflow:tape queued and complete cleanly via the derived `clip` stage.
+    q = jobs.queue(engine)
+    ran = jobs.work(q)
+    assert len(ran) == 2
+    assert all(j.state == "done" for j in ran)
+    assert sorted(clip_calls) == sorted([(v1_id, 0.0, 1200.5), (second["id"], 1200.5, None)])
+
+    # Browser asset lookup (proxy/peaks/thumbnails) resolves the derived-clip hash for both split parts.
+    assert client.get(f"/api/sources/{v1_id}/proxy").status_code == 200
+    assert client.get(f"/api/sources/{second['id']}/proxy").status_code == 200
+
+    # Direct clip download from the second source shifts the span by +clip_start on the untouched master file.
+    with Session(engine) as s:
+        s2 = s.get(Source, second["id"])
+        assert s2 is not None
+        planned = clips.resolve(s, s2, "shot", 0)
+        assert planned.path == str(f)
+        assert planned.span.start >= Fraction(12005, 10)
+
+    # Recursive split of the second half at 500s (into the second half -> 1700.5s in file time) with custom name.
+    resp2 = client.post(f"/api/sources/{second['id']}/split", json={"at": 500.0, "name": "New Years Eve.mkv"})
+    assert resp2.status_code == 201, resp2.text
+    out2 = resp2.json()
+    assert (out2["first"]["clip_start"], out2["first"]["clip_end"]) == (1200.5, 1700.5)
+    assert out2["first"]["duration"] == 500.0
+    assert out2["second"]["name"] == "New Years Eve.mkv"
+    assert out2["second"]["clip_start"] == 1700.5
+    assert out2["second"]["clip_end"] is None
+
+    # Moving the underlying file and re-adding updates `path` on all split parts without creating a duplicate.
+    moved = tmp_path / "moved-christmas.mkv"
+    f.rename(moved)
+    with Session(engine) as s:
+        found, is_new = sources.add(s, str(moved), probe=answer(TAPE))
+        assert is_new is False
+        assert found.id == v1_id
+        all_parts = sources.all_by_fingerprint(s, found.fingerprint)
+        assert len(all_parts) == 3
+        assert all(part.path == str(moved) for part in all_parts)
+
+
+def test_split_rejects_non_video_and_out_of_range_points(client: TestClient, engine: Engine, tmp_path):
+    with Session(engine) as s:
+        v_f = tmp_path / "v.mkv"
+        v_f.write_bytes(b"v" * 1000)
+        v, _ = sources.add(s, str(v_f), probe=answer(TAPE))
+        a_f = tmp_path / "a.wav"
+        a_f.write_bytes(b"a" * 1000)
+        a, _ = sources.add(s, str(a_f), probe=answer(AUDIO))
+        i_f = tmp_path / "p.png"
+        i_f.write_bytes(b"p" * 1000)
+        img, _ = sources.add(s, str(i_f), probe=answer(STILL))
+        s.commit()
+        vid, aid, iid = v.id, a.id, img.id
+
+    assert client.post(f"/api/sources/{aid}/split", json={"at": 5.0}).status_code == 400
+    assert client.post(f"/api/sources/{iid}/split", json={"at": 5.0}).status_code == 400
+    assert client.post(f"/api/sources/{vid}/split", json={"at": 0.0}).status_code == 400
+    assert client.post(f"/api/sources/{vid}/split", json={"at": 99999.0}).status_code == 400
+    assert client.post("/api/sources/99999/split", json={"at": 5.0}).status_code == 404
+
+
+def test_make_clip_file_and_media_info_coverage(engine: Engine, tmp_path, monkeypatch: pytest.MonkeyPatch):
+    import subprocess
+
+    from strata_python import media
+
+    commands: list[list[str]] = []
+
+    def fake_run(cmd: list[str], *, check: bool = False, **_k):
+        assert check is True
+        commands.append(cmd)
+        out = cmd[-1]
+        with open(out, "wb") as f:
+            f.write(b"mp4bytes")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(media, "tool", lambda name: name)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(media, "probe", answer(TAPE))
+
+    silent_probe = {**TAPE, "streams": [st for st in TAPE["streams"] if st["codec_type"] == "video"]}
+    with Session(engine) as s:
+        v_f = tmp_path / "audio_vid.mkv"
+        v_f.write_bytes(b"av" * 500)
+        v, _ = sources.add(s, str(v_f), probe=answer(TAPE))
+        v.sha256 = "11" * 32
+        v.clip_start = 10.0
+        v.clip_end = 25.0
+        v.duration = 15.0
+
+        sv_f = tmp_path / "silent_vid.mkv"
+        sv_f.write_bytes(b"sv" * 500)
+        sv, _ = sources.add(s, str(sv_f), probe=answer(silent_probe))
+        sv.sha256 = "22" * 32
+        sv.clip_end = 12.0
+        sv.duration = 12.0
+        s.commit()
+
+        # Before clip stage runs, media_info refuses a clipped source.
+        with pytest.raises(ValueError, match="no derived clip yet"):
+            derived.media_info(s, v)
+
+        # make_clip runs ffmpeg with -ss, -t, and audio encode; second call returns cached row.
+        r1, is_new1 = derived.make_clip(s, v)
+        assert is_new1 is True
+        assert "-ss" in commands[0]
+        assert "-t" in commands[0]
+        assert "-c:a" in commands[0]
+        r2, is_new2 = derived.make_clip(s, v)
+        assert (r2.id, is_new2) == (r1.id, False)
+
+        # Deleting the derived file on disk causes make_clip to rebuild at the same path.
+        os.remove(derived.path_of(r1))
+        r3, is_new3 = derived.make_clip(s, v)
+        assert (r3.id, is_new3) == (r1.id, True)
+
+        # Silent video uses -an and omits -ss when clip_start is None.
+        r_silent, new_silent = derived.make_clip(s, sv)
+        assert new_silent is True
+        assert "-an" in commands[-1]
+        assert "-ss" not in commands[-1]
+        clip_path, clip_sha, _ = derived.media_info(s, sv)
+        assert clip_path == derived.path_of(r_silent)
+        assert clip_sha == r_silent.payload["sha256"]

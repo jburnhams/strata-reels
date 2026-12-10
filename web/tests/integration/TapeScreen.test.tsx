@@ -496,5 +496,58 @@ describe('a tape', () => {
       await user.click(screen.getByRole('button', { name: 'Save date' }))
       await waitFor(() => expect(within(shots).getByRole('button', { name: /Date shot 1: 1992-01-01/ })).toBeInTheDocument())
     })
+
+    it('splits a video at a chosen timestamp, validates bad times, and links to the new part', async () => {
+      const { parseSplitTime } = await import('../../src/screens/TapeScreen')
+      expect(parseSplitTime('')).toBeNull()
+      expect(parseSplitTime('1:2:3:4')).toBeNull()
+      expect(parseSplitTime('-5')).toBeNull()
+      expect(parseSplitTime('1:23.5')).toBe(83.5)
+      expect(parseSplitTime('45')).toBe(45)
+
+      const { user } = openApp('/projects/1/sources/5')
+      await screen.findByRole('list', { name: 'Chapters' })
+
+      // Open Split video popover and test client validation on blank & out-of-range times, plus Escape close.
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      const atField = await screen.findByRole('textbox', { name: 'Split at' })
+      await user.clear(atField)
+      await user.click(screen.getByRole('button', { name: 'Split here' }))
+      expect(atField).toHaveAccessibleDescription(/Enter a time between/)
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Split at' })).toBeNull())
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      const atFieldOpen = await screen.findByRole('textbox', { name: 'Split at' })
+
+      // Test server refusal displayed under field.
+      server.use(
+        http.post('*/api/sources/:id/split', () => HttpResponse.json({ detail: 'split refused by server' }, { status: 400 }), {
+          once: true,
+        }),
+      )
+      await user.clear(atFieldOpen)
+      await user.type(atFieldOpen, '10:00')
+      await user.click(screen.getByRole('button', { name: 'Split here' }))
+      await waitFor(() => expect(atFieldOpen).toHaveAccessibleDescription(/split refused by server/))
+
+      // Successful split with custom name under a project route.
+      const nameField = screen.getByRole('textbox', { name: 'Second video name' })
+      await user.type(nameField, 'Evening tape.mkv')
+      await user.click(screen.getByRole('button', { name: 'Try again' }))
+      const link = await screen.findByRole('link', { name: 'Evening tape.mkv' })
+      expect(link).toHaveAttribute('href', expect.stringMatching(/^\/projects\/1\/sources\/\d+$/))
+    })
+
+    it('prefills split time from the playhead and links standalone sources', async () => {
+      const { user } = openApp('/sources/5')
+      const list = await screen.findByRole('list', { name: 'Chapters' })
+      await user.click(within(list).getByRole('button', { name: 'Play scene 2' }))
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      const atField = await screen.findByRole('textbox', { name: 'Split at' })
+      expect(atField).toHaveValue('6:58')
+      await user.click(screen.getByRole('button', { name: 'Split here' }))
+      const link = await screen.findByRole('link', { name: /Part 2/ })
+      expect(link).toHaveAttribute('href', expect.stringMatching(/^\/sources\/\d+$/))
+    })
   })
 })

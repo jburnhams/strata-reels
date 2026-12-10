@@ -20,6 +20,7 @@ from app.models import Source
 
 STAGES = [
     "hash",
+    "clip",
     "proxy",
     "thumbnails",
     "peaks",
@@ -102,7 +103,7 @@ def test_a_new_tape_runs_every_stage_in_one_job_and_once(engine: Engine, tmp_pat
     assert done.result == WAITING | {"stages": dict.fromkeys(RAN, "done") | {"check_chapters": "waiting"}}
     digest = hashlib.sha256(content).hexdigest()
     assert sha256_of(engine, source.id) == digest
-    assert made(source) == {"hash": None} | dict.fromkeys(RAN[1:-3], True) | {
+    assert made(source) == {"hash": None, "clip": None} | dict.fromkeys(RAN[2:-3], True) | {
         "name_people": None,  # a gate: approved by its policy, nothing made
         "still_colour": None,  # for a still picture only
         "describe": 2,
@@ -127,7 +128,7 @@ def test_a_cleared_stage_runs_again_and_finds_its_result_stored(engine: Engine, 
     (job,) = jobs.work(q)
     assert job.state == "done"
     # the shots and what follows them ran again, each finding the same request stored; the rest were not touched
-    assert made(source) == {"hash": None, "proxy": True, "thumbnails": True, "peaks": True, "transcript": True, "speakers": True, "audio_stems": True, "speaker_stems": True} | {
+    assert made(source) == {"hash": None, "clip": None, "proxy": True, "thumbnails": True, "peaks": True, "transcript": True, "speakers": True, "audio_stems": True, "speaker_stems": True} | {
         "shots": False, "keyframes": False, "scenes": False, "colour": False, "faces": False, "describe": 0,
         "chapters": False, "name_chapters": 0, "face_tracks": False, "store_faces": False, "name_people": None,
         "cast": False, "still_colour": None,
@@ -186,7 +187,7 @@ def test_the_server_queues_the_tape_and_runs_it_while_it_is_up(db_env: str, tmp_
     assert run["job"]["state"] == "done"
     # no audio stream: the peaks and transcript stages are done with nothing to make
     stages = {s["name"]: s for s in run["stages"]}
-    assert [s["title"] for s in run["stages"]][:2] == ["Read the whole file", "Make a browser copy"]
+    assert [s["title"] for s in run["stages"]][:3] == ["Read the whole file", "Cut the clip", "Make a browser copy"]
     assert stages["peaks"]["state"] == stages["transcript"]["state"] == "done"
     assert sha256_of(engine, 1) == hashlib.sha256(content).hexdigest()
 
@@ -255,7 +256,7 @@ def test_a_tape_added_again_checks_each_step_against_what_is_stored(engine: Engi
     jobs.ingest_later(q, source, again=True, by="ada")  # added again: each step looks
     (job,) = jobs.work(q)
     assert job.state == "done"
-    assert made(source) == {"hash": None, "proxy": True, "thumbnails": False, "peaks": False, "shots": True} | {
+    assert made(source) == {"hash": None, "clip": None, "proxy": True, "thumbnails": False, "peaks": False, "shots": True} | {
         "transcript": False, "speakers": False, "audio_stems": False, "speaker_stems": False, "keyframes": True, "scenes": True, "colour": True, "faces": True, "describe": 2,
         "chapters": True, "name_chapters": 2, "face_tracks": True, "store_faces": True, "name_people": None,
         "cast": True, "still_colour": None,

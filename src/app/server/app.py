@@ -187,6 +187,16 @@ class SourceIn(BaseModel):
     project_id: int | None = None
 
 
+class SplitSourceIn(BaseModel):
+    at: float
+    name: str | None = None
+
+
+class SplitSourceOut(BaseModel):
+    first: sources.Described
+    second: sources.Described
+
+
 class ProjectIn(BaseModel):
     name: str
 
@@ -777,6 +787,14 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         if not new:
             response.status_code = 200
         return sources.Described.of(source)
+
+    @app.post("/api/sources/{source_id}/split", status_code=201)
+    def post_split_source(source_id: int, b: SplitSourceIn, s: DbSession) -> SplitSourceOut:
+        first, second = sources.split(s, one(s, source_id), b.at, name=b.name)
+        q = jobs.queue(records.engine())
+        jobs.ingest_later(q, first)
+        jobs.ingest_later(q, second)
+        return SplitSourceOut(first=sources.Described.of(first), second=sources.Described.of(second))
 
     def one(s: Session, source_id: int) -> sources.Source:
         found = s.get(sources.Source, source_id)
