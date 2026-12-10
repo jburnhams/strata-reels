@@ -5,9 +5,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 ## 2026-12-10
 
 **Precompute and durably cache People tab views (branch `people-precompute-cache`).** Jonathan: the people tab is slow to load, improve by precomputing.
-- `src/app/people.py`: persisted `people-view` and settled `cast-packs-view` snapshots as durable `Result` rows (keyed on face store, answers/skips, capture-date overrides, and cast), parallelized `name_of` lookups, cached `known` identities in memory with in-memory `q` filtering and invalidation on naming, read durable `people-view` snapshots in `project_people`, and added `precompute` / `warm_all` / `invalidate_cast_packs`.
+- `src/app/people.py`: persisted `people-view` and settled `cast-packs-view` snapshots as durable `Result` rows (keyed on face store, answers/skips, capture-date overrides, and cast) with stale-while-revalidate refresh after `KEEP_S`, parallelized `name_of` lookups, cached `known` identities in memory with in-memory `q` filtering and invalidation on naming, read durable `people-view` snapshots in `project_people`, and added `precompute` / `warm_all` / `invalidate_cast_packs`.
 - `src/app/jobs.py`: precompute People tab views at the end of `store_faces` and `cast`.
-- `src/app/server/app.py`: wired `GET /api/people` to `people.known`, added optional `refresh` query flag on `/api/sources/{id}/people`, `/api/sources/{id}/cast-reference-packs`, and `/api/people`, invalidated `cast-packs-view` on slot regeneration, and started a background startup warmer (`people.warm_all`) when the server boots; `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `src/app/server/app.py`: wired `GET /api/people` to `people.known`, added optional `refresh` query flag on `/api/sources/{id}/people`, `/api/sources/{id}/cast-reference-packs`, and `/api/people`, invalidated `cast-packs-view` on slot regeneration, and started a background startup warmer (`people.warm_all`) in server (`processes`) mode; `web/openapi.json` and `web/src/api.generated.ts` regenerated.
 - `tests/unit/test_people.py`: added unit tests for durable `people-view` precomputation, `known` caching/invalidation, and settled vs running `cast-packs-view` caching.
 
 ## 2026-12-09

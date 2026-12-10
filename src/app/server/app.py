@@ -450,6 +450,8 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     # Opened and migrated on the first request that needs it, so a server nobody records on makes no database.
     records = add_database(app, db.PROJECT, default=db.default_url)
     if run_jobs != "off":
+        # Only warm on boot in real server mode ("processes"); tests run with "threads" or "off" and should not
+        # spawn stray background threads against strata-models.
         _run_jobs(
             app,
             jobs.Runner(records, isolate=run_jobs == "processes"),

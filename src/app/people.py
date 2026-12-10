@@ -372,8 +372,9 @@ _kept: dict[tuple[str, str, object], tuple[float, Any]] = {}
 _kept_locks: dict[tuple[str, str, object], threading.Lock] = {}
 _kept_meta_lock = threading.Lock()
 _cast_ref_gen: dict[str, int] = {}
-_seen_views: dict[str, set[int]] = {}
-_forgotten_views: dict[str, set[int]] = {}
+_max_view_id: dict[str, int] = {}
+_forgotten_upto: dict[str, int] = {}
+_revalidating: set[tuple[str, str, int]] = set()
 
 
 def _db_url(db: Session) -> str:
@@ -382,12 +383,66 @@ def _db_url(db: Session) -> str:
 
 def _remember_view(url: str, result_id: int) -> None:
     with _kept_meta_lock:
-        _seen_views.setdefault(url, set()).add(result_id)
+        if result_id > _max_view_id.get(url, 0):
+            _max_view_id[url] = result_id
 
 
 def _is_forgotten_view(url: str, result_id: int) -> bool:
     with _kept_meta_lock:
-        return result_id in _forgotten_views.get(url, ())
+        return result_id <= _forgotten_upto.get(url, 0)
+
+
+def _clear_kept_for_refresh(url: str, kept_id: int) -> None:
+    """Drop in-memory face-store entries that `people_of` and `cast_ages` read so `?refresh=true` always fetches live."""
+    _kept.pop((url, "said", kept_id), None)
+    for k in [
+        k
+        for k in _kept
+        if k[0] == url
+        and (
+            k[1] in ("identity", "name", "estimate_dob")
+            or (k[1] == "groups" and isinstance(k[2], tuple) and k[2][0] == kept_id)
+        )
+    ]:
+        _kept.pop(k, None)
+
+
+def _is_stale_snapshot(row: Result) -> bool:
+    created = row.created
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=datetime.UTC)
+    return (datetime.datetime.now(datetime.UTC) - created).total_seconds() >= KEEP_S
+
+
+def _revalidate_in_background(db: Session, kind: str, source_id: int) -> None:
+    """Refresh an aged durable view in the background (stale-while-revalidate) so external strata-models edits surface
+    within KEEP_S without blocking the tab."""
+    engine = db.get_bind().engine
+    if engine.url.database in (None, "", ":memory:"):
+        return
+    key = (str(engine.url), kind, source_id)
+    with _kept_meta_lock:
+        if key in _revalidating:
+            return
+        _revalidating.add(key)
+
+    def _run() -> None:
+        try:
+            with Session(engine) as s:
+                src = s.get(Source, source_id)
+                if src is None:
+                    return
+                if kind == VIEW_KIND:
+                    people_of(s, src, done=False, refresh=True)
+                elif kind == PACKS_VIEW_KIND:
+                    cast_reference_packs(s, src, refresh=True)
+        except Exception:
+            log.warning("background revalidation of %s failed for source %s", kind, source_id, exc_info=True)
+        finally:
+            with _kept_meta_lock:
+                _revalidating.discard(key)
+
+    threading.Thread(target=_run, name=f"revalidate-{kind}-{source_id}", daemon=True).start()
 
 
 def _reuse(db: Session, what: str, key: object, make: Callable[[], Any]) -> Any:
@@ -413,9 +468,9 @@ def _reuse(db: Session, what: str, key: object, make: Callable[[], Any]) -> Any:
 def forget() -> None:
     """Drop everything kept: the next read asks the face store again."""
     with _kept_meta_lock:
-        for url, ids in _seen_views.items():
-            _forgotten_views.setdefault(url, set()).update(ids)
-        _seen_views.clear()
+        for url, high in _max_view_id.items():
+            if high > _forgotten_upto.get(url, 0):
+                _forgotten_upto[url] = high
     _kept.clear()
     _cast_ref_gen.clear()
 
@@ -560,44 +615,59 @@ class People(ApiModel):
     done: bool
 
 
+def _current_snapshot(db: Session, source: Source, kind: str, want: Mapping[str, Any]) -> Result | None:
+    for r in results.current(db, source, kind):
+        if all(r.parameters.get(k) == v for k, v in want.items()):
+            return r
+    return None
+
+
+def _save_snapshot(
+    db: Session,
+    source: Source,
+    kind: str,
+    provenance: results.Provenance,
+    params: Mapping[str, Any],
+    payload: dict[str, Any],
+    *,
+    job_id: int | None = None,
+) -> Result:
+    save_params = dict(params)
+    existing = _current_snapshot(db, source, kind, params)
+    if existing is not None:
+        save_params["rev"] = int(existing.parameters.get("rev", 0)) + 1
+    row, _ = results.record(
+        db,
+        source,
+        kind,
+        provenance,
+        inputs=[source.sha256 or ""],
+        parameters=save_params,
+        payload=payload,
+        job_id=job_id,
+    )
+    _remember_view(_db_url(db), row.id)
+    return row
+
+
 def _view_params(db: Session, source: Source, kept: Result) -> dict[str, Any]:
     return {"store": kept.cache_key, "said": said_key(db, source), "version": VIEW_VERSION}
 
 
 def _current_view(db: Session, source: Source, kept: Result) -> Result | None:
-    want = _view_params(db, source, kept)
-    for r in results.current(db, source, VIEW_KIND):
-        if (
-            r.parameters.get("store") == want["store"]
-            and r.parameters.get("said") == want["said"]
-            and r.parameters.get("version") == want["version"]
-        ):
-            return r
-    return None
+    return _current_snapshot(db, source, VIEW_KIND, _view_params(db, source, kept))
 
 
 def _save_view(db: Session, source: Source, kept: Result, view: People, *, job_id: int | None = None) -> Result:
-    params = _view_params(db, source, kept)
-    for r in results.current(db, source, VIEW_KIND):
-        if (
-            r.parameters.get("store") == params["store"]
-            and r.parameters.get("said") == params["said"]
-            and r.parameters.get("version") == params["version"]
-        ):
-            params["rev"] = int(r.parameters.get("rev", 0)) + 1
-            break
-    row, _ = results.record(
+    return _save_snapshot(
         db,
         source,
         VIEW_KIND,
         VIEW_PROVENANCE,
-        inputs=[source.sha256 or ""],
-        parameters=params,
-        payload=view.model_dump(mode="json"),
+        _view_params(db, source, kept),
+        view.model_dump(mode="json"),
         job_id=job_id,
     )
-    _remember_view(_db_url(db), row.id)
-    return row
 
 
 def _names_of(db: Session, ids: Sequence[int]) -> dict[int, str | None]:
@@ -630,15 +700,13 @@ def people_of(db: Session, source: Source, *, done: bool, refresh: bool = False)
     _forget_old()
     url = _db_url(db)
     if refresh:
-        _kept.pop((url, "said", kept.id), None)
-        for k in [
-            k for k in _kept if k[0] == url and k[1] == "groups" and isinstance(k[2], tuple) and k[2][0] == kept.id
-        ]:
-            _kept.pop(k, None)
+        _clear_kept_for_refresh(url, kept.id)
     else:
         cached = _current_view(db, source, kept)
         if cached is not None and not _is_forgotten_view(url, cached.id):
             _remember_view(url, cached.id)
+            if _is_stale_snapshot(cached):
+                _revalidate_in_background(db, VIEW_KIND, source.id)
             return People.model_validate({**cached.payload, "done": done})
     faces: dict[str, list[int]] = kept.payload["faces"]
     said: dict[int, tuple[int | None, str | None]] = _reuse(
@@ -812,6 +880,8 @@ def project_people(db: Session, tapes: Sequence[Source]) -> ProjectPeople:
         cached = _current_view(db, source, kept)
         if cached is not None and not _is_forgotten_view(url, cached.id):
             _remember_view(url, cached.id)
+            if _is_stale_snapshot(cached):
+                _revalidate_in_background(db, VIEW_KIND, source.id)
             for p in cached.payload.get("people", ()):
                 per[int(p["id"])].append(
                     (source, int(p["tracks"]), float(p["seconds"]), p.get("face"), p.get("crop"), p.get("name"))
@@ -1626,17 +1696,7 @@ def _packs_view_params(db: Session, source: Source, kept: Result) -> dict[str, A
 
 
 def _current_packs_view(db: Session, source: Source, kept: Result) -> Result | None:
-    want = _packs_view_params(db, source, kept)
-    for r in results.current(db, source, PACKS_VIEW_KIND):
-        if (
-            r.parameters.get("store") == want["store"]
-            and r.parameters.get("said") == want["said"]
-            and r.parameters.get("dates") == want["dates"]
-            and r.parameters.get("cast") == want["cast"]
-            and r.parameters.get("version") == want["version"]
-        ):
-            return r
-    return None
+    return _current_snapshot(db, source, PACKS_VIEW_KIND, _packs_view_params(db, source, kept))
 
 
 def _save_packs_view(
@@ -1647,29 +1707,15 @@ def _save_packs_view(
     *,
     job_id: int | None = None,
 ) -> Result:
-    params = _packs_view_params(db, source, kept)
-    for r in results.current(db, source, PACKS_VIEW_KIND):
-        if (
-            r.parameters.get("store") == params["store"]
-            and r.parameters.get("said") == params["said"]
-            and r.parameters.get("dates") == params["dates"]
-            and r.parameters.get("cast") == params["cast"]
-            and r.parameters.get("version") == params["version"]
-        ):
-            params["rev"] = int(r.parameters.get("rev", 0)) + 1
-            break
-    row, _ = results.record(
+    return _save_snapshot(
         db,
         source,
         PACKS_VIEW_KIND,
         PACKS_VIEW_PROVENANCE,
-        inputs=[source.sha256 or ""],
-        parameters=params,
-        payload=payload,
+        _packs_view_params(db, source, kept),
+        payload,
         job_id=job_id,
     )
-    _remember_view(_db_url(db), row.id)
-    return row
 
 
 def invalidate_cast_packs(db: Session, *, source: Source | None = None, identity_id: int | None = None) -> None:
@@ -1699,16 +1745,19 @@ def cast_reference_packs(
     if kept is None:
         return CastReferencePacks(people=[], running=False)
     url = _db_url(db)
-    if not refresh:
-        cached = _current_packs_view(db, source, kept)
-        if (
-            cached is not None
-            and not _is_forgotten_view(url, cached.id)
-            and not cached.payload.get("stale")
-            and not cached.payload.get("running")
-        ):
-            _remember_view(url, cached.id)
-            return CastReferencePacks.model_validate(cached.payload)
+    cached = _current_packs_view(db, source, kept)
+    if refresh:
+        _clear_kept_for_refresh(url, kept.id)
+    elif (
+        cached is not None
+        and not _is_forgotten_view(url, cached.id)
+        and not cached.payload.get("stale")
+        and not cached.payload.get("running")
+    ):
+        _remember_view(url, cached.id)
+        if _is_stale_snapshot(cached):
+            _revalidate_in_background(db, PACKS_VIEW_KIND, source.id)
+        return CastReferencePacks.model_validate(cached.payload)
     ages = cast_ages(db, source)
     out_people: list[CastPersonPacks] = []
     running = False
@@ -1734,7 +1783,11 @@ def cast_reference_packs(
             )
         )
     result = CastReferencePacks(people=out_people, running=running)
-    _save_packs_view(db, source, kept, result.model_dump(mode="json"), job_id=job_id)
+    if not running:
+        _save_packs_view(db, source, kept, result.model_dump(mode="json"), job_id=job_id)
+    elif cached is not None and not cached.payload.get("stale"):
+        # Clear any previously settled snapshot once without writing on every subsequent running poll.
+        _save_packs_view(db, source, kept, {"stale": True, "people": [], "running": False}, job_id=job_id)
     return result
 
 
