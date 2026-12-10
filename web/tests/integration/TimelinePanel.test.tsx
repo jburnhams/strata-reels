@@ -262,6 +262,8 @@ describe('Timeline tab', () => {
         duration: 105.6,
         video: null,
         added: '2026-12-10T09:00:00Z',
+        clip_start: null,
+        clip_end: null,
       },
       {
         id: unknownAudioId,
@@ -272,6 +274,8 @@ describe('Timeline tab', () => {
         duration: null,
         video: null,
         added: '2026-12-10T09:00:00Z',
+        clip_start: null,
+        clip_end: null,
       },
     )
     mock.projects[0]!.sourceIds.push(audioId, unknownAudioId)
@@ -320,6 +324,8 @@ describe('Timeline tab', () => {
         duration: 105.6,
         video: null,
         added: '2026-12-10T09:00:00Z',
+        clip_start: null,
+        clip_end: null,
       },
       {
         id: clipId,
@@ -330,6 +336,8 @@ describe('Timeline tab', () => {
         duration: 30,
         video: { codec: 'h264', field_order: null, height: 1080, rate: '30', width: 1920 },
         added: '2026-12-10T09:00:00Z',
+        clip_start: null,
+        clip_end: null,
       },
     )
     mock.projects[0]!.sourceIds = [audioId, clipId]

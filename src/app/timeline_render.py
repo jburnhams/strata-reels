@@ -48,7 +48,7 @@ from strata_python.grade import Grade, Look
 from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
-from app import colour, looks, projects, renders, results, settings, timeline_doc, timelines
+from app import colour, derived, looks, projects, renders, results, settings, timeline_doc, timelines
 from app.models import Project, Source, TimelineRender, TimelineRevision
 
 KIND = "timeline-render"
@@ -612,13 +612,20 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
             jobs.same_footage(s.path, s.fingerprint)
             sources[it.source_id] = s
         src = sources[it.source_id]
+        clip_off = mediatime.rational(f"{src.clip_start:.6f}") if src.clip_start else Fraction(0)
         audio = tuple(render.AudioStem(path, gain_db=g, mute=m) for _, path, g, m in it.stems)
         for name, path, _, _ in it.stems:
             stem_labels[path] = f"stem:{src.id}:{name}"
+        if audio and clip_off:
+            cut_path = derived.media_info(db, src)[0]
+            span = mediatime.Span.of(it.start, it.end)
+        else:
+            cut_path = src.path
+            span = mediatime.Span(mediatime.rational(it.start) + clip_off, mediatime.rational(it.end) + clip_off)
         cuts.append(
             render.Cut(
-                src.path,
-                mediatime.Span.of(it.start, it.end),
+                cut_path,
+                span,
                 gain_db=it.gain_db,
                 audio_stems=audio,
                 grade=it.grade,

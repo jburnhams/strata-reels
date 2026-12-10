@@ -10,6 +10,7 @@ ffprobe's reason, before anything is stored."""
 
 import datetime
 import os
+import re
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 from strata_python import files, media
 from strata_python.contracts import ApiModel
 
-from app.models import Source
+from app.models import ProjectSource, Source
 
 
 class SourceError(ValueError):
@@ -74,6 +75,8 @@ class Described(ApiModel):
     duration: float | None
     video: Video | None  # None for a sound
     added: datetime.datetime
+    clip_start: float | None = None
+    clip_end: float | None = None
 
     @classmethod
     def of(cls, s: Source) -> "Described":
@@ -94,8 +97,32 @@ class Described(ApiModel):
         a = s.added  # SQLite keeps no zone, so its times come back naive; every time stored here is UTC
         added = a.replace(tzinfo=datetime.UTC) if a.tzinfo is None else a.astimezone(datetime.UTC)
         return cls(
-            id=s.id, name=s.name, kind=kind, path=s.path, size=s.size, duration=s.duration, video=video, added=added
+            id=s.id,
+            name=s.name,
+            kind=kind,
+            path=s.path,
+            size=s.size,
+            duration=s.duration,
+            video=video,
+            added=added,
+            clip_start=s.clip_start,
+            clip_end=s.clip_end,
         )
+
+
+def is_clipped(s: Source) -> bool:
+    """Whether `s` represents a sub-clip (`[clip_start, clip_end]`) of its underlying file."""
+    return s.clip_start is not None or s.clip_end is not None
+
+
+def clip_bounds(s: Source) -> tuple[float, float | None]:
+    """`(start_s, end_s)` in underlying-file seconds (`end_s` is None for the file's end)."""
+    return (0.0 if s.clip_start is None else float(s.clip_start)), (None if s.clip_end is None else float(s.clip_end))
+
+
+def raw_duration(s: Source) -> float | None:
+    """Full duration of the underlying file from ffprobe."""
+    return media.Probe.from_json(s.path, s.probe).duration
 
 
 def as_json(s: Source) -> dict[str, Any]:
@@ -112,18 +139,30 @@ def add(db: Session, path: str, probe: Callable[[str], media.Probe] = media.prob
         fingerprint = files.quick_fingerprint(path)
     except OSError as e:  # there, but not ours to read (permissions, a drive gone mid-read): a refusal, not a crash
         raise SourceError(f"{os.path.basename(path)} cannot be read: {e.strerror or e}") from e
-    found = by_fingerprint(db, fingerprint)
-    if found is not None:
-        if found.path != path:
-            found.path, found.name = path, os.path.basename(path)
+    existing = all_by_fingerprint(db, fingerprint)
+    if existing:
+        changed = False
+        for row in existing:
+            if row.path != path:
+                row.path = path
+                if not is_clipped(row):
+                    row.name = os.path.basename(path)
+                changed = True
+        if changed:
             db.commit()
-        return found, False
+        whole = next((r for r in existing if not is_clipped(r)), existing[0])
+        return whole, False
     try:
         info = probe(path)
     except media.MediaError as e:
         raise SourceError(f"{os.path.basename(path)} is not footage ffprobe can read: {e}") from e
     if _picture(info) is None and info.audio is None:
         raise SourceError(f"{os.path.basename(path)} has no picture or sound")
+    # Re-check after probing (ffprobe can take seconds; another request may have added the same file meanwhile).
+    raced = all_by_fingerprint(db, fingerprint)
+    if raced:
+        whole = next((r for r in raced if not is_clipped(r)), raced[0])
+        return whole, False
     source = Source(
         fingerprint=fingerprint,
         path=path,
@@ -146,7 +185,90 @@ def add(db: Session, path: str, probe: Callable[[str], media.Probe] = media.prob
 
 
 def by_fingerprint(db: Session, fingerprint: str) -> Source | None:
-    return db.scalars(select(Source).where(Source.fingerprint == fingerprint)).first()
+    return db.scalars(select(Source).where(Source.fingerprint == fingerprint).order_by(Source.id)).first()
+
+
+def all_by_fingerprint(db: Session, fingerprint: str) -> list[Source]:
+    return list(db.scalars(select(Source).where(Source.fingerprint == fingerprint).order_by(Source.id)))
+
+
+MIN_SPLIT_S = 0.1
+_PART_RE = re.compile(r"^(?P<base>.+?) \(Part (?P<num>\d+)\)$")
+
+
+def _next_part_name(db: Session, source: Source) -> str:
+    stem, ext = os.path.splitext(source.name)
+    m = _PART_RE.match(stem)
+    base = m.group("base") if m else stem
+    siblings = all_by_fingerprint(db, source.fingerprint)
+    used = {s.name for s in siblings}
+    n = (int(m.group("num")) + 1) if m else 2
+    while f"{base} (Part {n}){ext}" in used:
+        n += 1
+    return f"{base} (Part {n}){ext}"
+
+
+def split(db: Session, source: Source, at: float, *, name: str | None = None) -> tuple[Source, Source]:
+    """Split a video `source` at `at` seconds (relative to the start of `source`).
+
+    Ends `source` at `at` (`clip_end`) and creates a new `Source` record referencing the same underlying file from `at`
+    to the previous end, adding the new source to every project `source` belongs to right after it. Raises `ValueError`
+    for non-video sources or an out-of-range split point."""
+    if kind(source) != "video":
+        raise ValueError(f"{source.name} is not a video: only videos can be split")
+    dur = source.duration
+    if dur is None or dur <= MIN_SPLIT_S * 2:
+        raise ValueError(f"{source.name} has no known duration to split")
+    if not (MIN_SPLIT_S <= at <= dur - MIN_SPLIT_S):
+        raise ValueError(f"split point {at:.2f}s must be between {MIN_SPLIT_S:.1f}s and {dur - MIN_SPLIT_S:.2f}s")
+
+    base_start, old_end = clip_bounds(source)
+    raw_dur = raw_duration(source)
+    effective_end = old_end if old_end is not None else (base_start + dur if raw_dur is None else raw_dur)
+    split_file_t = round(base_start + float(at), 6)
+
+    new_name = name.strip() if name and name.strip() else _next_part_name(db, source)
+    source.clip_end = split_file_t
+    source.duration = round(split_file_t - base_start, 6)
+
+    second = Source(
+        fingerprint=source.fingerprint,
+        path=source.path,
+        name=new_name,
+        size=source.size,
+        duration=round(max(0.0, effective_end - split_file_t), 6),
+        probe=source.probe,
+        sha256=source.sha256,
+        clip_start=split_file_t,
+        clip_end=old_end,
+    )
+    db.add(second)
+    db.flush()
+
+    # Add `second` to every project `source` belongs to, directly after `source`'s position.
+    memberships = list(db.scalars(select(ProjectSource).where(ProjectSource.source_id == source.id)))
+    for m in memberships:
+        later = list(
+            db.scalars(
+                select(ProjectSource)
+                .where(ProjectSource.project_id == m.project_id, ProjectSource.position > m.position)
+                .order_by(ProjectSource.position.desc())
+            )
+        )
+        for row in later:
+            row.position += 1
+        db.add(
+            ProjectSource(
+                project_id=m.project_id,
+                source_id=second.id,
+                position=m.position + 1,
+                look=m.look,
+                look_strength=m.look_strength,
+            )
+        )
+
+    db.commit()
+    return source, second
 
 
 def all_sources(db: Session) -> list[Source]:

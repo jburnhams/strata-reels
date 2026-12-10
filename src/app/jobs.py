@@ -122,6 +122,7 @@ def inputs_in(engine: Engine, subject: str) -> dict[str, Any]:
             raise KeyError(f"there is no source {source_id}")
         return {
             "fingerprint": source.fingerprint,
+            "clip": [source.clip_start, source.clip_end],
             "scene_marks": scenes.marks_key(scenes.marks(s, source)),
             "chapter_marks": chapters.marks_key(chapters.marks(s, source)),
             "face_said": people.said_key(s, source),
@@ -157,6 +158,16 @@ def _hash(ctx: Context) -> dict[str, Any]:
         source.sha256 = digest
         s.commit()
     return {"sha256": digest}
+
+
+def _clip(ctx: Context) -> dict[str, Any]:
+    with Session(_records(), expire_on_commit=False) as s:
+        source = _source(s, ctx)
+        if not sources.is_clipped(source):
+            return {"result": None, "skipped": "whole file"}
+        _same_footage(source.path, source.fingerprint)
+        r, new = derived.make_clip(s, source, job_id=ctx.app.job_id)
+        return _found(ctx, r, new, file=r.file)
 
 
 def _video_only(stage: Callable[[Context], dict[str, Any]]) -> Callable[[Context], dict[str, Any]]:
@@ -376,10 +387,11 @@ TAPE = Pipeline(
     "tape",
     [
         step("hash", _hash, keys=("fingerprint",), resources=("disk",), label="Read the whole file"),
-        step("proxy", _asset("proxy"), needs=("hash",), version=_recipe("proxy"), resources=("disk",), label="Make a browser copy"),
-        step("thumbnails", _asset("thumbnails"), needs=("hash",), version=_recipe("thumbnails"), resources=("disk",), label="Make thumbnails"),
-        step("peaks", _asset("peaks"), needs=("hash",), version=_recipe("peaks"), resources=("disk",), label="Draw the sound"),
-        step("shots", _video_only(_shots), needs=("hash",), version=_version(shots.ASK, str(shots.BLACK_SHARE)), label="Find the shots"),
+        step("clip", _clip, needs=("hash",), keys=("clip",), version=_version(derived.CLIP), resources=("disk",), label="Cut the clip"),
+        step("proxy", _asset("proxy"), needs=("clip",), version=_recipe("proxy"), resources=("disk",), label="Make a browser copy"),
+        step("thumbnails", _asset("thumbnails"), needs=("clip",), version=_recipe("thumbnails"), resources=("disk",), label="Make thumbnails"),
+        step("peaks", _asset("peaks"), needs=("clip",), version=_recipe("peaks"), resources=("disk",), label="Draw the sound"),
+        step("shots", _video_only(_shots), needs=("clip",), version=_version(shots.ASK, str(shots.BLACK_SHARE)), label="Find the shots"),
         step("keyframes", _video_only(_keyframes), needs=("shots",), version=_version(shots.KEYFRAMES), resources=("disk",), label="Take pictures of each shot"),
         step("scenes", _video_only(_scenes), needs=("shots", "keyframes"), keys=("scene_marks",), version=scenes.VERSION, label="Group the shots into scenes"),
         step("colour", _video_only(_colour), needs=("keyframes",), version=colour.VERSION, label="Work out each shot's colour fix"),
@@ -389,9 +401,9 @@ TAPE = Pipeline(
         step("store_faces", _video_only(_store_faces), needs=("face_tracks",), version=_version(people.TAG), label="Keep the faces"),
         gate("name_people", needs=("store_faces",), auto=_all_named, label="Name the people"),
         step("cast", _video_only(_cast), needs=("name_people", "scenes", "keyframes"), keys=("face_said",), version=people.VERSION, label="Find who is in each scene"),
-        step("transcript", _transcript, needs=("hash",), version=_version(speech.PARAMETERS, speech.AUDIO_PARAMETERS), label="Write down what is said"),
-        step("speakers", _speakers, needs=("hash",), version=_version(speakers.PARAMETERS), label="Tell the voices apart"),
-        step("audio_stems", _audio_stems, needs=("hash",), version=_version(stems.PARAMETERS), label="Split the sound into stems"),
+        step("transcript", _transcript, needs=("clip",), version=_version(speech.PARAMETERS, speech.AUDIO_PARAMETERS), label="Write down what is said"),
+        step("speakers", _speakers, needs=("clip",), version=_version(speakers.PARAMETERS), label="Tell the voices apart"),
+        step("audio_stems", _audio_stems, needs=("clip",), version=_version(stems.PARAMETERS), label="Split the sound into stems"),
         step("speaker_stems", _speaker_stems, needs=("audio_stems", "speakers"), version=_version(stems.SPEAKER_STEMS_KIND, stems.SAMPLE_RATE), label="Split each voice into a track"),
         step("describe", _video_only(_describe), needs=("scenes", "transcript", "cast"), version=_version(describe.PRESET, describe.FRAMES, speech.SAID_CHARS), label="Describe the scenes"),
         step("chapters", _video_only(_chapters), needs=("scenes", "describe"), keys=("chapter_marks",), version=_version(chapters.VERSION, chapters.PARAMETERS), label="Group the scenes into chapters"),
@@ -409,6 +421,7 @@ def store() -> DbStore:
 # The stages that stand on what is outside the pipeline's keys: a file in the app's home (which can be deleted) or
 # strata-models' model and settings (which can change). Each checks those against its stored result when it runs.
 RECHECKED = (
+    "clip",
     "proxy",
     "thumbnails",
     "peaks",

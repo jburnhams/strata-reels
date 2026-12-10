@@ -69,23 +69,24 @@ def diarize(db: Session, source: Source, *, model: str | None = None, job_id: in
         raise ValueError(f"{source.name} has no content hash yet: its speakers wait for the hash job")
     if not speech.has_sound(source):
         raise ValueError(f"{source.name} has no sound: there is nobody to hear")
+    src_path, src_sha, _ = derived.media_info(db, source)
     kind = kind_of(model)
     now = sm.role_settings(ROLE)
     if model is None and now is not None:
         planned = results.Provenance(role=ROLE, model=now.model, settings_hash=now.settings_hash)
-        found = results.find(db, results.cache_key(kind, [source.sha256], planned, PARAMETERS))
+        found = results.find(db, results.cache_key(kind, [src_sha], planned, PARAMETERS))
         if found is not None and os.path.isdir(derived.path_of(found)):
             return found, False
     if model is not None:  # a named model's settings are not known ahead: the stored answer stands until asked again
         found = next(iter(results.current(db, source, kind)), None)
         if found is not None and os.path.isdir(derived.path_of(found)):
             return found, False
-    ask = {"path": os.path.abspath(source.path), **ASK}
+    ask = {"path": os.path.abspath(src_path), **ASK}
     results.release(db)
     answer, served = sm.run_with_provenance(ROLE, ask, APP, priority="low", model=model)
     got = sm.Diarization.from_json(answer)
     provenance = results.Provenance.of(ROLE, dataclasses.asdict(served))
-    rel = _folder(results.cache_key(kind, [source.sha256], provenance, PARAMETERS))
+    rel = _folder(results.cache_key(kind, [src_sha], provenance, PARAMETERS))
     folder = os.path.join(settings.SETTINGS.home(), rel)
     os.makedirs(folder, exist_ok=True)
     files: dict[str, str] = {}
@@ -106,7 +107,7 @@ def diarize(db: Session, source: Source, *, model: str | None = None, job_id: in
         source,
         kind,
         provenance,
-        inputs=[source.sha256],
+        inputs=[src_sha],
         parameters=PARAMETERS,
         payload={
             "turns": [[round(t.start, 3), round(t.end, 3), t.speaker] for t in got.turns],

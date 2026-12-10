@@ -128,20 +128,23 @@ def transcribe(db: Session, source: Source, *, job_id: int | None = None) -> tup
     """The source's current transcript, asked of strata-models unless the same request is stored, and whether it is
     new. ValueError for a source with no hash or no sound; strata-models' `Unavailable` and `JobFailed` pass through
     (the job queue retries them)."""
+    from app import derived
+
     if source.sha256 is None:
         raise ValueError(f"{source.name} has no content hash yet: its speech waits for the hash job")
     if not has_sound(source):
         raise ValueError(f"{source.name} has no sound: there is nothing to transcribe")
+    src_path, src_sha, _ = derived.media_info(db, source)
     audio_only = sources.kind(source) == "audio"
     ask_opts = ASK_AUDIO if audio_only else ASK
     params = AUDIO_PARAMETERS if audio_only else PARAMETERS
     now = sm.role_settings(ROLE)
     if now is not None:
         planned = results.Provenance(role=ROLE, model=now.model, settings_hash=now.settings_hash)
-        found = results.find(db, results.cache_key("transcript", [source.sha256], planned, params))
+        found = results.find(db, results.cache_key("transcript", [src_sha], planned, params))
         if found is not None:
             return found, False
-    ask = {"path": os.path.abspath(source.path), **ask_opts}
+    ask = {"path": os.path.abspath(src_path), **ask_opts}
     results.release(db)
     answer, served = sm.run_with_provenance(ROLE, ask, APP, priority="low")
     return results.record(
@@ -149,7 +152,7 @@ def transcribe(db: Session, source: Source, *, job_id: int | None = None) -> tup
         source,
         "transcript",
         results.Provenance.of(ROLE, dataclasses.asdict(served)),
-        inputs=[source.sha256],
+        inputs=[src_sha],
         parameters=params,
         payload=payload_of(answer),
         job_id=job_id,

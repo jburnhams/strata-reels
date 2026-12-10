@@ -133,10 +133,11 @@ def measure(
 
     jobs.same_footage(source.path, source.fingerprint)
     path = source.path
+    file_start = start + (source.clip_start or 0.0)
     results.release(db)
     answer, served = sm.run_with_provenance(
         ROLE,
-        {"path": path, "start": start, "seconds": seconds, "highpass": highpass},
+        {"path": path, "start": file_start, "seconds": seconds, "highpass": highpass},
         shots.APP,
         priority="high",
     )

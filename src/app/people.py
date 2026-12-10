@@ -82,8 +82,7 @@ Status = Literal["named", "not-face", "skipped", "hidden", "open"]
 def track(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Result, bool]:
     """The tape's face tracks, asked of strata-models unless the same request is stored, and whether they are new.
     KeyError before the shots are found."""
-    if source.sha256 is None:
-        raise ValueError(f"{source.name} has no content hash yet")
+    src_path, src_sha, _ = derived.media_info(db, source)
     found = shots.current(db, source)
     if found is None:
         raise KeyError(f"{source.name} has no shots yet: its faces are followed shot by shot")
@@ -92,18 +91,18 @@ def track(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
     key: str | None = None
     if now is not None:
         planned = results.Provenance(role=ROLE, model=now.model, settings_hash=now.settings_hash)
-        key = results.cache_key("face-tracks", [source.sha256], planned, params)
+        key = results.cache_key("face-tracks", [src_sha], planned, params)
         stored = results.find(db, key)
         if stored is not None and os.path.isfile(_file(stored)):
             return stored, False
     # Each result keeps its own files (results are append-only): the folder is the planned model and settings' key, so
     # a changed model writes beside the old tracks, not over them; with the plan unknown, a folder of its own.
-    folder_key = key or results.cache_key("face-tracks", [source.sha256], FOLDER, {**params, "nonce": uuid.uuid4().hex})
+    folder_key = key or results.cache_key("face-tracks", [src_sha], FOLDER, {**params, "nonce": uuid.uuid4().hex})
     rel = os.path.join(derived.folder(folder_key), "face-tracks")
     folder = os.path.join(settings.SETTINGS.home(), rel)
     os.makedirs(folder, exist_ok=True)
     cuts = [float(mediatime.rational(s["start"])) for s in found.payload["shots"][1:]]
-    ask = {"path": os.path.abspath(source.path), "cuts": cuts, "out_dir": os.path.join(folder, "stills"), **ASK}
+    ask = {"path": os.path.abspath(src_path), "cuts": cuts, "out_dir": os.path.join(folder, "stills"), **ASK}
     results.release(db)
     answer, served = sm.run_with_provenance(ROLE, ask, APP, priority="low")
     got = sm.FaceTracks.from_json(answer)
@@ -115,7 +114,7 @@ def track(db: Session, source: Source, *, job_id: int | None = None) -> tuple[Re
         source,
         "face-tracks",
         results.Provenance.of(ROLE, dataclasses.asdict(served)),
-        inputs=[source.sha256],
+        inputs=[src_sha],
         parameters=params,
         payload=outline(got),
         file=rel,

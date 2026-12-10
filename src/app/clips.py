@@ -83,6 +83,9 @@ def resolve(db: Session, source: Source, level: Level, index: int) -> Clip:
     start, end = mediatime.rational(item["start"]), mediatime.rational(item["end"])
     if end <= start:
         raise ValueError(f"{level} {index + 1} has an empty span")
+    if source.clip_start:
+        off = mediatime.rational(f"{source.clip_start:.6f}")
+        start, end = start + off, end + off
     jobs.same_footage(source.path, source.fingerprint)
     container = render.stream_container(media.Probe.from_json(source.path, source.probe))
     return Clip(

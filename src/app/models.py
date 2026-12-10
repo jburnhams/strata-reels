@@ -48,7 +48,7 @@ class Source(Base):
     __tablename__ = "sources"
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
-    fingerprint: Mapped[str] = mapped_column(String(80), unique=True)
+    fingerprint: Mapped[str] = mapped_column(String(80), index=True)
     path: Mapped[str] = mapped_column(
         String(4096)
     )  # where it was last seen; the fingerprint, not the path, is what it is
@@ -56,13 +56,17 @@ class Source(Base):
     size: Mapped[int] = mapped_column(BigInteger)  # bytes: a digitised tape is several GB, past a 32-bit integer
     duration: Mapped[
         float | None
-    ]  # seconds, ffprobe's; exact times come from the streams' rates (strata_python.mediatime)
+    ]  # seconds (effective clip length when clipped, else ffprobe's); exact times come from strata_python.mediatime
     probe: Mapped[dict[str, Any]] = mapped_column(JSON)
     added: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
     # The full SHA-256 of the content, its identity in every cache key and render manifest (spec §3 MediaAsset). Reading
     # a tape of several GB takes a while, so it is filled in by the `hash` stage of the tape's pipeline after the source is added (`jobs`), and is
     # None until then: nothing that needs it may run before it.
     sha256: Mapped[str | None] = mapped_column(String(64), default=None, index=True)
+    # Optional sub-clip bounds (seconds from the start of the underlying file) when a video file has been split into
+    # multiple source records. None means the start / end of the underlying file.
+    clip_start: Mapped[float | None] = mapped_column(Float, default=None)
+    clip_end: Mapped[float | None] = mapped_column(Float, default=None)
 
 
 class Project(Base):

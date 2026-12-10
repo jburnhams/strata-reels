@@ -35,7 +35,7 @@ from strata_python.contracts import ApiModel
 from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
-from app import colour, looks, projects, results, settings
+from app import colour, derived, looks, projects, results, settings
 from app.models import Project, Reel, Render, Revision, Source
 
 KIND = "render"
@@ -304,6 +304,7 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
     audio_stem_cls = getattr(render, "AudioStem", None)
     for c, pieces, (mine, _) in zip(rev.clips, snap.pieces, snap.cut_looks, strict=True):
         src = sources[int(c["source_id"])]
+        clip_off = mediatime.rational(f"{src.clip_start:.6f}") if src.clip_start else Fraction(0)
         mix = c.get("stem_mix")
         if mix:
             if audio_stem_cls is None:
@@ -312,10 +313,11 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
             for st in resolved:
                 stem_labels[st["path"]] = f"stem:{src.id}:{st['name']}"
             audio_stems = tuple(audio_stem_cls(st["path"], gain_db=st["gain_db"], mute=st["mute"]) for st in resolved)
+            cut_path = derived.media_info(db, src)[0] if clip_off else src.path
             for a, b, g in pieces:
                 cuts.append(
                     render.Cut(
-                        src.path,
+                        cut_path,
                         mediatime.Span.of(a, b),
                         gain_db=float(c.get("gain_db", 0.0)),
                         audio_stems=audio_stems,
@@ -328,7 +330,7 @@ def make(db: Session, r: Render, *, job_id: int | None = None) -> Render:
                 cuts.append(
                     render.Cut(
                         src.path,
-                        mediatime.Span.of(a, b),
+                        mediatime.Span(mediatime.rational(a) + clip_off, mediatime.rational(b) + clip_off),
                         gain_db=float(c.get("gain_db", 0.0)),
                         grade=g,
                         look=mine,

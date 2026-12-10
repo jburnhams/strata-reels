@@ -13,6 +13,7 @@ import { createTypedApi } from 'strata-react'
 import type { paths, Schema } from './api.generated'
 
 export type Source = Schema<'Described'>
+export type SplitSource = Schema<'SplitSourceOut'>
 export type Video = Schema<'Video'>
 export type Folder = Schema<'Folder'>
 export type Scenes = Schema<'Scenes'>
