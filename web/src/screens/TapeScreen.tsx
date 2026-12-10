@@ -398,11 +398,13 @@ export function parseSplitTime(raw: string): number | null {
 
 function SplitVideo({
   source,
+  duration,
   time,
   projectId,
   onDone,
 }: {
   source: Source
+  duration: number
   time: number
   projectId?: string
   onDone: (res: SplitSource) => void
@@ -411,7 +413,6 @@ function SplitVideo({
   const [atText, setAtText] = useState('')
   const [name, setName] = useState('')
   const [created, setCreated] = useState<Source | null>(null)
-  const duration = source.duration ?? 0
   const action = useAsyncAction(
     async ({ at, nextName }: { at: number; nextName: string }) => {
       const res = await api.post('/api/sources/{source_id}/split', {
@@ -586,6 +587,7 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
         {source.kind === 'video' && source.duration != null && source.duration > 0.2 && (
           <SplitVideo
             source={source}
+            duration={source.duration}
             time={time}
             projectId={projectId}
             onDone={() => {

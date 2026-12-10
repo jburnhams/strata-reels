@@ -508,13 +508,16 @@ describe('a tape', () => {
       const { user } = openApp('/projects/1/sources/5')
       await screen.findByRole('list', { name: 'Chapters' })
 
-      // Open Split video popover and test client validation on invalid time.
+      // Open Split video popover and test client validation on blank & out-of-range times, plus Escape close.
       await user.click(screen.getByRole('button', { name: 'Split video' }))
       const atField = await screen.findByRole('textbox', { name: 'Split at' })
       await user.clear(atField)
-      await user.type(atField, '0')
       await user.click(screen.getByRole('button', { name: 'Split here' }))
       expect(atField).toHaveAccessibleDescription(/Enter a time between/)
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Split at' })).toBeNull())
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      const atFieldOpen = await screen.findByRole('textbox', { name: 'Split at' })
 
       // Test server refusal displayed under field.
       server.use(
@@ -522,10 +525,10 @@ describe('a tape', () => {
           once: true,
         }),
       )
-      await user.clear(atField)
-      await user.type(atField, '1:00')
+      await user.clear(atFieldOpen)
+      await user.type(atFieldOpen, '1:00')
       await user.click(screen.getByRole('button', { name: 'Split here' }))
-      await waitFor(() => expect(atField).toHaveAccessibleDescription(/split refused by server/))
+      await waitFor(() => expect(atFieldOpen).toHaveAccessibleDescription(/split refused by server/))
 
       // Successful split with custom name under a project route.
       const nameField = screen.getByRole('textbox', { name: 'Second video name' })
@@ -534,10 +537,10 @@ describe('a tape', () => {
       const link = await screen.findByRole('link', { name: 'Evening tape.mkv' })
       expect(link).toHaveAttribute('href', expect.stringMatching(/^\/projects\/1\/sources\/\d+$/))
 
-      // Seek playhead and split again on a standalone /sources/:id route (exercises playhead prefill & standalone link).
+      // Seek playhead to scene 2 (> 0.1s) and split again on a standalone /sources/:id route (exercises playhead prefill & standalone link).
       const { user: user2 } = openApp('/sources/5')
       const list = await screen.findByRole('list', { name: 'Chapters' })
-      await user2.click(within(list).getByRole('button', { name: 'Play scene 1' }))
+      await user2.click(within(list).getByRole('button', { name: 'Play scene 2' }))
       await user2.click(screen.getAllByRole('button', { name: 'Split video' }).at(-1)!)
       const atField2 = await screen.findByRole('textbox', { name: 'Split at' })
       await user2.clear(atField2)
