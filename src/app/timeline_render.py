@@ -192,6 +192,10 @@ def plan(
             )
         cursor = cut_b
     if origin is None:
+        if any(timeline_doc.shot_domain(s) != "video" or timeline_doc.shot_lane(s) != 0 for s in doc["shots"]):
+            raise ValueError(
+                "rendering currently plays video lane 1 only; there are no video lane 1 shots in that stretch"
+            )
         raise ValueError("there is nothing on the timeline in that stretch to render")
     total = cursor - origin
     # Focus halves first, on whole shots (a half is laid out against its cut); a camera then divides a shot, carrying them.

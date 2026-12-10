@@ -186,20 +186,19 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   const chosen = shotsChosen
   const one = chosen.length === 1 ? byId.get(chosen[0] as string) : undefined
   const chosenGroups = doc.groups.filter(g => g.members.some(m => selected.has(m)))
+  const primaryShots = useMemo(() => doc.shots.filter(s => shotDomain(s) === 'video' && shotLane(s) === 0), [doc.shots])
   const clips = useMemo(
     () =>
-      doc.shots
-        .filter(s => shotDomain(s) === 'video' && shotLane(s) === 0)
-        .map(s => ({
-          id: s.id,
-          src: api.url(`/api/sources/${s.source_id}/proxy`),
-          start: seconds(s.start),
-          end: seconds(s.end),
-          label: nameOf(s.source_id),
-        })),
-    [doc.shots, nameOf],
+      primaryShots.map(s => ({
+        id: s.id,
+        src: api.url(`/api/sources/${s.source_id}/proxy`),
+        start: seconds(s.start),
+        end: seconds(s.end),
+        label: nameOf(s.source_id),
+      })),
+    [primaryShots, nameOf],
   )
-  const first = project.members.find(m => m.id === doc.shots[0]?.source_id) ?? project.members[0]
+  const first = project.members.find(m => m.id === primaryShots[0]?.source_id) ?? project.members[0]
   // Room past the last shot, or nothing could be moved later: the axis is always a little longer than the edit.
   const end = Math.max(tl.duration_seconds + 30, 60)
 
@@ -214,6 +213,8 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         <Browser
           project={project}
           onAdd={(s, k, i) => void add.run(s, k, i)}
+          addPhase={add.phase}
+          addError={add.error}
           onAddAll={() => void addAll.run()}
           addAllPhase={addAll.phase}
           addAllError={addAll.error}
@@ -421,12 +422,16 @@ export function stemChoices(
 function Browser({
   project,
   onAdd,
+  addPhase,
+  addError,
   onAddAll,
   addAllPhase,
   addAllError,
 }: {
   project: ProjectDetail
   onAdd: (source: number, kind: Kind | 'source', index: number) => void
+  addPhase: Phase
+  addError?: string
   onAddAll: () => void
   addAllPhase: Phase
   addAllError?: string
@@ -467,9 +472,15 @@ function Browser({
               <span className="type-body-sm">
                 {selectedSource.duration === null ? 'Audio track' : format.runningTime(selectedSource.duration)}
               </span>
-              <Button variant="outline" size="sm" onPress={() => onAdd(id, 'source', 0)}>
-                Add audio track
-              </Button>
+              <AsyncButton
+                variant="outline"
+                size="sm"
+                disabled={selectedSource.duration === null}
+                phase={addPhase}
+                error={addError}
+                labels={{ idle: 'Add audio track', pending: 'Adding…', done: 'Added' }}
+                onPress={() => onAdd(id, 'source', 0)}
+              />
             </div>
           ) : (
             <>

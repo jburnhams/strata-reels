@@ -307,3 +307,28 @@ def test_add_source_and_add_all_stack_videos_and_audio_tracks(client: TestClient
     )
     assert r2.status_code == 201, r2.text
     assert len(r2.json()["doc"]["shots"]) == 4
+
+    # Calling add-all with stack=False appends sequentially on lane 0 of each domain.
+    r3 = client.post(f"{base}/add-all", json={"base": r2.json()["revision"], "stack": False})
+    assert r3.status_code == 201, r3.text
+    shots3 = r3.json()["doc"]["shots"]
+    assert len(shots3) == 7
+    video_lane0 = [s for s in shots3 if s.get("domain", "video") == "video" and s.get("lane", 0) == 0]
+    assert len(video_lane0) == 3
+
+    # An image source cannot be added via kind="source".
+    img_probe = {
+        **TAPE,
+        "format": {**TAPE["format"], "format_name": "image2", "duration": "1.0"},
+        "streams": [TAPE["streams"][0]],
+    }
+    with Session(engine) as s:
+        img_f = tmp_path / "photo.jpg"
+        img_f.write_bytes(b"jpg" * 100)
+        img, _ = sources.add(s, str(img_f), probe=answer(img_probe))
+        projects.add_source(s, projects.get(s, pid), img)
+        s.commit()
+        img_id = img.id
+    bad_img = client.post(f"{base}/add", json={"base": r3.json()["revision"], "source_id": img_id, "kind": "source"})
+    assert bad_img.status_code == 400
+    assert "not a video or audio source" in bad_img.json()["detail"]

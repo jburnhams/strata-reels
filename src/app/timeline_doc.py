@@ -46,13 +46,19 @@ STEMS = ("speech", "music", "sfx", "residual")  # and `speaker:<id>` for a voice
 
 
 def shot_lane(shot: dict[str, Any]) -> int:
-    """The shot's lane within its domain (0 for shots saved before multi-lane timelines)."""
-    return int(shot.get("lane", 0))
+    """The shot's lane within its domain (0 for shots saved before multi-lane timelines). ValueError if invalid."""
+    raw = shot.get("lane", 0)
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw < 0:
+        raise ValueError(f"shot {shot.get('id', '?')} is on lane {raw!r}: a lane is a whole number from 0")
+    return raw
 
 
 def shot_domain(shot: dict[str, Any]) -> ShotDomain:
-    """Whether the shot is a video clip or an audio-only track (`"video"` for shots saved before audio tracks)."""
+    """Whether the shot is a video clip or an audio-only track (`"video"` for shots saved before audio tracks).
+    ValueError if invalid."""
     raw = shot.get("domain", "video")
+    if raw not in SHOT_DOMAINS:
+        raise ValueError(f"shot {shot.get('id', '?')} has domain {raw!r}: must be video or audio")
     return "audio" if raw == "audio" else "video"
 
 
@@ -97,12 +103,8 @@ def check(doc: dict[str, Any]) -> None:
             raise ValueError(f"shot {s['id']} has no length: its range is {s['start']} to {s['end']}")
         if _t(s["at"]) < 0:
             raise ValueError(f"shot {s['id']} starts before the timeline does")
-        raw_lane = s.get("lane", 0)
-        if not isinstance(raw_lane, int) or isinstance(raw_lane, bool) or raw_lane < 0:
-            raise ValueError(f"shot {s['id']} is on lane {raw_lane!r}: a lane is a whole number from 0")
-        raw_domain = s.get("domain", "video")
-        if raw_domain not in SHOT_DOMAINS:
-            raise ValueError(f"shot {s['id']} has domain {raw_domain!r}: must be video or audio")
+        raw_lane = shot_lane(s)
+        raw_domain = shot_domain(s)
         a = _t(s["at"])
         by_lane.setdefault((raw_domain, raw_lane), []).append((a, a + _t(s["end"]) - _t(s["start"]), s["id"]))
     for placed in by_lane.values():
@@ -296,6 +298,8 @@ def move(
     """Move a shot, or a whole group keeping its shots' spacing, so the first starts at `at` (and optionally onto
     `lane`). ValueError when it would overlap another shot on the same lane or start before 0."""
     out = copy.deepcopy(doc)
+    if lane is not None and group_id is not None:
+        raise ValueError("move one shot at a time to another lane")
     moving = _members(out, shot, group_id)
     delta = _t(at) - min(_t(s["at"]) for s in moving)
     for s in moving:

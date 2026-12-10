@@ -26,6 +26,7 @@ from app import (
     sources,
     speech,
     stems,
+    timeline_doc,
     timeline_render,
     timelines,
 )
@@ -673,3 +674,19 @@ def test_filters_reach_the_renderer_in_lane_order_not_time_order():
     }
     got = timeline_render._effects(doc, timeline_render.FULL, Fraction(0), Fraction(10))  # pyright: ignore[reportPrivateUsage]
     assert [a.effect for a in got] == ["vhs", "gain", "focus"]
+
+
+def test_plan_renders_only_video_lane_0_and_reports_clearly_for_audio_only_timelines(engine, tmp_path, tape_models):
+    pid, sid = timeline(engine, tmp_path)
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        doc = timeline_doc.empty()
+        doc, v0 = timeline_doc.add(doc, sid, [("0", "5")], how="source", name="V1", at="0", lane=0, domain="video")
+        doc, _v1 = timeline_doc.add(doc, sid, [("0", "5")], how="source", name="V2", at="0", lane=1, domain="video")
+        doc, _a0 = timeline_doc.add(doc, sid, [("0", "5")], how="source", name="A1", at="0", lane=0, domain="audio")
+        planned = timeline_render.plan(s, project, doc, timeline_render.PREVIEW)
+        assert [p.shot for p in planned.items if isinstance(p, timeline_render.Piece)] == v0
+
+        audio_only = timeline_doc.delete(doc, shots=v0)
+        with pytest.raises(ValueError, match="video lane 1 only"):
+            timeline_render.plan(s, project, audio_only, timeline_render.PREVIEW)

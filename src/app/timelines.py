@@ -151,6 +151,8 @@ def ranges_of(db: Session, source: Source, kind: Kind, index: int) -> tuple[list
     (video or audio-only, needing no scenes), as exact `(start, end)` ranges in the source's time, and a name for what
     was added. KeyError before the tape's scenes exist or for a number it does not have."""
     if kind == "source":
+        if sources.kind(source) not in ("video", "audio"):
+            raise ValueError(f"{source.name} is not a video or audio source")
         if source.duration is None or source.duration <= 0:
             raise ValueError(f"{source.name} has no playable duration")
         return [("0", mediatime.text(Fraction(str(source.duration))))], source.name

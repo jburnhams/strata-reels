@@ -91,6 +91,9 @@ export function addTo(steps: TimelineSteps | undefined, b: AddBody, member?: Pla
           : (tapeScenes.chapters?.find(c => c.index === idx)?.scenes ?? []).flatMap(i =>
               scenes.filter(s => s.index === i).flatMap(s => s.cuts),
             )
+  if (b.kind === 'source' && !(member?.duration && member.duration > 0)) {
+    return { detail: `${member?.name ?? 'source'} has no playable duration`, status: 400 }
+  }
   if (!found.length) return { detail: `This tape has no ${b.kind} ${idx}.`, status: 404 }
   const sameLane = doc.shots.filter(s => (s.domain ?? 'video') === domain && (s.lane ?? 0) === lane)
   let at = b.at ? num(b.at) : Math.max(0, ...sameLane.map(s => num(s.at) + num(s.end) - num(s.start)))

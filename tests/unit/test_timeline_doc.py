@@ -331,3 +331,11 @@ def test_multilane_video_and_audio_shots_overlap_across_lanes_but_not_on_the_sam
     assert "lane" not in td.by_id(back, v1[0])
     assert td.shot_domain(td.by_id(back, a0[0])) == "audio"
     assert td.shot_lane(td.by_id(back, v0[0])) == 0
+    # Helpers validate corrupt lane/domain values, and group moves refuse lane changes.
+    with pytest.raises(ValueError, match="whole number"):
+        td.shot_lane({"id": "bad", "lane": True})
+    with pytest.raises(ValueError, match="video or audio"):
+        td.shot_domain({"id": "bad", "domain": "audoi"})
+    grouped, gid = td.group(doc, [v0[0], v1[0]], "Pair")
+    with pytest.raises(ValueError, match="one shot at a time"):
+        td.move(grouped, group_id=gid, at="0", lane=2)
