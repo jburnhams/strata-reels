@@ -441,45 +441,47 @@ function SplitVideo({
     void action.run({ at: parsed ?? -1, nextName: name })
   }
   return (
-    <Popover
-      label={`Split ${source.name}`}
-      open={open}
-      onOpenChange={o => {
-        setOpen(o)
-        if (o) {
-          setAtText(formatSplitTime(time > 0.1 && time < duration - 0.1 ? time : Math.round(duration / 2)))
-          setName('')
+    <div className="flex flex-wrap items-center gap-3">
+      <Popover
+        label={`Split ${source.name}`}
+        open={open}
+        onOpenChange={o => {
+          setOpen(o)
+          if (o) {
+            setAtText(formatSplitTime(time > 0.1 && time < duration - 0.1 ? time : Math.round(duration / 2)))
+            setName('')
+          }
+        }}
+        trigger={
+          <Button size="sm" variant="outline">
+            <Scissors className="size-3.5" aria-hidden="true" />
+            Split video
+          </Button>
         }
-      }}
-      trigger={
-        <Button size="sm" variant="outline">
-          <Scissors className="size-3.5" aria-hidden="true" />
-          Split video
-        </Button>
-      }
-    >
-      <form onSubmit={onSubmit} noValidate className="grid gap-3">
-        <Field
-          label="Split at"
-          hint="Seconds or MM:SS (defaults to the playhead). Ends this video here and creates a new one for the rest."
-          error={action.fieldErrors.at ?? (action.phase === 'error' ? action.error : undefined)}
-        >
-          <Input value={atText} onChange={e => setAtText(e.target.value)} placeholder="1:23" />
-        </Field>
-        <Field label="Second video name" hint="Optional; defaults to Part 2.">
-          <Input value={name} onChange={e => setName(e.target.value)} placeholder="Part 2" />
-        </Field>
-        <div className="flex justify-end gap-2">
-          <AsyncButton
-            type="submit"
-            size="sm"
-            phase={action.phase}
-            error={action.error}
-            labels={{ idle: 'Split here', pending: 'Splitting…', done: 'Split', error: 'Try again' }}
-          />
-        </div>
-      </form>
-    </Popover>
+      >
+        <form onSubmit={onSubmit} noValidate className="grid gap-3">
+          <Field
+            label="Split at"
+            hint="Seconds or MM:SS (defaults to the playhead). Ends this video here and creates a new one for the rest."
+            error={action.fieldErrors.at ?? (action.phase === 'error' ? action.error : undefined)}
+          >
+            <Input value={atText} onChange={e => setAtText(e.target.value)} placeholder="1:23" />
+          </Field>
+          <Field label="Second video name" hint="Optional; defaults to Part 2.">
+            <Input value={name} onChange={e => setName(e.target.value)} placeholder="Part 2" />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <AsyncButton
+              type="submit"
+              size="sm"
+              phase={action.phase}
+              error={action.error}
+              labels={{ idle: 'Split here', pending: 'Splitting…', done: 'Split', error: 'Try again' }}
+            />
+          </div>
+        </form>
+      </Popover>
+    </div>
   )
 }
 
