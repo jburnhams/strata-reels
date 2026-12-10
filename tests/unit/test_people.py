@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from strata_python.clients import faces as fs
 from strata_python.clients import models as sm
 
-from app import describe, jobs, overrides, people, projects, scenes, settings, shots, sources, speech
+from app import describe, jobs, overrides, people, projects, results, scenes, settings, shots, sources, speech
 from app.models import Source
 
 
@@ -437,3 +437,188 @@ def test_skipped_groups_can_be_listed_and_reanswered(engine, tmp_path, tape_face
         cleared = people.people_of(s, one, done=False)
         assert cleared.skipped == 0
         assert cleared.skipped_groups == []
+
+
+def test_precompute_persists_people_view_and_serves_without_face_store_calls(engine, tmp_path, tape_faces, monkeypatch):
+    src = added(engine, tmp_path)
+    with Session(engine) as s:
+        tracked(s, src)
+        people.answer(s, src, ["1", "2"], "name", author="person", name="Ann")
+        monkeypatch.setattr(people, "list_identity_packs", lambda _pid: [])
+        row = people.precompute(s, src)
+        assert row is not None
+        assert row.kind == people.VIEW_KIND
+
+        # Simulate a server restart: RAM caches are empty, durable SQLite snapshot remains.
+        people._kept.clear()  # pyright: ignore[reportPrivateUsage]
+        people._max_view_id.clear()  # pyright: ignore[reportPrivateUsage]
+        people._forgotten_upto.clear()  # pyright: ignore[reportPrivateUsage]
+
+        calls: list[str] = []
+        real_images = fs.images
+        real_group = fs.group_tracks
+        monkeypatch.setattr(fs, "images", lambda *a, **k: (calls.append("images"), real_images(*a, **k))[1])
+        monkeypatch.setattr(fs, "group_tracks", lambda *a, **k: (calls.append("group"), real_group(*a, **k))[1])
+
+        got = people.people_of(s, src, done=True)
+        assert got.done is True
+        assert [p.name for p in got.people] == ["Ann"]
+        assert got.named == 2
+        assert calls == []
+
+        proj = people.project_people(s, [src])
+        assert [p.name for p in proj.people] == ["Ann"]
+        assert calls == []
+
+        refreshed = people.people_of(s, src, done=False, refresh=True)
+        assert refreshed.done is False
+        assert "images" in calls
+
+
+def test_known_identities_cached_filtered_and_invalidated_on_name(engine, tmp_path, tape_faces, monkeypatch):
+    src = added(engine, tmp_path)
+    fs.create_identity(name="Ann", app="strata-reels")
+    calls: list[str | None] = []
+    real_identities = fs.identities
+    monkeypatch.setattr(fs, "identities", lambda *a, **k: (calls.append(k.get("q")), real_identities(*a, **k))[1])
+    with Session(engine) as s:
+        tracked(s, src)
+        first = people.known(s)
+        assert [p.name for p in first] == ["Ann"]
+        assert len(calls) == 1
+
+        filtered = people.known(s, q="an")
+        assert [p.name for p in filtered] == ["Ann"]
+        assert people.known(s, q="zzz") == []
+        assert len(calls) == 1  # filtered in memory, no extra strata-models call
+
+        people.answer(s, src, ["1"], "name", author="person", name="Bea")
+        after = people.known(s)
+        assert sorted(p.name or "" for p in after) == ["Ann", "Bea"]
+        assert len(calls) == 2
+
+
+def test_cast_reference_packs_caches_settled_skips_running_and_invalidates(engine, tmp_path, tape_faces, monkeypatch):
+    src = added(engine, tmp_path)
+    with Session(engine) as s:
+        tracked(s, src)
+        people.answer(s, src, ["1", "2"], "name", author="person", name="Ann")
+        ann_id = people.people_of(s, src, done=False).people[0].id
+
+        slot_status = ["running"]
+        pack_calls: list[int] = []
+
+        def fake_packs(pid: int) -> list[people.ReferencePack]:
+            pack_calls.append(pid)
+            return [
+                people.ReferencePack(
+                    id="pack-1",
+                    identity_id=pid,
+                    target_age=30.0,
+                    slots=[people.ReferencePackSlot(pose="front", status=slot_status[0])],
+                )
+            ]
+
+        monkeypatch.setattr(people, "list_identity_packs", fake_packs)
+        monkeypatch.setattr(people, "_estimate_dob", lambda _db, _who: "1970-01-01")
+
+        # While running=True, every call fetches live without writing SQLite rows on each poll.
+        r1 = people.cast_reference_packs(s, src)
+        assert r1.running is True
+        r2 = people.cast_reference_packs(s, src)
+        assert r2.running is True
+        assert len(pack_calls) == 2
+        assert results.history(s, src, people.PACKS_VIEW_KIND) == []
+
+        # Once settled (running=False), the answer is persisted and reused even across restarts.
+        slot_status[0] = "ready"
+        r3 = people.cast_reference_packs(s, src)
+        assert r3.running is False
+        assert len(pack_calls) == 3
+        assert len(results.history(s, src, people.PACKS_VIEW_KIND)) == 1
+
+        people._kept.clear()  # pyright: ignore[reportPrivateUsage]
+        people._max_view_id.clear()  # pyright: ignore[reportPrivateUsage]
+        people._forgotten_upto.clear()  # pyright: ignore[reportPrivateUsage]
+        r4 = people.cast_reference_packs(s, src)
+        assert r4.running is False
+        assert r4.people[0].packs[0].id == "pack-1"
+        assert len(pack_calls) == 3  # served from SQLite cast-packs-view
+
+        # Refresh clears in-memory caches and fetches live.
+        r4_refreshed = people.cast_reference_packs(s, src, refresh=True)
+        assert r4_refreshed.running is False
+        assert len(pack_calls) == 4
+
+        # Explicit invalidation (e.g. after slot regeneration) forces a live fetch.
+        people.invalidate_cast_packs(s, identity_id=ann_id)
+        r5 = people.cast_reference_packs(s, src)
+        assert r5.running is False
+        assert len(pack_calls) == 5
+
+
+def test_warm_all_and_server_refresh_and_regenerate_invalidation(client, engine, tmp_path, tape_faces, monkeypatch):
+    src = added(engine, tmp_path)
+    with Session(engine) as s:
+        tracked(s, src)
+        people.answer(s, src, ["1", "2"], "name", author="person", name="Ann")
+        s.commit()
+        sid = src.id
+
+    pack_calls: list[int] = []
+
+    def fake_packs(pid: int) -> list[people.ReferencePack]:
+        pack_calls.append(pid)
+        return [
+            people.ReferencePack(
+                id="pack-1",
+                identity_id=pid,
+                target_age=30.0,
+                slots=[people.ReferencePackSlot(pose="front", status="ready")],
+            )
+        ]
+
+    monkeypatch.setattr(people, "list_identity_packs", fake_packs)
+    monkeypatch.setattr(people, "_estimate_dob", lambda _db, _who: "1970-01-01")
+    monkeypatch.setattr(
+        people,
+        "regenerate_reference_pack_slot",
+        lambda pid, pack_id, *, pose: people.ReferencePack(
+            id=pack_id,
+            identity_id=pid,
+            target_age=30.0,
+            slots=[people.ReferencePackSlot(pose=pose, status="queued")],
+        ),
+    )
+
+    # warm_all populates people-view, cast-packs-view, and known identities.
+    people.warm_all(engine)
+    assert len(pack_calls) == 1
+
+    # Subsequent HTTP GETs hit the warm caches without extra strata-models calls.
+    ident_calls: list[int] = []
+    real_identities = fs.identities
+    monkeypatch.setattr(fs, "identities", lambda *a, **k: (ident_calls.append(1), real_identities(*a, **k))[1])
+    img_calls: list[int] = []
+    real_images = fs.images
+    monkeypatch.setattr(fs, "images", lambda *a, **k: (img_calls.append(1), real_images(*a, **k))[1])
+
+    assert client.get(f"/api/sources/{sid}/people").status_code == 200
+    assert client.get(f"/api/sources/{sid}/cast-reference-packs").status_code == 200
+    assert client.get("/api/people").status_code == 200
+    assert (img_calls, pack_calls, ident_calls) == ([], [pack_calls[0]], [])
+
+    # ?refresh=true bypasses caches on all three endpoints.
+    assert client.get(f"/api/sources/{sid}/people?refresh=true").status_code == 200
+    assert len(img_calls) == 1
+    assert client.get(f"/api/sources/{sid}/cast-reference-packs?refresh=true").status_code == 200
+    assert len(pack_calls) == 2
+    assert client.get("/api/people?refresh=true").status_code == 200
+    assert len(ident_calls) == 1
+
+    # Regenerating a pack slot via HTTP invalidates the cached cast-packs-view.
+    ann_id = client.get(f"/api/sources/{sid}/people").json()["people"][0]["id"]
+    regen = client.post(f"/api/people/{ann_id}/reference-packs/pack-1/regenerate", json={"pose": "front"})
+    assert regen.status_code == 200
+    assert client.get(f"/api/sources/{sid}/cast-reference-packs").status_code == 200
+    assert len(pack_calls) == 3

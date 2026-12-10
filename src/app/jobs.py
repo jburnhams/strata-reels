@@ -250,7 +250,12 @@ def _face_tracks(ctx: Context) -> dict[str, Any]:
 
 def _store_faces(ctx: Context) -> dict[str, Any]:
     with Session(_records(), expire_on_commit=False) as s:
-        r, new = people.store(s, _source(s, ctx), job_id=ctx.app.job_id)
+        source = _source(s, ctx)
+        r, new = people.store(s, source, job_id=ctx.app.job_id)
+        try:
+            people.precompute(s, source, job_id=ctx.app.job_id)
+        except Exception:
+            log.warning("precompute after store_faces failed for source %s", source.id, exc_info=True)
         return _found(ctx, r, new, tracks=len(r.payload["faces"]))
 
 
@@ -263,7 +268,12 @@ def _all_named(ctx: Context) -> bool:
 
 def _cast(ctx: Context) -> dict[str, Any]:
     with Session(_records(), expire_on_commit=False) as s:
-        r, new = people.cast(s, _source(s, ctx), job_id=ctx.app.job_id)
+        source = _source(s, ctx)
+        r, new = people.cast(s, source, job_id=ctx.app.job_id)
+        try:
+            people.precompute(s, source, job_id=ctx.app.job_id)
+        except Exception:
+            log.warning("precompute after cast failed for source %s", source.id, exc_info=True)
         return _found(ctx, r, new, people=len(r.payload["names"]))
 
 
