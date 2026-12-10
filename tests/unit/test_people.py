@@ -3,7 +3,9 @@ stood in for over real HTTP: `tape_faces` answers face-tracks with probes.TRACKS
 the second and alone in the last), and the stand-in face store (strata-python's `fake_models.faces`) keeps the stills,
 the person's decisions and people, and groups tracks by likeness."""
 
+import datetime
 import os
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -622,3 +624,122 @@ def test_warm_all_and_server_refresh_and_regenerate_invalidation(client, engine,
     assert regen.status_code == 200
     assert client.get(f"/api/sources/{sid}/cast-reference-packs").status_code == 200
     assert len(pack_calls) == 3
+
+
+def test_stale_while_revalidate_serves_immediately_and_refreshes_once_in_background(
+    engine, tmp_path, tape_faces, monkeypatch
+):
+    src = added(engine, tmp_path)
+    with Session(engine) as s:
+        tracked(s, src)
+        people.answer(s, src, ["1", "2"], "name", author="person", name="Ann")
+        monkeypatch.setattr(people, "list_identity_packs", lambda _pid: [])
+        row = people.precompute(s, src)
+        assert row is not None
+        # Age the persisted snapshot past KEEP_S.
+        row.created = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=people.KEEP_S + 60)
+        s.commit()
+
+        # Mutate the face store externally (hide all remaining open tracks) so a fresh read differs.
+        kept = people.current_store(s, src)
+        assert kept is not None
+        tape_faces.faces.hidden.update(f for ids in kept.payload["faces"].values() for f in ids)
+
+        started: list[int] = []
+        real_images = fs.images
+
+        def slow_images(*a, **k):
+            started.append(1)
+            time.sleep(0.05)
+            return real_images(*a, **k)
+
+        monkeypatch.setattr(fs, "images", slow_images)
+
+        # Two back-to-back stale reads both return the stale payload immediately and spawn only one background refresh.
+        first = people.people_of(s, src, done=False)
+        second = people.people_of(s, src, done=False)
+        assert first.open == 2
+        assert second.open == 2
+
+        # Wait for the background revalidation thread to record the refreshed snapshot.
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            s.expire_all()
+            cur = results.current(s, src, people.VIEW_KIND)
+            if cur and cur[0].id != row.id:
+                break
+            time.sleep(0.02)
+
+        assert len(started) == 1
+        refreshed = people.people_of(s, src, done=False)
+        assert refreshed.open == 0
+        assert refreshed.hidden == 2
+
+
+def test_cast_packs_invalidation_during_fetch_and_cross_tape_generate(engine, tmp_path, tape_faces, monkeypatch):
+    one = added(engine, tmp_path, "one.mkv", "ab")
+    two = added(engine, tmp_path, "two.mkv", "cd")
+    with Session(engine) as s:
+        tracked(s, one)
+        tracked(s, two)
+        ann = fs.create_identity(name="Ann", app="strata-reels")
+        people.answer(s, one, ["1"], "name", author="person", person=ann.id)
+        people.answer(s, two, ["1"], "name", author="person", person=ann.id)
+
+        pack_calls: list[int] = []
+
+        def fake_packs(pid: int) -> list[people.ReferencePack]:
+            pack_calls.append(pid)
+            return [
+                people.ReferencePack(
+                    id="p1",
+                    identity_id=pid,
+                    target_age=30.0,
+                    slots=[people.ReferencePackSlot(pose="front", status="ready")],
+                )
+            ]
+
+        monkeypatch.setattr(people, "list_identity_packs", fake_packs)
+        monkeypatch.setattr(people, "_estimate_dob", lambda _db, _who: "1970-01-01")
+        monkeypatch.setattr(
+            people,
+            "create_identity_pack",
+            lambda pid, **_k: people.ReferencePack(
+                id="p2",
+                identity_id=pid,
+                target_age=35.0,
+                slots=[people.ReferencePackSlot(pose="front", status="ready")],
+            ),
+        )
+
+        # Populate settled snapshots for both tapes.
+        people.cast_reference_packs(s, one)
+        people.cast_reference_packs(s, two)
+        assert len(pack_calls) == 2
+
+        # Generating a pack on tape `one` also invalidates tape `two`'s cached snapshot for the same identity.
+        people.generate_cast_reference_packs(s, one, identity_id=ann.id, target_age=35.0)
+        assert len(pack_calls) == 3
+        people.cast_reference_packs(s, two)
+        assert len(pack_calls) == 4
+
+        # An invalidation occurring while a live fetch is in flight prevents that fetch from saving a settled snapshot.
+        def invalidating_packs(pid: int) -> list[people.ReferencePack]:
+            pack_calls.append(pid)
+            people.invalidate_cast_packs(s, identity_id=pid)
+            return [
+                people.ReferencePack(
+                    id="p-stale",
+                    identity_id=pid,
+                    target_age=30.0,
+                    slots=[people.ReferencePackSlot(pose="front", status="ready")],
+                )
+            ]
+
+        monkeypatch.setattr(people, "list_identity_packs", invalidating_packs)
+        people.cast_reference_packs(s, one, refresh=True)
+        # Restore normal packs; next read must fetch live because the raced fetch did not overwrite the invalidation.
+        monkeypatch.setattr(people, "list_identity_packs", fake_packs)
+        before = len(pack_calls)
+        people.cast_reference_packs(s, one)
+        assert len(pack_calls) == before + 1

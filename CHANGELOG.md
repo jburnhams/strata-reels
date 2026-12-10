@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**People precompute cache hardening (branch `people-precompute-hardening`).** Follow-up to PR #86 addressing late CodeRabbit and `strata-agent` review findings.
+- `src/app/jobs.py`: capture `source.id` and `_found(...)` before calling `people.precompute` in `_store_faces` and `_cast` so a rollback inside `precompute` cannot fail an already-committed stage.
+- `src/app/people.py`: refresh stale/missing snapshots in `precompute` (preventing worker `said` cache from persisting pre-answer decisions under a new `said_key`), include current chapter grouping in `_packs_view_params`, guard `_kept` reads/writes/clears under `_kept_meta_lock`, invalidate all tapes sharing an identity immediately after `create_identity_pack`, and guard `cast_reference_packs` saves against concurrent invalidations.
+- `tests/unit/test_people.py`: added tests for stale-while-revalidate deduplication, cross-tape pack invalidation, and in-flight invalidation races.
+
 **Precompute and durably cache People tab views (branch `people-precompute-cache`).** Jonathan: the people tab is slow to load, improve by precomputing.
 - `src/app/people.py`: persisted `people-view` and settled `cast-packs-view` snapshots as durable `Result` rows (keyed on face store, answers/skips, capture-date overrides, and cast) with stale-while-revalidate refresh after `KEEP_S`, parallelized `name_of` lookups, cached `known` identities in memory with in-memory `q` filtering and invalidation on naming, read durable `people-view` snapshots in `project_people`, and added `precompute` / `warm_all` / `invalidate_cast_packs`.
 - `src/app/jobs.py`: precompute People tab views at the end of `store_faces` and `cast`.
