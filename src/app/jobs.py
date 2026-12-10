@@ -553,7 +553,11 @@ def _tape_stage_pending(q: Queue, source: Source | int, stage: str, *, include_b
         state = TAPE.status(store(), subject, inputs_of(subject)).states.get(stage)
     except KeyError:
         return False
-    active = ("ready", "running", "blocked") if include_blocked else ("ready", "running")
+    active = (
+        ("ready", "running", "failed", "stale", "blocked")
+        if include_blocked
+        else ("ready", "running", "failed", "stale")
+    )
     return state in active
 
 

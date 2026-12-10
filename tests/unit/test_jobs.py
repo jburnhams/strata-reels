@@ -403,8 +403,14 @@ def test_stems_are_created_on_import_and_backfilled_by_adopt(engine: Engine, tmp
     with Session(engine) as s:
         src = s.get(Source, source.id)
         assert src is not None
-        assert stems.current(s, src) is not None
-        assert stems.active_speaker_stems(s, src) is not None
+        audio_res = stems.current(s, src)
+        assert audio_res is not None
+        assert set(stems.stem_paths(audio_res)) == set(stems.ALL_STEMS)
+        spk_res = stems.active_speaker_stems(s, src)
+        assert spk_res is not None
+        expected_speakers = {f"speaker:{spk}" for _, _, spk in stems.current_turns(s, src)}
+        assert expected_speakers
+        assert set(stems.stem_paths(spk_res)) == expected_speakers
 
     # Simulating an existing source missing stems: clearing audio_stems makes adopt() backfill both stages.
     jobs.TAPE.clear(jobs.store(), jobs.subject_of(source), "audio_stems", by="test")
