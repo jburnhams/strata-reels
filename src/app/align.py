@@ -713,12 +713,22 @@ def align_timeline(
             s["lane"] = lane
         occupied.setdefault((dom, lane), []).append((a, b))
 
-    changed = any(d != 0 for d in shot_deltas.values()) or lane_changed or filter_changed or sync_changed
+    prev_sub: dict[str, Any] | None = doc.get("subtract_audio")
+    any_applied = any(a.applied for a in alignments)
+    sub_changed = False
+    if any_applied and (prev_sub is None or prev_sub.get("reference_shot_id") != reference_shot_id):
+        doc["subtract_audio"] = {"reference_shot_id": reference_shot_id, "amount": 0.0}
+        sub_changed = True
+
+    changed = any(d != 0 for d in shot_deltas.values()) or lane_changed or filter_changed or sync_changed or sub_changed
     if changed:
         timeline_doc._tidy(doc)  # pyright: ignore[reportPrivateUsage]
         applied_count = sum(1 for a in alignments if a.applied)
         label = f"Aligned {applied_count} clip{'s' if applied_count != 1 else ''} to {ref_name}"
         timelines.save(db, project, base, doc, label=label, author=author)
+        from app import subtract
+
+        subtract.precompute_all(db, doc, reference_shot_id)
     return AlignTimelineOut(
         timeline=timelines.get(db, project),
         reference_shot_id=reference_shot_id,

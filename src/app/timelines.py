@@ -303,6 +303,8 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
         new = timeline_doc.delete(doc, shots=ids, groups=[change["group"]] if change["group"] else [])
         label = "Deleted from the timeline"
     elif op == "subtract":
+        from app import subtract
+
         amount = float(change.get("amount") or 0.0)
         new = timeline_doc.set_subtract(doc, change.get("reference_shot_id"), amount)
         label = (
@@ -310,6 +312,11 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
             if "subtract_audio" not in new
             else f"Subtracted backing track ({round(new['subtract_audio']['amount'] * 100)}%)"
         )
+        saved = save(db, project, base, new, label=label, author=author)
+        if "subtract_audio" in new:
+            sub = new["subtract_audio"]
+            subtract.precompute_all(db, new, str(sub["reference_shot_id"]))
+        return saved
     else:
         if not ids:
             raise ValueError("change at least one shot's sound: name it in `shots`")

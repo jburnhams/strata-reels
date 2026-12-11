@@ -408,12 +408,16 @@ def main_audio_enabled(shot: dict[str, Any]) -> bool:
 
 
 def set_subtract(doc: dict[str, Any], reference_shot_id: str | None, amount: float) -> dict[str, Any]:
-    """Set or clear timeline-level backing-track subtraction (`reference_shot_id`, `amount` in `[0.0, 1.0]`)."""
+    """Set or clear timeline-level backing-track subtraction (`reference_shot_id`, `amount` in `[0.0, 1.0]`).
+
+    Passing `reference_shot_id=None` clears subtraction. Keeping `amount=0.0` with a `reference_shot_id` preserves the
+    split `(clean, bleed)` halves so the browser can adjust subtraction in real time without reloading audio.
+    """
     if isinstance(amount, bool) or amount != amount or not (0.0 <= float(amount) <= 1.0):
         raise ValueError(f"subtract amount must be between 0 and 1, not {amount!r}")
     out = copy.deepcopy(doc)
     val = round(float(amount), 2)
-    if val <= 0.0 or reference_shot_id is None:
+    if reference_shot_id is None:
         out.pop("subtract_audio", None)
         return out
     by_id(out, reference_shot_id)

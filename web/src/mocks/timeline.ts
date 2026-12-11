@@ -243,7 +243,7 @@ export function editTo(steps: TimelineSteps | undefined, b: EditBody): TimelineS
     label = 'Deleted from the timeline'
   } else if (b.op === 'subtract') {
     const amt = Math.round(Number(b.amount ?? 0) * 100) / 100
-    if (amt <= 0 || !b.reference_shot_id) {
+    if (!b.reference_shot_id) {
       delete doc.subtract_audio
       label = 'Cleared backing track subtraction'
     } else {

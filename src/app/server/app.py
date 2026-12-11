@@ -576,19 +576,29 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         return timelines.get(s, project)
 
     @app.get("/api/projects/{project_id}/timeline/subtracted/{shot_id}", response_class=FileResponse)
-    def get_timeline_subtracted(project_id: int, shot_id: str, s: DbSession, rev: int | None = None) -> FileResponse:
-        """Stream a shot's main audio with the timeline's reference backing track subtracted (cached FLAC)."""
+    def get_timeline_subtracted(
+        project_id: int,
+        shot_id: str,
+        s: DbSession,
+        part: Literal["clean", "bleed"] = "clean",
+        stem: str | None = None,
+        rev: int | None = None,
+        sig: str | None = None,
+    ) -> FileResponse:
+        """Stream one half (`clean` or `bleed`) of a shot's main audio or stem split against the timeline's reference backing track."""
         from app import subtract
 
+        del sig  # cache-busting query token tied to alignment
         project = projects.get(s, project_id)
         doc = timelines._revision_of(s, project, rev).doc if rev is not None else timelines.get(s, project).doc  # pyright: ignore[reportPrivateUsage]
         sub: dict[str, Any] | None = doc.get("subtract_audio")
-        if sub is None or float(sub.get("amount") or 0.0) <= 0.0 or not sub.get("reference_shot_id"):
+        if sub is None or not sub.get("reference_shot_id"):
             raise KeyError("backing-track subtraction is not active on this timeline")
-        res = subtract.ensure_subtracted(s, doc, shot_id, str(sub["reference_shot_id"]), float(sub["amount"]))
+        res = subtract.ensure_split(s, doc, shot_id, str(sub["reference_shot_id"]), stem=stem)
         if res is None:
             raise KeyError(f"shot {shot_id} has no subtracted audio overlap")
-        return FileResponse(res[0], media_type="audio/flac", headers={"Cache-Control": REVALIDATE})
+        path = res[0] if part == "clean" else res[1]
+        return FileResponse(path, media_type="audio/flac", headers={"Cache-Control": REVALIDATE})
 
     @app.get("/api/projects/{project_id}/songs")
     def get_project_songs(project_id: int, s: DbSession) -> songs.ProjectSongsOut:
