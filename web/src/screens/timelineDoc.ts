@@ -17,12 +17,93 @@ export type DocShot = {
   stems: DocStem[]
   lane?: number
   domain?: ShotDomain
+  mute?: boolean
+  video_mute?: boolean
 }
 export type DocGroup = { id: string; name: string; how: string; members: string[] }
 export type Doc = { shots: DocShot[]; groups: DocGroup[] }
 
 export const shotLane = (s: DocShot): number => s.lane ?? 0
 export const shotDomain = (s: DocShot): ShotDomain => (s.domain === 'audio' ? 'audio' : 'video')
+export const mainAudioEnabled = (s: DocShot): boolean => (s.mute !== undefined ? !s.mute : s.stems.length === 0)
+export const videoEnabled = (s: DocShot): boolean => !s.video_mute
+export const stemEnabled = (s: DocShot, stem: string): boolean => s.stems.some(t => t.stem === stem && !t.mute)
+
+/** Toggle one stem on `shot` without changing other stems' gains/states. */
+export function toggleStemOnShot(shot: DocShot, stem: string): DocStem[] {
+  const existing = shot.stems.find(t => t.stem === stem)
+  if (!existing) return [...shot.stems, { stem, gain_db: 0, mute: false }]
+  return shot.stems.map(t => (t.stem === stem ? { ...t, mute: !t.mute } : t))
+}
+
+/** One active audio source (main track or stem) to play in sync at timeline time. */
+export type ActiveAudioTrack = {
+  id: string
+  shotId: string
+  sourceId: number
+  label: string
+  kind: 'main' | 'stem'
+  stem?: string
+  at: number
+  srcStart: number
+  length: number
+  gainDb: number
+}
+
+/** Every enabled audio track and stem across all video & audio shots on the timeline. */
+export function activeAudioTracksOf(doc: Doc, nameOf: (sourceId: number) => string): ActiveAudioTrack[] {
+  const out: ActiveAudioTrack[] = []
+  for (const s of doc.shots) {
+    const at = seconds(s.at)
+    const srcStart = seconds(s.start)
+    const length = lengthOf(s)
+    if (mainAudioEnabled(s)) {
+      out.push({
+        id: `${s.id}:main`,
+        shotId: s.id,
+        sourceId: s.source_id,
+        label: nameOf(s.source_id),
+        kind: 'main',
+        at,
+        srcStart,
+        length,
+        gainDb: s.gain_db,
+      })
+    }
+    for (const st of s.stems) {
+      if (!st.mute) {
+        out.push({
+          id: `${s.id}:${st.stem}`,
+          shotId: s.id,
+          sourceId: s.source_id,
+          label: `${nameOf(s.source_id)} · ${stemLabel(st.stem)}`,
+          kind: 'stem',
+          stem: st.stem,
+          at,
+          srcStart,
+          length,
+          gainDb: st.gain_db,
+        })
+      }
+    }
+  }
+  return out
+}
+
+/** Pick the active video shot at timeline time `t` (honouring `preferredLane` if set and covering `t`, else lowest enabled lane). */
+export function visibleVideoAt(doc: Doc, t: number, preferredLane: number | null = null): DocShot | null {
+  const covering = doc.shots.filter(s => {
+    if (shotDomain(s) !== 'video' || !videoEnabled(s)) return false
+    const a = seconds(s.at)
+    return t >= a && t < a + lengthOf(s)
+  })
+  if (covering.length === 0) return null
+  if (preferredLane !== null) {
+    const picked = covering.find(s => shotLane(s) === preferredLane)
+    if (picked) return picked
+  }
+  return covering.sort((a, b) => shotLane(a) - shotLane(b))[0] as DocShot
+}
 export const shotLaneId = (s: DocShot): string => {
   const lane = shotLane(s)
   if (shotDomain(s) === 'audio') return `audio:${String(lane)}`

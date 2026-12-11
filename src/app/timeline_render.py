@@ -34,6 +34,7 @@ import itertools
 import json
 import os
 import re
+import subprocess
 from collections.abc import Callable, Sequence
 from fractions import Fraction
 from typing import Any
@@ -41,7 +42,7 @@ from typing import Any
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from strata_python import effects, files, mediatime, render
+from strata_python import effects, files, media, mediatime, render
 from strata_python.contracts import ApiModel
 from strata_python.effects import camera
 from strata_python.grade import Grade, Look
@@ -110,6 +111,21 @@ class Piece:
 
 
 @dataclasses.dataclass(frozen=True)
+class MixTrack:
+    """One enabled audio source (main track or stem) mixed into a multi-track timeline render."""
+
+    shot: str
+    source_id: int
+    path: str
+    label: str
+    src_start: Fraction
+    src_end: Fraction
+    timeline_at: Fraction
+    gain_db: float
+    stem_key: str
+
+
+@dataclasses.dataclass(frozen=True)
 class Plan:
     """What the render is made of, in order: pieces and gaps (a gap is its length in seconds), the effects on the whole edit in
     the edit's own time, and where the edit starts on the timeline."""
@@ -118,6 +134,108 @@ class Plan:
     effects: tuple[effects.Applied, ...]
     origin: Fraction
     length: Fraction
+    custom_audio: bool = False
+    mix_audio: tuple[MixTrack, ...] = ()
+
+
+def _visible_video_slices(
+    doc: dict[str, Any], lo: Fraction, hi: Fraction
+) -> list[tuple[dict[str, Any], Fraction, Fraction]]:
+    """Select the top-most (lowest lane) enabled video shot covering each moment in `[lo, hi)`, merging adjacent slices."""
+    placed: list[tuple[dict[str, Any], Fraction, Fraction]] = []
+    pts: set[Fraction] = set()
+    for s in doc["shots"]:
+        if timeline_doc.shot_domain(s) != "video" or s.get("video_mute"):
+            continue
+        a = mediatime.rational(s["at"])
+        b = a + mediatime.rational(s["end"]) - mediatime.rational(s["start"])
+        if b <= lo or a >= hi:
+            continue
+        ca, cb = max(a, lo), min(b, hi)
+        placed.append((s, ca, cb))
+        pts.add(ca)
+        pts.add(cb)
+    out: list[tuple[dict[str, Any], Fraction, Fraction]] = []
+    for t0, t1 in itertools.pairwise(sorted(pts)):
+        covering = [s for s, a, b in placed if a <= t0 and b >= t1]
+        if not covering:
+            continue
+        winner = min(covering, key=lambda s: (timeline_doc.shot_lane(s), s["id"]))
+        if out and out[-1][0]["id"] == winner["id"] and out[-1][2] == t0:
+            out[-1] = (winner, out[-1][1], t1)
+        else:
+            out.append((winner, t0, t1))
+    return out
+
+
+def _needs_custom_audio(doc: dict[str, Any]) -> bool:
+    """Whether the timeline uses multi-track audio, audio-only tracks, or explicit per-shot `mute`."""
+    return any(
+        timeline_doc.shot_domain(s) == "audio" or timeline_doc.shot_lane(s) > 0 or "mute" in s for s in doc["shots"]
+    )
+
+
+def _plan_mix_audio(
+    db: Session,
+    doc: dict[str, Any],
+    prof: Profile,
+    origin: Fraction,
+    total: Fraction,
+) -> tuple[MixTrack, ...]:
+    """Collect every enabled main audio track and stem across all shots overlapping `[origin, origin + total)`."""
+    from app import stems as stems_mod
+
+    hi = origin + total
+    tracks: list[MixTrack] = []
+    for s in sorted(doc["shots"], key=lambda x: (mediatime.rational(x["at"]), x["id"])):
+        a = mediatime.rational(s["at"])
+        b = a + mediatime.rational(s["end"]) - mediatime.rational(s["start"])
+        if b <= origin or a >= hi:
+            continue
+        ca, cb = max(a, origin), min(b, hi)
+        src_start = mediatime.rational(s["start"]) + (ca - a)
+        src_end = src_start + (cb - ca)
+        source = db.get(Source, int(s["source_id"]))
+        if source is None:
+            raise KeyError(f"source {s['source_id']} is gone")
+        clip_off = mediatime.rational(f"{source.clip_start:.6f}") if source.clip_start else Fraction(0)
+        tl_at = ca - origin
+        has_audio = media.Probe.from_json(source.path, source.probe).audio is not None
+        if timeline_doc.main_audio_enabled(s) and has_audio:
+            tracks.append(
+                MixTrack(
+                    shot=s["id"],
+                    source_id=source.id,
+                    path=source.path,
+                    label="main",
+                    src_start=src_start + clip_off,
+                    src_end=src_end + clip_off,
+                    timeline_at=tl_at,
+                    gain_db=float(s.get("gain_db", 0.0)),
+                    stem_key="",
+                )
+            )
+        enabled_stems = [st for st in (s.get("stems") or ()) if not st.get("mute")]
+        if enabled_stems and "stems" not in prof.skip:
+            enabled_names = {str(st["stem"]) for st in enabled_stems}
+            mix = {st["stem"]: {"gain_db": st.get("gain_db", 0.0), "mute": False} for st in enabled_stems}
+            stem_key, found = stems_mod.resolve_clip_stems(db, source, mix)
+            for st in found:
+                if str(st["name"]) in enabled_names and not st["mute"]:
+                    tracks.append(
+                        MixTrack(
+                            shot=s["id"],
+                            source_id=source.id,
+                            path=str(st["path"]),
+                            label=str(st["name"]),
+                            src_start=src_start,
+                            src_end=src_end,
+                            timeline_at=tl_at,
+                            gain_db=float(st["gain_db"]),
+                            stem_key=stem_key,
+                        )
+                    )
+    return tuple(tracks)
 
 
 def _window(doc: dict[str, Any], start: Fraction | None, end: Fraction | None) -> tuple[Fraction, Fraction]:
@@ -142,20 +260,14 @@ def plan(
     from app import stems as stems_mod
 
     lo, hi = _window(doc, start, end)
+    custom_audio = _needs_custom_audio(doc)
     fix = project.neutralise and "colour" not in prof.skip
     own = {} if "look" in prof.skip else projects.source_looks(db, project)
     items: list[Piece | Fraction] = []
     cursor = lo
     origin: Fraction | None = None
-    for shot in sorted(
-        (s for s in doc["shots"] if timeline_doc.shot_domain(s) == "video" and timeline_doc.shot_lane(s) == 0),
-        key=lambda s: (mediatime.rational(s["at"]), s["id"]),
-    ):
+    for shot, cut_a, cut_b in _visible_video_slices(doc, lo, hi):
         a = mediatime.rational(shot["at"])
-        b = a + mediatime.rational(shot["end"]) - mediatime.rational(shot["start"])
-        if b <= lo or a >= hi:
-            continue
-        cut_a, cut_b = max(a, lo), min(b, hi)
         src_start = mediatime.rational(shot["start"]) + (cut_a - a)
         src_end = src_start + (cut_b - cut_a)
         if origin is None:
@@ -170,7 +282,7 @@ def plan(
         }
         resolved: tuple[tuple[str, str, float, bool], ...] = ()
         stem_key = ""
-        if mix and "stems" not in prof.skip:
+        if mix and not custom_audio and "stems" not in prof.skip:
             stem_key, found = stems_mod.resolve_clip_stems(db, source, mix)
             resolved = tuple((s["name"], s["path"], float(s["gain_db"]), bool(s["mute"])) for s in found)
         mine_id = own[source.id][0] if source.id in own else None
@@ -192,16 +304,15 @@ def plan(
             )
         cursor = cut_b
     if origin is None:
-        if any(timeline_doc.shot_domain(s) != "video" or timeline_doc.shot_lane(s) != 0 for s in doc["shots"]):
-            raise ValueError(
-                "rendering currently plays video lane 1 only; there are no video lane 1 shots in that stretch"
-            )
+        if any(timeline_doc.shot_domain(s) != "video" or s.get("video_mute") for s in doc["shots"]):
+            raise ValueError("there are no enabled video shots in that stretch to render")
         raise ValueError("there is nothing on the timeline in that stretch to render")
     total = cursor - origin
     # Focus halves first, on whole shots (a half is laid out against its cut); a camera then divides a shot, carrying them.
     paired, rest = _focus_pairs(items, _effects(doc, prof, origin, total))
     placed, rest = _cameras(paired, rest)
-    return Plan(placed, rest, origin, total)
+    mix_audio = _plan_mix_audio(db, doc, prof, origin, total) if custom_audio else ()
+    return Plan(placed, rest, origin, total, custom_audio=custom_audio, mix_audio=mix_audio)
 
 
 def _effects(doc: dict[str, Any], prof: Profile, origin: Fraction, total: Fraction) -> tuple[effects.Applied, ...]:
@@ -397,7 +508,25 @@ def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render
         body.append(entry)
     out = dataclasses.replace(output, look=None).to_json()
     look = renders._look_key(output, project)  # pyright: ignore[reportPrivateUsage]
-    data = {"items": body, "sources": shas, "recipe": render.RECIPE, "output": out, "look": look}
+    data: dict[str, Any] = {"items": body, "sources": shas, "recipe": render.RECIPE, "output": out, "look": look}
+    if p.custom_audio:
+        for tr in p.mix_audio:
+            source = db.get(Source, tr.source_id)
+            if source is None or source.sha256 is None:
+                raise ValueError(f"audio source {tr.source_id} is not hashed yet: render it after the hash step")
+            shas[str(source.id)] = source.sha256
+        data["mix_audio"] = [
+            [
+                tr.source_id,
+                tr.label,
+                mediatime.text(tr.src_start),
+                mediatime.text(tr.src_end),
+                mediatime.text(tr.timeline_at),
+                tr.gain_db,
+                tr.stem_key,
+            ]
+            for tr in p.mix_audio
+        ]
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
@@ -581,6 +710,81 @@ def hide_cut_looks(arg: str) -> str:
     return re.sub(r"lut3d=file='(?!look:)[^']*'", "lut3d=file='look:cut'", arg)
 
 
+def _mix_audio_onto(target: str, tracks: Sequence[MixTrack], total_s: float) -> None:
+    """Replace `target`'s audio stream with the ffmpeg mix of every enabled `MixTrack` (or silence when none)."""
+    tmp = f"{target}.mix.mp4"
+    cmd: list[str] = [media.tool("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", target]
+    try:
+        if not tracks:
+            cmd += [
+                "-f",
+                "lavfi",
+                "-t",
+                f"{max(0.01, total_s):.6f}",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-shortest",
+                tmp,
+            ]
+            subprocess.run(cmd, check=True)  # noqa: S603 - fixed ffmpeg argv
+            os.replace(tmp, target)
+            return
+
+        filters: list[str] = []
+        labels: list[str] = []
+        for idx, tr in enumerate(tracks, start=1):
+            st = float(tr.src_start)
+            dur = max(0.01, float(tr.src_end - tr.src_start))
+            delay_ms = max(0, round(float(tr.timeline_at) * 1000))
+            cmd += ["-ss", f"{st:.6f}", "-t", f"{dur:.6f}", "-i", tr.path]
+            chain = f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={tr.gain_db:.2f}dB"
+            if delay_ms > 0:
+                chain += f",adelay={delay_ms}|{delay_ms}"
+            out_lbl = f"[a{idx}]"
+            filters.append(f"{chain}{out_lbl}")
+            labels.append(out_lbl)
+        if len(labels) == 1:
+            filters.append(f"{labels[0]}apad=whole_dur={max(0.01, total_s):.6f}[amix]")
+        else:
+            filters.append(
+                f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:dropout_transition=0:normalize=0,"
+                f"apad=whole_dur={max(0.01, total_s):.6f}[amix]"
+            )
+        cmd += [
+            "-filter_complex",
+            ";".join(filters),
+            "-map",
+            "0:v:0",
+            "-map",
+            "[amix]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-t",
+            f"{max(0.01, total_s):.6f}",
+            tmp,
+        ]
+        subprocess.run(cmd, check=True)  # noqa: S603 - fixed ffmpeg argv
+        os.replace(tmp, target)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
 def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> TimelineRender:
     """Render `r` into its folder and stamp the row with the file and its manifest."""
     from app import jobs
@@ -634,6 +838,14 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
                 effects=it.fx,
             )
         )
+    if p.custom_audio:
+        for tr in p.mix_audio:
+            if tr.source_id not in sources:
+                s = db.get(Source, tr.source_id)
+                if s is None:
+                    raise KeyError(f"source {tr.source_id} is gone")
+                jobs.same_footage(s.path, s.fingerprint)
+                sources[tr.source_id] = s
     total = float(p.length)
     rel = os.path.join(folder(r.key), "timeline.mp4")
     home = settings.SETTINGS.home()
@@ -646,6 +858,9 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
         output=output,
         progress=lambda s: report_progress(int(s), int(total) or None, f"render: {int(s)} s of {int(total)} s"),
     )
+    if p.custom_audio:
+        _mix_audio_onto(target, p.mix_audio, total)
+        made = dataclasses.replace(made, sha256=files.sha256_hex(target), bytes=os.path.getsize(target))
     manifest: dict[str, Any] = {
         "app": {
             "project": r.project_id,
@@ -659,6 +874,24 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
             "sources": [
                 {"id": s.id, "name": s.name, "sha256": s.sha256, "fingerprint": s.fingerprint} for s in sources.values()
             ],
+            **(
+                {
+                    "mix_audio": [
+                        {
+                            "shot": tr.shot,
+                            "source_id": tr.source_id,
+                            "label": tr.label,
+                            "timeline_at": mediatime.text(tr.timeline_at),
+                            "start": mediatime.text(tr.src_start),
+                            "end": mediatime.text(tr.src_end),
+                            "gain_db": tr.gain_db,
+                        }
+                        for tr in p.mix_audio
+                    ]
+                }
+                if p.custom_audio
+                else {}
+            ),
         },
         **made.manifest(),
     }

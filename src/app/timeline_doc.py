@@ -368,13 +368,22 @@ def set_audio(
     *,
     gain_db: float | None = None,
     stems: list[dict[str, Any]] | None = None,
+    mute: bool | None = None,
+    video_mute: bool | None = None,
 ) -> dict[str, Any]:
-    """A shot's sound: its gain, and the stems it plays in place of its mix (each `{stem, gain_db, mute}`; an empty list is the mix).
-    ValueError for a stem name that is not speech, music, sfx, residual or a `speaker:` voice."""
+    """A shot's sound and visibility: its gain, main-audio `mute`, `video_mute`, and the stems it plays (each
+    `{stem, gain_db, mute}`). ValueError for a stem name that is not speech, music, sfx, residual or a `speaker:` voice."""
     out = copy.deepcopy(doc)
     s = by_id(out, shot)
     if gain_db is not None:
         s["gain_db"] = _gain(gain_db)
+    if mute is not None:
+        s["mute"] = bool(mute)
+    if video_mute is not None:
+        if video_mute:
+            s["video_mute"] = True
+        else:
+            s.pop("video_mute", None)
     if stems is not None:
         for st in stems:
             if st["stem"] not in STEMS and not str(st["stem"]).startswith("speaker:"):
@@ -384,6 +393,15 @@ def set_audio(
             for st in stems
         ]
     return out
+
+
+def main_audio_enabled(shot: dict[str, Any]) -> bool:
+    """Whether `shot`'s main audio track is enabled in the mix.
+
+    Explicit `mute` always wins; for legacy shots saved before `mute` existed, enabling stems replaces the main mix."""
+    if "mute" in shot:
+        return not bool(shot["mute"])
+    return not bool(shot.get("stems"))
 
 
 # --- filters ---------------------------------------------------------------------------------------------------------------------

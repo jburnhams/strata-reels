@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-11
+
+**Multi-cam timeline preview and grouped per-video audio & stem mixer (branch `timeline-multicam-mixer`).** Jonathan: toggle which video lane is shown during playback, and group main audio + stems under each video lane with enable/disable icons controlling both live preview and final rendered output.
+- `src/app/timeline_doc.py`, `src/app/timelines.py`, `src/app/server/app.py`: added `mute` and `video_mute` flags on shots via `op="audio"` (`TimelineEditIn`), `main_audio_enabled()` helper (preserving backward compatibility for legacy stem-only shots), and `GET /api/sources/{source_id}/audio` to stream audio-only sources or video proxies for live multi-track playback; `web/openapi.json` and `web/src/api.generated.ts` regenerated.
+- `src/app/timeline_render.py`: renders the top-most enabled (`!video_mute`) video lane for each timeline stretch (`_visible_video_slices`) and mixes every enabled main audio track and enabled stem across all video & audio lanes via ffmpeg `amix` (`_plan_mix_audio` / `_mix_audio_onto`), keyed into the render cache (`key_of`).
+- `web/src/screens/timelineDoc.ts`, `web/src/screens/TimelinePreview.tsx` **new**, `web/src/screens/TimelinePanel.tsx`, `web/src/mocks/timeline.ts`: grouped timeline lanes (`Video` -> `↳ Main audio` -> `↳ Speech` / `Music` / `SFX` / `Residual` / `Voice S1...`, plus `Audio` -> stems) with `Eye`/`EyeOff`, `Monitor` (switch preview camera), and `Volume2`/`VolumeX` enable/disable icon controls in each lane header; added synchronized multi-cam + multi-track `<TimelinePreview>` with live camera switching during playback and active audio mix summary.
+- `tests/unit/test_timeline_render.py`, `tests/unit/test_timelines.py`, `web/tests/unit/timelineDoc.test.ts`, `web/tests/integration/TimelinePreview.test.tsx` **new**, `web/tests/integration/TimelinePanel.test.tsx`.
+
 ## 2026-12-10
 
 **Split a source video into two source records (`POST /api/sources/{id}/split`) (branch `split-source-video`).** Jonathan: allow splitting a source video at a chosen timestamp into multiple source records sharing one underlying file via optional `clip_start` and `clip_end`.

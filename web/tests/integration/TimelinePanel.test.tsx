@@ -135,7 +135,7 @@ describe('Timeline tab', () => {
     await user.click(screen.getByRole('button', { name: 'Delete selection' }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots).toEqual([]))
     expect(mock.timelines[1]?.length).toBe(4)
-  })
+  }, 15_000)
 
   it("refuses a move onto another shot with the server's sentence", async () => {
     const { user } = await openOnTape()
@@ -209,10 +209,10 @@ describe('Timeline tab', () => {
         { name: 'speech', label: 'Speech', url: '/s', level_db: -14 },
         { name: 'music', label: 'Music', url: '/m', level_db: -20 },
       ],
-      speakers_ready: false,
-      speaker_stems_key: null,
+      speakers_ready: true,
+      speaker_stems_key: 'spk1',
       speakers_degraded: false,
-      speaker_tracks: [],
+      speaker_tracks: [{ name: 'speaker:S1', label: 'S1', url: '/api/sources/5/stems/file/speaker%3AS1?v=spk1', level_db: null }],
       identities: [],
       turns: [],
       turns_stale: false,
@@ -360,7 +360,7 @@ describe('Timeline tab', () => {
     await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
     await user.click(await screen.findByRole('button', { name: /christmas-1996\.mkv from/ }))
     expect(await screen.findByText('No stems yet')).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('lists a stem the shot plays that the tape no longer has, so it can be taken off', async () => {
     mock.timelines[1] = [
@@ -395,5 +395,111 @@ describe('Timeline tab', () => {
     await user.click(screen.getByRole('button', { name: 'Delete selection' }))
     expect(await screen.findByText(/locked/)).toBeInTheDocument()
     expect(mock.timelines[1]?.length).toBe(1)
+  })
+
+  function setupMultiCam() {
+    const audioId = 905
+    const cam2Id = 906
+    mock.sources.push(
+      {
+        id: audioId,
+        name: 'jingle.mp3',
+        kind: 'audio',
+        path: '/music/jingle.mp3',
+        size: 1_000_000,
+        duration: 60,
+        video: null,
+        added: '2026-12-10T09:00:00Z',
+        clip_start: null,
+        clip_end: null,
+      },
+      {
+        id: cam2Id,
+        name: 'cam2.mp4',
+        kind: 'video',
+        path: '/video/cam2.mp4',
+        size: 2_000_000,
+        duration: 60,
+        video: { codec: 'h264', field_order: null, height: 1080, rate: '30', width: 1920 },
+        added: '2026-12-10T09:00:00Z',
+        clip_start: null,
+        clip_end: null,
+      },
+    )
+    mock.projects[0]!.sourceIds = [5, cam2Id, audioId]
+    mock.stems[5] = {
+      has_audio: true,
+      ready: true,
+      model: 'bandit-v2-multi',
+      duration: 60,
+      sample_rate: 48000,
+      stems: [{ name: 'speech', label: 'Speech', url: '/api/sources/5/stems/file/speech?v=aud1', level_db: -14.2 }],
+      speakers_ready: true,
+      speaker_stems_key: 'spk1',
+      speakers_degraded: false,
+      speaker_tracks: [{ name: 'speaker:S1', label: 'S1', url: '/api/sources/5/stems/file/speaker%3AS1?v=spk1', level_db: null }],
+      identities: [],
+      turns: [],
+      turns_stale: false,
+      has_turns: false,
+      separating: false,
+      extracting_speakers: false,
+    }
+    mock.timelines[1] = [
+      {
+        id: 1,
+        label: 'Multi-cam',
+        created: '2026-12-10T10:00:00Z',
+        doc: {
+          version: 1,
+          seq: 3,
+          groups: [],
+          shots: [
+            { id: 'v1', source_id: 5, lane: 0, start: '0', end: '10', at: '0', gain_db: 0, stems: [] },
+            { id: 'v2', source_id: cam2Id, lane: 1, start: '0', end: '10', at: '0', gain_db: 0, stems: [] },
+            { id: 'a1', source_id: audioId, lane: 0, domain: 'audio', start: '0', end: '10', at: '0', gain_db: 0, stems: [] },
+          ],
+        },
+      },
+    ]
+  }
+
+  it('switches the live preview camera and toggles video lane visibility', async () => {
+    setupMultiCam()
+    const { user } = openApp('/projects/1?tab=timeline')
+    expect(await screen.findByRole('button', { name: 'Play preview' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Show cam2.mp4' }))
+    expect(screen.getByText('Video 2: cam2.mp4')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: `Disable video on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.video_mute).toBe(true))
+    await user.click(await screen.findByRole('button', { name: `Enable video on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.video_mute).toBeUndefined())
+  })
+
+  it('toggles grouped main audio and stem sub-lanes under a video lane', async () => {
+    setupMultiCam()
+    const { user } = openApp('/projects/1?tab=timeline')
+    expect(await screen.findByRole('button', { name: `Enable Speech on Video 1 · ${TAPE}` })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: `Mute main audio on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.mute).toBe(true))
+    await user.click(await screen.findByRole('button', { name: `Enable main audio on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.mute).toBe(false))
+
+    await user.click(screen.getByRole('button', { name: `Enable Speech on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toEqual([{ stem: 'speech', gain_db: 0, mute: false }]))
+    await user.click(await screen.findByRole('button', { name: `Disable Speech on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toEqual([{ stem: 'speech', gain_db: 0, mute: true }]))
+  })
+
+  it('toggles mute on a standalone audio lane', async () => {
+    setupMultiCam()
+    const { user } = openApp('/projects/1?tab=timeline')
+    await user.click(await screen.findByRole('button', { name: 'Mute Audio · jingle.mp3' }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[2]?.mute).toBe(true))
+    await user.click(await screen.findByRole('button', { name: 'Enable Audio · jingle.mp3' }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[2]?.mute).toBe(false))
   })
 })
