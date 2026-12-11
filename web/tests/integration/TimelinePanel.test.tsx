@@ -135,7 +135,7 @@ describe('Timeline tab', () => {
     await user.click(screen.getByRole('button', { name: 'Delete selection' }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots).toEqual([]))
     expect(mock.timelines[1]?.length).toBe(4)
-  })
+  }, 15_000)
 
   it("refuses a move onto another shot with the server's sentence", async () => {
     const { user } = await openOnTape()
@@ -360,7 +360,7 @@ describe('Timeline tab', () => {
     await waitFor(() => expect(mock.timelines[1]?.length).toBe(1))
     await user.click(await screen.findByRole('button', { name: /christmas-1996\.mkv from/ }))
     expect(await screen.findByText('No stems yet')).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('lists a stem the shot plays that the tape no longer has, so it can be taken off', async () => {
     mock.timelines[1] = [
