@@ -456,6 +456,8 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
               activeVideoLane={activeVideoLane}
               onActiveVideoLaneChange={setActiveVideoLane}
               aspect={aspectNumber(first)}
+              projectId={project.id}
+              revision={tl.revision}
             />
           ) : (
             <EditListPlayer
@@ -501,6 +503,44 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           </Button>
           <TimelineZoomControls zoom={{ zoomIn: zoom.zoomIn, zoomOut: zoom.zoomOut, fit: () => zoom.fit(900, end) }} />
         </div>
+        {refAudio && (
+          <div className="flex flex-wrap items-center gap-6 rounded-panel border border-border bg-muted/30 px-3 py-2">
+            {doc.shots.length > 1 && (
+              <label className="flex items-center gap-2 text-sm">
+                <span className="text-muted-foreground">Subtract {nameOf(refAudio.source_id)} from videos</span>
+                <input
+                  type="range"
+                  aria-label={`Subtract ${nameOf(refAudio.source_id)} from videos`}
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round((doc.subtract_audio?.reference_shot_id === refAudio.id ? doc.subtract_audio.amount : 0) * 100)}
+                  onChange={e => void send.run({ op: 'subtract', reference_shot_id: refAudio.id, amount: Number(e.target.value) / 100 })}
+                  className="w-32 accent-accent"
+                />
+                <span className="type-caption w-9 tabular-nums text-muted-foreground">
+                  {Math.round((doc.subtract_audio?.reference_shot_id === refAudio.id ? doc.subtract_audio.amount : 0) * 100)}%
+                </span>
+              </label>
+            )}
+            <label className="flex items-center gap-2 text-sm">
+              <span className="text-muted-foreground">{nameOf(refAudio.source_id)} volume</span>
+              <input
+                type="range"
+                aria-label={`${nameOf(refAudio.source_id)} volume`}
+                min={-24}
+                max={6}
+                step={1}
+                value={Math.round(refAudio.gain_db)}
+                onChange={e => void send.run({ op: 'audio', shots: [refAudio.id], gain_db: Number(e.target.value) })}
+                className="w-32 accent-accent"
+              />
+              <span className="type-caption w-12 tabular-nums text-muted-foreground">
+                {Math.round(refAudio.gain_db) > 0 ? `+${Math.round(refAudio.gain_db)}` : Math.round(refAudio.gain_db)} dB
+              </span>
+            </label>
+          </div>
+        )}
         {alignReport && alignReport.timeline.revision === tl.revision && (
           <Alert
             tone="info"
@@ -515,7 +555,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                 <li key={a.shot_id}>
                   <strong>{a.source_name}</strong>:{' '}
                   {a.applied
-                    ? `${a.offset_s >= 0 ? '+' : ''}${a.offset_s.toFixed(2)}s (${a.method}, score ${a.confidence})`
+                    ? `${a.offset_s >= 0 ? '+' : ''}${a.offset_s.toFixed(2)}s (${a.method}, score ${a.confidence}${a.speed !== 1 ? `, speed ${a.speed.toFixed(4)}x` : ''}${a.sync_points_count > 0 ? `, ${a.sync_points_count} sync pts` : ''})`
                     : (a.detail ?? 'unchanged')}
                 </li>
               ))}

@@ -352,6 +352,9 @@ def delete(doc: dict[str, Any], *, shots: Iterable[str] = (), groups: Iterable[s
     out["filters"] = [f for f in _filters(out) if f["id"] not in removed]
     for f in out["filters"]:
         f["link"] = [i for i in _links(f) if i not in removed]  # as delete_filters: no dangling links
+    sub: dict[str, Any] | None = out.get("subtract_audio")
+    if sub is not None and sub.get("reference_shot_id") in gone:
+        out.pop("subtract_audio", None)
     _tidy(out)
     return out
 
@@ -402,6 +405,20 @@ def main_audio_enabled(shot: dict[str, Any]) -> bool:
     if "mute" in shot:
         return not bool(shot["mute"])
     return not bool(shot.get("stems"))
+
+
+def set_subtract(doc: dict[str, Any], reference_shot_id: str | None, amount: float) -> dict[str, Any]:
+    """Set or clear timeline-level backing-track subtraction (`reference_shot_id`, `amount` in `[0.0, 1.0]`)."""
+    if isinstance(amount, bool) or amount != amount or not (0.0 <= float(amount) <= 1.0):
+        raise ValueError(f"subtract amount must be between 0 and 1, not {amount!r}")
+    out = copy.deepcopy(doc)
+    val = round(float(amount), 2)
+    if val <= 0.0 or reference_shot_id is None:
+        out.pop("subtract_audio", None)
+        return out
+    by_id(out, reference_shot_id)
+    out["subtract_audio"] = {"reference_shot_id": reference_shot_id, "amount": val}
+    return out
 
 
 # --- filters ---------------------------------------------------------------------------------------------------------------------

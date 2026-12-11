@@ -61,6 +61,11 @@
       ],
       "title": "Detail"
      },
+     "drift_ppm": {
+      "default": 0.0,
+      "title": "Drift Ppm",
+      "type": "number"
+     },
      "method": {
       "enum": [
        "gcc-phat",
@@ -87,6 +92,16 @@
      "source_name": {
       "title": "Source Name",
       "type": "string"
+     },
+     "speed": {
+      "default": 1.0,
+      "title": "Speed",
+      "type": "number"
+     },
+     "sync_points_count": {
+      "default": 0,
+      "title": "Sync Points Count",
+      "type": "integer"
      }
     },
     "required": [
@@ -97,6 +112,9 @@
      "method",
      "confidence",
      "applied",
+     "speed",
+     "drift_ppm",
+     "sync_points_count",
      "detail"
     ],
     "title": "AlignmentOut",
@@ -5824,6 +5842,17 @@
    "TimelineEditIn": {
     "description": "One edit of the timeline, saved as its own revision. Which fields are read depends on `op`.",
     "properties": {
+     "amount": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Amount"
+     },
      "at": {
       "anyOf": [
        {
@@ -5997,6 +6026,7 @@
        "trim",
        "delete",
        "audio",
+       "subtract",
        "restore",
        "filter_add",
        "filter_move",
@@ -6044,6 +6074,17 @@
        }
       ],
       "title": "Preset"
+     },
+     "reference_shot_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reference Shot Id"
      },
      "revision": {
       "anyOf": [
@@ -8908,6 +8949,64 @@
      }
     },
     "summary": "Get Timeline Revisions"
+   }
+  },
+  "/api/projects/{project_id}/timeline/subtracted/{shot_id}": {
+   "get": {
+    "description": "Stream a shot's main audio with the timeline's reference backing track subtracted (cached FLAC).",
+    "operationId": "get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "shot_id",
+      "required": true,
+      "schema": {
+       "title": "Shot Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "rev",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Rev"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Timeline Subtracted"
    }
   },
   "/api/projects/{project_id}/uploads": {

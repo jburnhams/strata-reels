@@ -403,3 +403,35 @@ def test_decode_audio_and_segments_in_helpers(engine, tmp_path, monkeypatch):
         assert len(segs) == 1
         assert segs[0]["start"] == 0.5
         assert [w["word"] for w in segs[0]["words"]] == ["jingle", "bells"]
+
+
+def test_measure_sync_curve_detects_global_drift_and_sync_points():
+    sr = align.SR
+    dur = 45.0
+    t_all = np.arange(int(dur * sr), dtype=np.float32) / sr
+    mod = (0.55 + 0.45 * np.sin(2 * np.pi * 1.1 * t_all)).astype(np.float32)
+    ref = (_rng_wave(777, dur, sr=sr) * mod).astype(np.float32)
+    # Resample ref to simulate a clip running 0.15% fast (+1500 ppm)
+    t_clip = np.arange(int(dur * sr), dtype=np.float64) * 1.0015
+    valid = t_clip < len(ref) - 1
+    clip = np.interp(t_clip[valid], np.arange(len(ref), dtype=np.float64), ref).astype(np.float32)
+
+    ic, speed, drift_ppm, sync_pts = align.measure_sync_curve(ref, clip, sr=sr)
+    assert abs(ic) < 0.05
+    assert 1000.0 <= drift_ppm <= 2000.0
+    assert 0.997 <= speed <= 0.9995
+    assert len(sync_pts) >= 5
+
+    # Short clips return no-op defaults
+    assert align.measure_sync_curve(ref[: sr * 5], clip[: sr * 5], sr=sr) == (0.0, 1.0, 0.0, [])
+    # Envelope lag helper handles short input and detects known lag
+    assert align._env_lag_local(ref[:100], ref[:100], sr=sr) == (0.0, 0.0)  # pyright: ignore[reportPrivateUsage]
+    t = np.arange(sr * 6, dtype=np.float32) / sr
+    env = (0.5 + 0.5 * np.sin(2 * np.pi * 1.3 * t)).astype(np.float32)
+    a_sig = (env * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
+    lag_samples = int(0.08 * sr)
+    b_sig = np.zeros_like(a_sig)
+    b_sig[:-lag_samples] = a_sig[lag_samples:]
+    e_off, corr = align._env_lag_local(a_sig, b_sig, sr=sr)  # pyright: ignore[reportPrivateUsage]
+    assert corr > 0.7
+    assert abs(e_off - 0.08) < 0.03

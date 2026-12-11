@@ -18,15 +18,19 @@ import {
 export const gainToVolume = (db: number): number => Math.min(1, Math.max(0, 10 ** (db / 20)))
 
 /** URL of one audio track or stem for synchronized `<audio>` playback. */
-export const trackAudioUrl = (t: ActiveAudioTrack): string =>
-  t.kind === 'stem' && t.stem
-    ? api.url(`/api/sources/${t.sourceId}/stems/file/${encodeURIComponent(t.stem)}`)
-    : api.url(`/api/sources/${t.sourceId}/audio`)
+export const trackAudioUrl = (t: ActiveAudioTrack, projectId?: number, revision?: number | null): string => {
+  if (t.kind === 'stem' && t.stem) return api.url(`/api/sources/${t.sourceId}/stems/file/${encodeURIComponent(t.stem)}`)
+  if (t.subtracted && projectId !== undefined) {
+    return api.url(`/api/projects/${projectId}/timeline/subtracted/${encodeURIComponent(t.shotId)}?rev=${revision ?? 0}`)
+  }
+  return api.url(`/api/sources/${t.sourceId}/audio`)
+}
 
-/** Sync a single HTMLMediaElement to `targetTime` and `shouldPlay` without thrashing seeks when within 0.15 s. */
-export function syncElement(el: HTMLMediaElement | null | undefined, targetTime: number, shouldPlay: boolean, volume?: number) {
+/** Sync a single HTMLMediaElement to `targetTime`, `shouldPlay`, `volume`, and `rate` without thrashing seeks within 0.15 s. */
+export function syncElement(el: HTMLMediaElement | null | undefined, targetTime: number, shouldPlay: boolean, volume?: number, rate = 1) {
   if (!el) return
   if (volume !== undefined) el.volume = volume
+  if (el.playbackRate !== rate) el.playbackRate = rate
   if (Math.abs(el.currentTime - targetTime) > 0.15) {
     el.currentTime = Math.max(0, targetTime)
   }
@@ -49,6 +53,8 @@ export function TimelinePreview({
   activeVideoLane,
   onActiveVideoLaneChange,
   aspect,
+  projectId,
+  revision,
 }: {
   doc: Doc
   duration: number
@@ -58,6 +64,8 @@ export function TimelinePreview({
   activeVideoLane: number | null
   onActiveVideoLaneChange: (lane: number | null) => void
   aspect?: number
+  projectId?: number
+  revision?: number | null
 }) {
   const [playing, setPlaying] = useState(false)
   const posRef = useRef(position)
@@ -81,16 +89,18 @@ export function TimelinePreview({
     (t: number, isPlaying: boolean) => {
       const vid = visibleVideoAt(doc, t, activeVideoLane)
       if (vid) {
-        const localT = seconds(vid.start) + (t - seconds(vid.at))
-        syncElement(videoRef.current, localT, isPlaying)
+        const rate = vid.speed ?? 1
+        const localT = seconds(vid.start) + (t - seconds(vid.at)) * rate
+        syncElement(videoRef.current, localT, isPlaying, undefined, rate)
       } else {
         videoRef.current?.pause()
       }
       for (const tr of audioTracks) {
         const el = audioRefs.current.get(tr.id)
         const inRange = t >= tr.at && t < tr.at + tr.length
-        const localT = tr.srcStart + (t - tr.at)
-        syncElement(el, inRange ? localT : tr.srcStart, isPlaying && inRange, gainToVolume(tr.gainDb))
+        const rate = tr.speed ?? 1
+        const localT = tr.srcStart + (t - tr.at) * rate
+        syncElement(el, inRange ? localT : tr.srcStart, isPlaying && inRange, gainToVolume(tr.gainDb), rate)
       }
     },
     [doc, activeVideoLane, audioTracks],
@@ -202,9 +212,11 @@ export function TimelinePreview({
       <p className="type-caption text-muted-foreground">
         {(() => {
           const labels = [...new Set(audioTracks.map(t => t.label))]
+          const subPct = doc.subtract_audio && doc.subtract_audio.amount > 0 ? Math.round(doc.subtract_audio.amount * 100) : 0
           return (
             <>
               Audio mix ({labels.length}): {labels.length > 0 ? labels.join(', ') : 'Muted (enable an audio track or stem below)'}
+              {subPct > 0 ? ` · -${subPct}% backing` : ''}
             </>
           )
         })()}
@@ -213,8 +225,8 @@ export function TimelinePreview({
       <div className="hidden" aria-hidden="true">
         {audioTracks.map(tr => (
           <audio
-            key={tr.id}
-            src={trackAudioUrl(tr)}
+            key={`${tr.id}:${tr.subtracted ? (revision ?? 0) : 0}`}
+            src={trackAudioUrl(tr, projectId, revision)}
             preload="auto"
             ref={el => {
               if (el) audioRefs.current.set(tr.id, el)

@@ -59,6 +59,9 @@ class AlignmentOut(ApiModel):
         description="signal strength (SNR for gcc-phat, z-score for chroma, matches for transcript)"
     )
     applied: bool
+    speed: float = 1.0
+    drift_ppm: float = 0.0
+    sync_points_count: int = 0
     detail: str | None = None
 
 
@@ -145,6 +148,133 @@ def _gcc_phat(
     masked[max(0, idx - guard) : min(len(masked), idx + guard)] = -np.inf
     second_snr = float(np.max(masked) / std) if np.any(np.isfinite(masked)) else 0.0
     return best_lag, best_snr, max(second_snr, 1e-6)
+
+
+def _gcc_phat_local(
+    ref: NDArray[np.float32],
+    clip: NDArray[np.float32],
+    *,
+    sr: int = SR,
+    max_lag_s: float = 0.45,
+) -> tuple[float, float]:
+    """Bandpassed GCC-PHAT restricted to `±max_lag_s`. Returns `(offset_s, snr)` where `ref_time ≈ clip_time + offset_s`."""
+    n = _next_pow2(len(ref) + len(clip) - 1)
+    r_fft = np.fft.rfft(ref.astype(np.float64), n=n)
+    c_fft = np.fft.rfft(clip.astype(np.float64), n=n)
+    freqs = np.fft.rfftfreq(n, d=1.0 / sr)
+    band = (freqs >= 150.0) & (freqs <= 4000.0)
+    cross = np.zeros_like(r_fft)
+    cross[band] = r_fft[band] * np.conj(c_fft[band])
+    cross[band] /= np.abs(cross[band]) + 1e-12
+    cc = np.fft.irfft(cross, n=n)
+    ml = min(round(max_lag_s * sr), n // 2 - 1)
+    seg = np.concatenate([cc[n - ml :], cc[: ml + 1]])
+    idx = int(np.argmax(seg))
+    peak = float(seg[idx])
+    med = float(np.median(np.abs(seg))) + 1e-12
+    mad = float(np.median(np.abs(seg - med))) + 1e-12
+    return float((idx - ml) / sr), float(peak / (1.4826 * mad))
+
+
+def _env_lag_local(
+    ref: NDArray[np.float32],
+    clip: NDArray[np.float32],
+    *,
+    sr: int = SR,
+    max_lag_s: float = 0.40,
+    hop: int = 128,
+) -> tuple[float, float]:
+    """Log-energy envelope lag restricted to `±max_lag_s`. Returns `(offset_s, corr)` where `ref_time ≈ clip_time + offset_s`."""
+    n_r = (len(ref) // hop) * hop
+    n_c = (len(clip) // hop) * hop
+    if n_r < hop * 8 or n_c < hop * 8:
+        return 0.0, 0.0
+    er = np.log1p(np.sqrt(np.mean(ref[:n_r].reshape(-1, hop) ** 2, axis=1)) * 100.0)
+    ec = np.log1p(np.sqrt(np.mean(clip[:n_c].reshape(-1, hop) ** 2, axis=1)) * 100.0)
+    er = er - float(er.mean())
+    ec = ec - float(ec.mean())
+    er /= float(np.linalg.norm(er)) + 1e-12
+    ec /= float(np.linalg.norm(ec)) + 1e-12
+    length = min(len(er), len(ec))
+    ml = min(round(max_lag_s * sr / hop), length // 3)
+    best_c, best_lag = -1.0, 0
+    for lag in range(-ml, ml + 1):
+        # lag > 0 means ref_time = clip_time + lag (ref[lag:] matches clip[:-lag])
+        a_r, b_r = max(0, lag), length + min(0, lag)
+        a_c, b_c = max(0, -lag), length - max(0, lag)
+        c = float(np.dot(er[a_r:b_r], ec[a_c:b_c]))
+        if c > best_c:
+            best_c, best_lag = c, lag
+    return float(best_lag * hop / sr), best_c
+
+
+def measure_sync_curve(
+    ref: NDArray[np.float32],
+    clip: NDArray[np.float32],
+    *,
+    sr: int = SR,
+    window_s: float = 6.0,
+    step_s: float = 4.0,
+) -> tuple[float, float, float, list[list[float]]]:
+    """Measure multi-point sync offsets across the overlapping `ref` and `clip` arrays.
+
+    Returns `(intercept_s, speed, drift_ppm, sync_points)` where:
+    - `intercept_s` refines the start offset at `t=0`,
+    - `speed` is the global playback speed multiplier (`1.0` when drift is negligible or low-confidence;
+      `1.0 / (1.0 + slope)` when a linear crystal drift `>= 100 ppm` is reliably detected across `>= 25 s`),
+    - `drift_ppm` is the measured linear slope in parts per million,
+    - `sync_points` is `[[t_s, residual_offset_s], ...]` of inlier sync anchors for piecewise fine-sync.
+    """
+    dur = min(len(ref), len(clip)) / sr
+    if dur < window_s + 2.0:
+        return 0.0, 1.0, 0.0, []
+    pts: list[tuple[float, float]] = []
+    t0 = 0.0
+    while t0 + window_s <= dur:
+        i0, i1 = round(t0 * sr), round((t0 + window_s) * sr)
+        r_w, c_w = ref[i0:i1], clip[i0:i1]
+        off, snr = _gcc_phat_local(r_w, c_w, sr=sr)
+        if snr >= 7.0:
+            pts.append((t0 + 0.5 * window_s, off))
+        else:
+            e_off, corr = _env_lag_local(r_w, c_w, sr=sr)
+            if corr >= 0.45:
+                pts.append((t0 + 0.5 * window_s, e_off))
+        t0 += step_s
+
+    if len(pts) < 3:
+        return 0.0, 1.0, 0.0, [[round(t, 2), round(o, 4)] for t, o in pts]
+
+    slopes = [
+        (pts[j][1] - pts[i][1]) / (pts[j][0] - pts[i][0])
+        for i in range(len(pts))
+        for j in range(i + 1, len(pts))
+        if pts[j][0] - pts[i][0] >= 15.0
+    ]
+    slope = float(np.median(slopes)) if slopes else 0.0
+    intercept = float(np.median([y - slope * x for x, y in pts]))
+    inliers = [(x, y) for x, y in pts if abs(y - (intercept + slope * x)) <= 0.04]
+    if len(inliers) >= 3:
+        slopes2 = [
+            (inliers[j][1] - inliers[i][1]) / (inliers[j][0] - inliers[i][0])
+            for i in range(len(inliers))
+            for j in range(i + 1, len(inliers))
+            if inliers[j][0] - inliers[i][0] >= 15.0
+        ]
+        if slopes2:
+            slope = float(np.median(slopes2))
+            intercept = float(np.median([y - slope * x for x, y in inliers]))
+
+    res = [y - (intercept + slope * x) for x, y in inliers]
+    med_res = float(np.median([abs(r) for r in res])) if res else 1.0
+    span = (inliers[-1][0] - inliers[0][0]) if len(inliers) >= 2 else 0.0
+    drift_ppm = round(slope * 1e6, 1)
+    apply_speed = len(inliers) >= 3 and span >= 25.0 and 100.0 <= abs(drift_ppm) <= 20000.0 and med_res <= 0.025
+    speed = round(1.0 / (1.0 + slope), 6) if apply_speed else 1.0
+    applied_slope = slope if apply_speed else 0.0
+    applied_intercept = intercept if abs(intercept) <= 0.25 and med_res <= 0.025 else 0.0
+    sync_points = [[round(x, 2), round(y - (applied_intercept + applied_slope * x), 4)] for x, y in inliers]
+    return applied_intercept, speed, drift_ppm, sync_points
 
 
 def _chroma_cens(x: NDArray[np.float32], *, sr: int = SR, n_fft: int = 4096, hop: int = HOP) -> NDArray[np.float64]:
@@ -437,41 +567,60 @@ def align_timeline(
 
     results.release(db)
 
-    results_list: list[tuple[dict[str, Any], AlignmentOut]] = []
+    results_list: list[tuple[dict[str, Any], AlignmentOut, list[list[float]]]] = []
     if targets:
         ref_pcm = decode_audio(ref_path, start=ref_start + ref_clip_off, duration=ref_end - ref_start)
         ref_chroma = _chroma_cens(ref_pcm)
 
         def _align_one(
             item: tuple[dict[str, Any], int, str, str, float, float, list[dict[str, Any]]],
-        ) -> tuple[dict[str, Any], AlignmentOut]:
+        ) -> tuple[dict[str, Any], AlignmentOut, list[list[float]]]:
             shot, src_id, src_name, src_path, file_st, dur, segs = item
             try:
                 pcm = decode_audio(src_path, start=file_st, duration=dur)
                 offset_s, method, conf, applied, detail = align_pair(
                     ref_pcm, pcm, ref_chroma=ref_chroma, ref_segments=ref_segments, clip_segments=segs
                 )
+                speed, drift_ppm, sync_pts = 1.0, 0.0, []
+                if applied:
+                    # Slice overlapping ref & clip audio at the coarse offset and measure multi-point sync curve.
+                    c_off = max(0, round(-offset_s * SR))
+                    r_off = max(0, round(offset_s * SR))
+                    if c_off < len(pcm) and r_off < len(ref_pcm):
+                        ic, speed, drift_ppm, sync_pts = measure_sync_curve(ref_pcm[r_off:], pcm[c_off:], sr=SR)
+                        offset_s = round(offset_s + ic, 3)
             except Exception as exc:
                 log.warning("alignment failed for shot %s (%s): %s", shot["id"], src_name, exc)
-                return shot, AlignmentOut(
+                return (
+                    shot,
+                    AlignmentOut(
+                        shot_id=shot["id"],
+                        source_id=src_id,
+                        source_name=src_name,
+                        offset_s=0.0,
+                        method="unchanged",
+                        confidence=0.0,
+                        applied=False,
+                        detail=str(exc),
+                    ),
+                    [],
+                )
+            return (
+                shot,
+                AlignmentOut(
                     shot_id=shot["id"],
                     source_id=src_id,
                     source_name=src_name,
-                    offset_s=0.0,
-                    method="unchanged",
-                    confidence=0.0,
-                    applied=False,
-                    detail=str(exc),
-                )
-            return shot, AlignmentOut(
-                shot_id=shot["id"],
-                source_id=src_id,
-                source_name=src_name,
-                offset_s=offset_s,
-                method=method,
-                confidence=conf,
-                applied=applied,
-                detail=detail,
+                    offset_s=offset_s,
+                    method=method,
+                    confidence=conf,
+                    applied=applied,
+                    speed=speed,
+                    drift_ppm=drift_ppm,
+                    sync_points_count=len(sync_pts),
+                    detail=detail,
+                ),
+                sync_pts,
             )
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
@@ -481,13 +630,15 @@ def align_timeline(
     # Keep the reference shot's exact rational position so it never drifts sub-frame on repeated runs.
     desired_at: dict[str, Fraction] = {reference_shot_id: ref_at}
     align_by_shot: dict[str, AlignmentOut] = {a.shot_id: a for a in fixed_alignments}
+    sync_by_shot: dict[str, tuple[float, list[list[float]]]] = {}
     for shot in doc["shots"]:
         if shot["id"] in ref_group_members and shot["id"] != reference_shot_id:
             desired_at[shot["id"]] = mediatime.rational(shot["at"])
-    for shot, res in results_list:
+    for shot, res, sync_pts in results_list:
         align_by_shot[shot["id"]] = res
         if res.applied:
             desired_at[shot["id"]] = ref_at + Fraction(str(round(res.offset_s, 3)))
+            sync_by_shot[shot["id"]] = (res.speed, sync_pts)
         else:
             desired_at[shot["id"]] = mediatime.rational(shot["at"])
 
@@ -519,13 +670,27 @@ def align_timeline(
     min_at = min(desired_at.values())
     shift = -min_at if min_at < 0 else Fraction(0)
 
-    # Apply shifted positions to shots and record per-shot deltas.
+    # Apply shifted positions, speed, and multi-point sync anchors to shots.
     shot_deltas: dict[str, Fraction] = {}
+    sync_changed = False
     for s in doc["shots"]:
         old_at = mediatime.rational(s["at"])
         new_at = desired_at.get(s["id"], old_at) + shift
         s["at"] = mediatime.text(new_at)
         shot_deltas[s["id"]] = new_at - old_at
+        if s["id"] in sync_by_shot:
+            spd, pts = sync_by_shot[s["id"]]
+            old_spd = float(s.get("speed") or 1.0)
+            if abs(spd - 1.0) >= 1e-4:
+                s["speed"] = spd
+            else:
+                s.pop("speed", None)
+            if pts:
+                s["sync_points"] = pts
+            else:
+                s.pop("sync_points", None)
+            if abs(spd - old_spd) >= 1e-6 or bool(pts):
+                sync_changed = True
 
     filter_changed = _move_filters_after_align(doc, shot_deltas, shift)
 
@@ -548,7 +713,7 @@ def align_timeline(
             s["lane"] = lane
         occupied.setdefault((dom, lane), []).append((a, b))
 
-    changed = any(d != 0 for d in shot_deltas.values()) or lane_changed or filter_changed
+    changed = any(d != 0 for d in shot_deltas.values()) or lane_changed or filter_changed or sync_changed
     if changed:
         timeline_doc._tidy(doc)  # pyright: ignore[reportPrivateUsage]
         applied_count = sum(1 for a in alignments if a.applied)

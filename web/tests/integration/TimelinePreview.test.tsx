@@ -105,6 +105,41 @@ describe('TimelinePreview', () => {
         gainDb: 0,
       }),
     ).toContain('/api/sources/1/stems/file/speaker%3AS1')
+    expect(
+      trackAudioUrl(
+        {
+          id: 'v0:main',
+          shotId: 'v0',
+          sourceId: 1,
+          label: 'Cam 1',
+          kind: 'main',
+          at: 0,
+          srcStart: 0,
+          length: 5,
+          gainDb: 0,
+          subtracted: true,
+        },
+        7,
+        3,
+      ),
+    ).toContain('/api/projects/7/timeline/subtracted/v0?rev=3')
+    expect(
+      trackAudioUrl(
+        {
+          id: 'v0:main',
+          shotId: 'v0',
+          sourceId: 1,
+          label: 'Cam 1',
+          kind: 'main',
+          at: 0,
+          srcStart: 0,
+          length: 5,
+          gainDb: 0,
+          subtracted: true,
+        },
+        7,
+      ),
+    ).toContain('/api/projects/7/timeline/subtracted/v0?rev=0')
 
     // Null element is a no-op
     syncElement(null, 1, true, 0.5)
@@ -115,14 +150,16 @@ describe('TimelinePreview', () => {
     const pause = vi.fn()
     const el = {
       volume: 1,
+      playbackRate: 1,
       currentTime: 0,
       paused: true,
       play,
       pause,
     } as unknown as HTMLMediaElement
 
-    syncElement(el, 2.0, true, 0.5)
+    syncElement(el, 2.0, true, 0.5, 0.998)
     expect(el.volume).toBe(0.5)
+    expect(el.playbackRate).toBe(0.998)
     expect(el.currentTime).toBe(2.0)
     expect(play).toHaveBeenCalledTimes(1)
     await Promise.resolve()
@@ -233,6 +270,28 @@ describe('TimelinePreview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pause preview' }))
 
     // No video enabled at gap + muted audio + default aspect (omitted)
+    const subDoc = readDoc({
+      shots: [
+        { id: 'v0', source_id: 1, lane: 0, at: '0', start: '0', end: '5', gain_db: 0, mute: false, stems: [] },
+        { id: 'a0', source_id: 4, lane: 0, domain: 'audio', at: '0', start: '0', end: '5', gain_db: 0, mute: false, stems: [] },
+      ],
+      groups: [],
+      subtract_audio: { reference_shot_id: 'a0', amount: 0.75 },
+    })
+    rerender(
+      <TimelinePreview
+        doc={subDoc}
+        duration={5}
+        nameOf={names}
+        position={0}
+        onPositionChange={onPositionChange}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onActiveVideoLaneChange}
+        projectId={2}
+      />,
+    )
+    expect(screen.getByText(/-75% backing/)).toBeInTheDocument()
+
     const emptyAudioDoc = readDoc({
       shots: [{ id: 'only', source_id: 1, lane: 0, at: '0', start: '0', end: '2', gain_db: 0, mute: true, stems: [] }],
       groups: [],

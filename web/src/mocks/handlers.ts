@@ -233,6 +233,7 @@ export const paths = {
   timelineAddAll: '/api/projects/:id/timeline/add-all',
   timelineAlign: '/api/projects/:id/timeline/align',
   timelineEdit: '/api/projects/:id/timeline/edit',
+  timelineSubtracted: '/api/projects/:id/timeline/subtracted/:shotId',
   timelineSteps: '/api/projects/:id/timeline/revisions',
   timelineRender: '/api/projects/:id/timeline/render',
   timelineRenders: '/api/projects/:id/timeline/renders',
@@ -729,6 +730,9 @@ export const handlers = [
           method: unmatched ? ('unchanged' as const) : ('gcc-phat' as const),
           confidence: unmatched ? 1.2 : 42.0,
           applied: !unmatched,
+          speed: !unmatched && i === 1 ? 0.9982 : 1,
+          drift_ppm: !unmatched && i === 1 ? 1800 : 0,
+          sync_points_count: !unmatched && i === 1 ? 8 : 0,
           detail: unmatched && i === 2 ? 'no confident audio match found' : null,
         }
       })
@@ -792,6 +796,10 @@ export const handlers = [
     mock.timelines[p.id] = made
     return HttpResponse.json(stateOf(p.id, made))
   }),
+  http.get(
+    at(paths.timelineSubtracted),
+    () => new HttpResponse(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), { headers: { 'Content-Type': 'audio/flac' } }),
+  ),
   // src/app/people.py project_people: each member tape's named people, added up by identity; a tape whose faces are not
   // stored yet (its people say they are waiting) is listed, not counted.
   // src/app/songs.py project_songs: each tape's songs, merged by title and artist; the tapes never asked, or with no music

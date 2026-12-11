@@ -702,6 +702,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/timeline/subtracted/{shot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Timeline Subtracted
+         * @description Stream a shot's main audio with the timeline's reference backing track subtracted (cached FLAC).
+         */
+        get: operations["get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/uploads": {
         parameters: {
             query?: never;
@@ -1810,6 +1830,11 @@ export interface components {
             /** Detail */
             detail: string | null;
             /**
+             * Drift Ppm
+             * @default 0
+             */
+            drift_ppm: number;
+            /**
              * Method
              * @enum {string}
              */
@@ -1825,6 +1850,16 @@ export interface components {
             source_id: number;
             /** Source Name */
             source_name: string;
+            /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+            /**
+             * Sync Points Count
+             * @default 0
+             */
+            sync_points_count: number;
         };
         /**
          * Analysis
@@ -4189,6 +4224,8 @@ export interface components {
          * @description One edit of the timeline, saved as its own revision. Which fields are read depends on `op`.
          */
         TimelineEditIn: {
+            /** Amount */
+            amount?: number | null;
             /** At */
             at?: string | null;
             /** Audio Lane */
@@ -4226,7 +4263,7 @@ export interface components {
              * Op
              * @enum {string}
              */
-            op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio" | "restore" | "filter_add" | "filter_move" | "filter_trim" | "filter_set" | "filter_attach" | "filter_delete" | "filter_preset" | "filter_link" | "filter_unlink";
+            op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio" | "subtract" | "restore" | "filter_add" | "filter_move" | "filter_trim" | "filter_set" | "filter_attach" | "filter_delete" | "filter_preset" | "filter_link" | "filter_unlink";
             /** Other */
             other?: string | null;
             /** Params */
@@ -4235,6 +4272,8 @@ export interface components {
             } | null;
             /** Preset */
             preset?: string | null;
+            /** Reference Shot Id */
+            reference_shot_id?: string | null;
             /** Revision */
             revision?: number | null;
             /** Seed */
@@ -5849,6 +5888,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StepOut"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get: {
+        parameters: {
+            query?: {
+                rev?: number | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                shot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -20,7 +20,14 @@ type Shot = {
   video_mute?: boolean
 }
 type Group = { id: string; name: string; how: string; members: string[] }
-type Doc = { version: 1; seq: number; shots: Shot[]; groups: Group[]; filters?: Record<string, unknown>[] }
+type Doc = {
+  version: 1
+  seq: number
+  shots: Shot[]
+  groups: Group[]
+  filters?: Record<string, unknown>[]
+  subtract_audio?: { reference_shot_id: string; amount: number }
+}
 type State = { id: number; label: string; created: string; doc: Doc }
 export type TimelineSteps = State[]
 type Refusal = { detail: string; status: number }
@@ -169,6 +176,8 @@ type EditBody = FilterBody & {
   stems?: Stem[] | null
   mute?: boolean | null
   video_mute?: boolean | null
+  reference_shot_id?: string | null
+  amount?: number | null
 }
 
 function overlaps(d: Doc): boolean {
@@ -230,7 +239,18 @@ export function editTo(steps: TimelineSteps | undefined, b: EditBody): TimelineS
     doc.filters = (doc.filters ?? [])
       .filter(f => !dead.has(f.id))
       .map(f => ({ ...f, link: ((f.link ?? []) as string[]).filter(l => !dead.has(l)) }))
+    if (doc.subtract_audio && gone.has(doc.subtract_audio.reference_shot_id)) delete doc.subtract_audio
     label = 'Deleted from the timeline'
+  } else if (b.op === 'subtract') {
+    const amt = Math.round(Number(b.amount ?? 0) * 100) / 100
+    if (amt <= 0 || !b.reference_shot_id) {
+      delete doc.subtract_audio
+      label = 'Cleared backing track subtraction'
+    } else {
+      if (!shot(b.reference_shot_id)) return { detail: 'there is no such shot on the timeline', status: 404 }
+      doc.subtract_audio = { reference_shot_id: b.reference_shot_id, amount: amt }
+      label = `Subtracted backing track (${Math.round(amt * 100)}%)`
+    }
   } else if (b.op === 'group') {
     doc.seq += 1
     const members = b.shots ?? []
