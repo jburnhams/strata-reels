@@ -103,7 +103,7 @@ def test_foliage_and_blue_hue_shifts_and_selective_density():
     assert abs(_hue_diff_deg(h_b0, h_bm)) < 0.5
 
     # Selective density darkens saturated red and blue relative to a density-free control, while leaving skin untouched
-    spec = F._Spec(
+    spec = F.LookSpec(
         ys=(0.005, 0.05, 0.19, 0.37, 0.50, 0.635, 0.82, 0.95, 0.995),
         mid_chroma=1.12,
         ext_chroma=0.70,
@@ -111,8 +111,8 @@ def test_foliage_and_blue_hue_shifts_and_selective_density():
         blue_deg=5.0,
         density=0.04,
     )
-    with_density = F._make(spec)
-    no_density = F._make(replace(spec, density=0.0))
+    with_density = F.make_look(spec)
+    no_density = F.make_look(replace(spec, density=0.0))
     assert _oklch(with_density(sat_red))[0] < _oklch(no_density(sat_red))[0] - 0.01
     assert _oklch(with_density(sat_blue))[0] < _oklch(no_density(sat_blue))[0] - 0.01
     assert abs(_oklch(with_density(skin))[0] - _oklch(no_density(skin))[0]) < 1e-3
