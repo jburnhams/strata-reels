@@ -305,8 +305,15 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
     else:
         if len(ids) != 1:
             raise ValueError("change one shot's sound at a time: name it in `shots`")
-        new = timeline_doc.set_audio(doc, ids[0], gain_db=change["gain_db"], stems=change["stems"])
-        label = "Changed a shot's sound"
+        new = timeline_doc.set_audio(
+            doc,
+            ids[0],
+            gain_db=change.get("gain_db"),
+            stems=change.get("stems"),
+            mute=change.get("mute"),
+            video_mute=change.get("video_mute"),
+        )
+        label = "Changed a shot's track settings" if change.get("video_mute") is not None else "Changed a shot's sound"
     return save(db, project, base, new, label=label, author=author)
 
 

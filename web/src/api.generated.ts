@@ -981,6 +981,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Audio
+         * @description Stream a source's main audio (the file directly for audio-only sources, or the proxy MP4 for videos).
+         */
+        get: operations["get_audio_api_sources__source_id__audio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/capture-date": {
         parameters: {
             query?: never;
@@ -4195,6 +4215,8 @@ export interface components {
             length?: string | null;
             /** Link */
             link?: string[] | null;
+            /** Mute */
+            mute?: boolean | null;
             /**
              * Name
              * @default Group
@@ -4228,6 +4250,8 @@ export interface components {
             stems?: {
                 [key: string]: unknown;
             }[] | null;
+            /** Video Mute */
+            video_mute?: boolean | null;
         };
         /**
          * TimelineOut
@@ -6420,6 +6444,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Described"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_audio_api_sources__source_id__audio_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

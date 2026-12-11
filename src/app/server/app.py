@@ -399,6 +399,8 @@ class TimelineEditIn(BaseModel):
     end: str | None = None
     gain_db: float | None = None
     stems: list[dict[str, Any]] | None = None
+    mute: bool | None = None
+    video_mute: bool | None = None
     revision: int | None = None  # restore: the saved state to go back to
     # filters (`filter_*`): `shots[0]` is the shot a filter is attached to (none: free); `at` is its start on the timeline
     filter: str | None = None
@@ -1086,6 +1088,18 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         # Starlette answers Range requests from the file, which the <video> needs to seek.
         return FileResponse(
             browse.file_of(s, one(s, source_id), "proxy"), media_type="video/mp4", headers={"Cache-Control": REVALIDATE}
+        )
+
+    @app.get("/api/sources/{source_id}/audio", response_class=FileResponse)
+    def get_audio(source_id: int, s: DbSession) -> FileResponse:
+        """Stream a source's main audio (the file directly for audio-only sources, or the proxy MP4 for videos)."""
+        source = one(s, source_id)
+        if sources.kind(source) == "audio":
+            if not os.path.isfile(source.path):
+                raise KeyError(f"{source.name}'s file is not on disk")
+            return FileResponse(source.path, headers={"Cache-Control": REVALIDATE})
+        return FileResponse(
+            browse.file_of(s, source, "proxy"), media_type="video/mp4", headers={"Cache-Control": REVALIDATE}
         )
 
     @app.get("/api/sources/{source_id}/thumbnails/{name}", response_class=FileResponse)

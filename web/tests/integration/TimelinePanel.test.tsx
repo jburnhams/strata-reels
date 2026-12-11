@@ -396,4 +396,104 @@ describe('Timeline tab', () => {
     expect(await screen.findByText(/locked/)).toBeInTheDocument()
     expect(mock.timelines[1]?.length).toBe(1)
   })
+
+  it('groups video, main audio, and stems per lane with enable/disable toggles and live camera switching', async () => {
+    const audioId = 905
+    const cam2Id = 906
+    mock.sources.push(
+      {
+        id: audioId,
+        name: 'jingle.mp3',
+        kind: 'audio',
+        path: '/music/jingle.mp3',
+        size: 1_000_000,
+        duration: 60,
+        video: null,
+        added: '2026-12-10T09:00:00Z',
+        clip_start: null,
+        clip_end: null,
+      },
+      {
+        id: cam2Id,
+        name: 'cam2.mp4',
+        kind: 'video',
+        path: '/video/cam2.mp4',
+        size: 2_000_000,
+        duration: 60,
+        video: { codec: 'h264', field_order: null, height: 1080, rate: '30', width: 1920 },
+        added: '2026-12-10T09:00:00Z',
+        clip_start: null,
+        clip_end: null,
+      },
+    )
+    mock.projects[0]!.sourceIds = [5, cam2Id, audioId]
+    mock.stems[5] = {
+      has_audio: true,
+      ready: true,
+      model: 'bandit-v2-multi',
+      duration: 60,
+      sample_rate: 48000,
+      stems: [{ name: 'speech', label: 'Speech', url: '/api/sources/5/stems/file/speech?v=aud1', level_db: -14.2 }],
+      speakers_ready: false,
+      speaker_stems_key: null,
+      speakers_degraded: false,
+      speaker_tracks: [],
+      identities: [],
+      turns: [],
+      turns_stale: false,
+      has_turns: false,
+      separating: false,
+      extracting_speakers: false,
+    }
+    mock.timelines[1] = [
+      {
+        id: 1,
+        label: 'Multi-cam',
+        created: '2026-12-10T10:00:00Z',
+        doc: {
+          version: 1,
+          seq: 3,
+          groups: [],
+          shots: [
+            { id: 'v1', source_id: 5, lane: 0, start: '0', end: '10', at: '0', gain_db: 0, stems: [] },
+            { id: 'v2', source_id: cam2Id, lane: 1, start: '0', end: '10', at: '0', gain_db: 0, stems: [] },
+            { id: 'a1', source_id: audioId, lane: 0, domain: 'audio', start: '0', end: '10', at: '0', gain_db: 0, stems: [] },
+          ],
+        },
+      },
+    ]
+
+    const { user } = openApp('/projects/1?tab=timeline')
+    // Multi-track preview is shown with camera switcher and audio mix summary
+    expect(await screen.findByRole('button', { name: 'Play preview' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: `Enable Speech on Video 1 · ${TAPE}` })).toBeInTheDocument()
+
+    // Switch live preview camera via lane Monitor icon
+    await user.click(screen.getByRole('button', { name: 'Show cam2.mp4' }))
+    expect(screen.getByText('Video 2: cam2.mp4')).toBeInTheDocument()
+
+    // Toggle video_mute off & back on
+    await user.click(screen.getByRole('button', { name: `Disable video on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.video_mute).toBe(true))
+    await user.click(await screen.findByRole('button', { name: `Enable video on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.video_mute).toBeUndefined())
+
+    // Toggle main audio off & back on
+    await user.click(screen.getByRole('button', { name: `Mute main audio on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.mute).toBe(true))
+    await user.click(await screen.findByRole('button', { name: `Enable main audio on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.mute).toBe(false))
+
+    // Toggle Speech stem on & back off
+    await user.click(screen.getByRole('button', { name: `Enable Speech on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toEqual([{ stem: 'speech', gain_db: 0, mute: false }]))
+    await user.click(await screen.findByRole('button', { name: `Disable Speech on Video 1 · ${TAPE}` }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toEqual([{ stem: 'speech', gain_db: 0, mute: true }]))
+
+    // Toggle standalone Audio lane mute off & back on
+    await user.click(screen.getByRole('button', { name: 'Mute Audio · jingle.mp3' }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[2]?.mute).toBe(true))
+    await user.click(await screen.findByRole('button', { name: 'Enable Audio · jingle.mp3' }))
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[2]?.mute).toBe(false))
+  })
 })

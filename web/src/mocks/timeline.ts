@@ -16,6 +16,8 @@ type Shot = {
   stems: Stem[]
   lane?: number
   domain?: 'video' | 'audio'
+  mute?: boolean
+  video_mute?: boolean
 }
 type Group = { id: string; name: string; how: string; members: string[] }
 type Doc = { version: 1; seq: number; shots: Shot[]; groups: Group[]; filters?: Record<string, unknown>[] }
@@ -165,6 +167,8 @@ type EditBody = FilterBody & {
   revision?: number | null
   gain_db?: number | null
   stems?: Stem[] | null
+  mute?: boolean | null
+  video_mute?: boolean | null
 }
 
 function overlaps(d: Doc): boolean {
@@ -238,6 +242,11 @@ export function editTo(steps: TimelineSteps | undefined, b: EditBody): TimelineS
     if (!s) return { detail: 'there is no such shot on the timeline', status: 404 }
     if (b.gain_db != null) s.gain_db = b.gain_db
     if (b.stems != null) s.stems = b.stems
+    if (b.mute != null) s.mute = b.mute
+    if (b.video_mute != null) {
+      if (b.video_mute) s.video_mute = true
+      else delete s.video_mute
+    }
     label = "Changed a shot's sound"
   } else if (b.op === 'ungroup') {
     doc.groups = doc.groups.filter(g => g.id !== b.group)

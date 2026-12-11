@@ -1,0 +1,222 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { gainToVolume, syncElement, TimelinePreview, trackAudioUrl } from '../../src/screens/TimelinePreview'
+import { type Doc, readDoc } from '../../src/screens/timelineDoc'
+
+const baseDoc: Doc = readDoc({
+  shots: [
+    {
+      id: 'v0',
+      source_id: 1,
+      lane: 0,
+      at: '0',
+      start: '1',
+      end: '6',
+      gain_db: 0,
+      mute: false,
+      stems: [{ stem: 'speech', gain_db: -6, mute: false }],
+    },
+    {
+      id: 'v0b',
+      source_id: 1,
+      lane: 0,
+      at: '6',
+      start: '6',
+      end: '8',
+      gain_db: 0,
+      mute: true,
+      stems: [],
+    },
+    {
+      id: 'v1',
+      source_id: 2,
+      lane: 1,
+      at: '0',
+      start: '0',
+      end: '5',
+      gain_db: 0,
+      mute: true,
+      stems: [],
+    },
+    {
+      id: 'v2',
+      source_id: 3,
+      lane: 2,
+      at: '0',
+      start: '0',
+      end: '5',
+      gain_db: 0,
+      mute: true,
+      video_mute: true,
+      stems: [],
+    },
+    {
+      id: 'a0',
+      source_id: 4,
+      lane: 0,
+      domain: 'audio',
+      at: '2',
+      start: '0',
+      end: '4',
+      gain_db: 0,
+      mute: false,
+      stems: [],
+    },
+  ],
+  groups: [],
+})
+
+const names = (id: number) => `Cam ${id}`
+
+describe('TimelinePreview', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('converts gain dB to volume, builds audio URLs, and syncs media elements safely', () => {
+    expect(gainToVolume(0)).toBe(1)
+    expect(gainToVolume(-6)).toBeCloseTo(0.501, 2)
+    expect(gainToVolume(12)).toBe(1)
+
+    expect(
+      trackAudioUrl({
+        id: 'v0:main',
+        shotId: 'v0',
+        sourceId: 1,
+        label: 'Cam 1',
+        kind: 'main',
+        at: 0,
+        srcStart: 0,
+        length: 5,
+        gainDb: 0,
+      }),
+    ).toContain('/api/sources/1/audio')
+    expect(
+      trackAudioUrl({
+        id: 'v0:speech',
+        shotId: 'v0',
+        sourceId: 1,
+        label: 'Cam 1 · Speech',
+        kind: 'stem',
+        stem: 'speaker:S1',
+        at: 0,
+        srcStart: 0,
+        length: 5,
+        gainDb: 0,
+      }),
+    ).toContain('/api/sources/1/stems/file/speaker%3AS1')
+
+    // Null element is a no-op
+    syncElement(null, 1, true, 0.5)
+
+    // Mock media element covers seek, no-seek, play (with rejected promise), already-playing, pause, already-paused
+    const play = vi.fn().mockRejectedValue(new Error('autoplay'))
+    const pause = vi.fn()
+    const el = {
+      volume: 1,
+      currentTime: 0,
+      paused: true,
+      play,
+      pause,
+    } as unknown as HTMLMediaElement
+
+    syncElement(el, 2.0, true, 0.5)
+    expect(el.volume).toBe(0.5)
+    expect(el.currentTime).toBe(2.0)
+    expect(play).toHaveBeenCalledTimes(1)
+
+    // Within 0.15 s and already playing -> no seek, no second play
+    ;(el as unknown as { paused: boolean }).paused = false
+    syncElement(el, 2.05, true)
+    expect(el.currentTime).toBe(2.0)
+    expect(play).toHaveBeenCalledTimes(1)
+
+    // Stop playing -> pause() called; calling again while paused does not call pause() again
+    syncElement(el, 2.05, false)
+    expect(pause).toHaveBeenCalledTimes(1)
+    ;(el as unknown as { paused: boolean }).paused = true
+    syncElement(el, 2.05, false)
+    expect(pause).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches cameras, scrubs, plays through RAF ticks to end of timeline, and renders empty/muted states', () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+
+    let rafCb: FrameRequestCallback | null = null
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+      rafCb = cb
+      return 1
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+
+    const onPositionChange = vi.fn()
+    const onActiveVideoLaneChange = vi.fn()
+
+    const { rerender } = render(
+      <TimelinePreview
+        doc={baseDoc}
+        duration={8}
+        nameOf={names}
+        position={0}
+        onPositionChange={onPositionChange}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onActiveVideoLaneChange}
+        aspect={16 / 9}
+      />,
+    )
+
+    // Shows active video label, camera switcher buttons (with video_mute lane disabled), and audio mix summary
+    expect(screen.getByText('Video 1: Cam 1')).toBeInTheDocument()
+    expect(screen.getByText(/Audio mix \(3\): Cam 1, Cam 1 · Speech, Cam 4/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cam 3' })).toBeDisabled()
+
+    // Switch camera to lane 1
+    fireEvent.click(screen.getByRole('button', { name: 'Cam 2' }))
+    expect(onActiveVideoLaneChange).toHaveBeenCalledWith(1)
+
+    // Scrub timeline position
+    fireEvent.change(screen.getByLabelText('Preview timeline position'), { target: { value: '3' } })
+    expect(onPositionChange).toHaveBeenCalledWith(3)
+
+    // Play and step two RAF frames: first mid-timeline (t=2.5), second past duration (stops playback)
+    fireEvent.click(screen.getByRole('button', { name: 'Play preview' }))
+    expect(screen.getByRole('button', { name: 'Pause preview' })).toBeInTheDocument()
+
+    act(() => {
+      now = 3500
+      rafCb?.(now)
+    })
+    expect(onPositionChange).toHaveBeenLastCalledWith(2.5)
+    expect(playSpy).toHaveBeenCalled()
+
+    act(() => {
+      now = 12000
+      rafCb?.(now)
+    })
+    expect(onPositionChange).toHaveBeenLastCalledWith(8)
+    expect(screen.getByRole('button', { name: 'Play preview' })).toBeInTheDocument()
+
+    // No video enabled at gap + muted audio + default aspect (omitted)
+    const emptyAudioDoc = readDoc({
+      shots: [{ id: 'only', source_id: 1, lane: 0, at: '0', start: '0', end: '2', gain_db: 0, mute: true, stems: [] }],
+      groups: [],
+    })
+    rerender(
+      <TimelinePreview
+        doc={emptyAudioDoc}
+        duration={5}
+        nameOf={names}
+        position={4}
+        onPositionChange={onPositionChange}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onActiveVideoLaneChange}
+      />,
+    )
+    expect(screen.getByText(/No video enabled at 0:04/)).toBeInTheDocument()
+    expect(screen.getByText(/Audio mix \(0\): Muted/)).toBeInTheDocument()
+    expect(pauseSpy).toHaveBeenCalled()
+  })
+})

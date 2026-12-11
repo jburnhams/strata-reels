@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  activeAudioTracksOf,
   editOfChange,
   groupStart,
   itemsOf,
   lanesOf,
+  mainAudioEnabled,
   parseShotLane,
   readDoc,
   seconds,
@@ -11,9 +13,13 @@ import {
   shotLane,
   shotLaneId,
   shotOfItem,
+  stemEnabled,
   stemLabel,
   text,
+  toggleStemOnShot,
   validateShotChange,
+  videoEnabled,
+  visibleVideoAt,
 } from '../../src/screens/timelineDoc'
 
 const shot = { id: 's1', source_id: 5, start: '10', end: '14', at: '2', gain_db: 0, stems: [] }
@@ -105,5 +111,54 @@ describe('timeline document', () => {
     expect(validateShotChange(audioShot, { start: 2, length: 4, lane: 'audio:1' })).toBeNull()
     expect(validateShotChange(audioShot, { start: 2, length: 4, lane: 'video' })).toMatch(/audio lane/)
     expect(editOfChange(shot, { start: 3, length: 4, lane: 'video:1' })).toEqual({ op: 'move', shots: ['s1'], at: '3', lane: 1 })
+  })
+
+  it('tracks video/audio/stem enable flags, toggles stems, collects active audio tracks, and picks visible video', () => {
+    const withStems = {
+      ...shot,
+      stems: [
+        { stem: 'speech', gain_db: -3, mute: false },
+        { stem: 'music', gain_db: 0, mute: true },
+      ],
+    }
+    expect(mainAudioEnabled(shot)).toBe(true)
+    expect(mainAudioEnabled(withStems)).toBe(false)
+    expect(mainAudioEnabled({ ...withStems, mute: false })).toBe(true)
+    expect(mainAudioEnabled({ ...shot, mute: true })).toBe(false)
+    expect(videoEnabled(shot)).toBe(true)
+    expect(videoEnabled({ ...shot, video_mute: true })).toBe(false)
+    expect(stemEnabled(withStems, 'speech')).toBe(true)
+    expect(stemEnabled(withStems, 'music')).toBe(false)
+    expect(stemEnabled(withStems, 'sfx')).toBe(false)
+
+    // Toggle adds an absent stem enabled, and flips an existing stem's mute flag without touching others
+    expect(toggleStemOnShot(withStems, 'sfx')).toEqual([...withStems.stems, { stem: 'sfx', gain_db: 0, mute: false }])
+    expect(toggleStemOnShot(withStems, 'speech')).toEqual([
+      { stem: 'speech', gain_db: -3, mute: true },
+      { stem: 'music', gain_db: 0, mute: true },
+    ])
+
+    const v0 = { ...shot, id: 'v0', source_id: 1, lane: 0, at: '0', start: '0', end: '10', mute: false, stems: withStems.stems }
+    const v1 = { ...shot, id: 'v1', source_id: 2, lane: 1, at: '0', start: '0', end: '10', mute: true, stems: [] }
+    const a0 = { ...shot, id: 'a0', source_id: 3, lane: 0, domain: 'audio' as const, at: '0', start: '0', end: '10', mute: false }
+    const doc = readDoc({ shots: [v1, v0, a0], groups: [] })
+    const names = (id: number) => `S${id}`
+
+    expect(activeAudioTracksOf(doc, names).map(t => [t.id, t.kind, t.label])).toEqual(
+      [
+        ['v1:main', 'main', 'S2'],
+        ['v0:main', 'main', 'S1'],
+        ['v0:speech', 'stem', 'S1 · Speech'],
+        ['a0:main', 'main', 'S3'],
+      ].filter(([id]) => id !== 'v1:main'),
+    )
+
+    // Visible video picks lowest enabled lane by default, honours preferredLane when covering, and skips muted/audio shots
+    expect(visibleVideoAt(doc, 2)?.id).toBe('v0')
+    expect(visibleVideoAt(doc, 2, 1)?.id).toBe('v1')
+    expect(visibleVideoAt(doc, 2, 99)?.id).toBe('v0')
+    expect(visibleVideoAt(doc, 20)).toBeNull()
+    const mutedDoc = readDoc({ shots: [{ ...v0, video_mute: true }, a0], groups: [] })
+    expect(visibleVideoAt(mutedDoc, 2)).toBeNull()
   })
 })

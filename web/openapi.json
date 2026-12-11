@@ -5973,6 +5973,17 @@
       ],
       "title": "Link"
      },
+     "mute": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mute"
+     },
      "name": {
       "default": "Group",
       "title": "Name",
@@ -6089,6 +6100,17 @@
        }
       ],
       "title": "Stems"
+     },
+     "video_mute": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Video Mute"
      }
     },
     "required": [
@@ -9731,6 +9753,39 @@
      }
     },
     "summary": "Get Source"
+   }
+  },
+  "/api/sources/{source_id}/audio": {
+   "get": {
+    "description": "Stream a source's main audio (the file directly for audio-only sources, or the proxy MP4 for videos).",
+    "operationId": "get_audio_api_sources__source_id__audio_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Audio"
    }
   },
   "/api/sources/{source_id}/capture-date": {

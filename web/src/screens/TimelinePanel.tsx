@@ -13,7 +13,8 @@
 // - A group moves, selects and deletes as one (Timeline `groups`); Alt on a member acts on that shot alone. Grouping and
 //   ungrouping act on the selection.
 // - Layout is plain panes in a grid, not a Workspace: v1 has one editing view and no pane the person would resize or fold yet.
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { CornerDownRight, Eye, EyeOff, Monitor, Volume2, VolumeX } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import {
   Alert,
@@ -37,6 +38,8 @@ import {
   Switch,
   Timeline,
   type TimelineChange,
+  type TimelineItem,
+  type TimelineLane,
   TimelineZoomControls,
   ToggleGroup,
   useAsyncAction,
@@ -56,6 +59,7 @@ import {
 } from './filterDoc'
 import { aspectNumber } from './ReelScreen'
 import { chapterName, frameRate } from './TapeScreen'
+import { TimelinePreview } from './TimelinePreview'
 import { TimelineRenders, windowOf } from './TimelineRenders'
 import {
   type DocShot,
@@ -63,16 +67,21 @@ import {
   editOfChange,
   groupStart,
   groupsOf,
-  itemsOf,
   lanesOf,
+  lengthOf,
+  mainAudioEnabled,
   readDoc,
   seconds,
   shotDomain,
   shotLane,
+  shotLaneId,
   shotOfItem,
+  stemEnabled,
   stemLabel,
   text,
+  toggleStemOnShot,
   validateShotChange,
+  videoEnabled,
 } from './timelineDoc'
 
 export function TimelinePanel({ project }: { project: ProjectDetail }) {
@@ -99,17 +108,33 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     const names = new Map(project.members.map(m => [m.id, m.name]))
     return (id: number) => names.get(id) ?? `Tape ${id}`
   }, [project.members])
-  const items = useMemo(() => itemsOf(doc, nameOf), [doc, nameOf])
   const groups = useMemo(() => groupsOf(doc), [doc])
   const filters = useMemo(() => readFilters(tl.doc), [tl.doc])
   const filterById = useMemo(() => new Map(filters.map(f => [f.id, f])), [filters])
-  const lanes = useMemo(() => lanesWithFilters(lanesOf(doc), filters), [doc, filters])
-  const allItems = useMemo(() => [...items, ...filterItems(filters)], [items, filters])
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [position, setPosition] = useState(0)
+  const [activeVideoLane, setActiveVideoLane] = useState<number | null>(null)
   const [alignReport, setAlignReport] = useState<AlignTimeline | null>(null)
   const zoom = useTimelineZoom({ initial: 1, min: 0.02, max: 120 })
   const player = useRef<EditListState | null>(null)
+
+  const uniqueSources = useMemo(() => [...new Set(doc.shots.map(s => s.source_id))], [doc.shots])
+  const stemsQueries = useQueries({
+    queries: uniqueSources.map(sourceId => ({
+      queryKey: keys.stems(sourceId),
+      queryFn: () => api.get('/api/sources/{source_id}/stems', { path: { source_id: sourceId } }),
+    })),
+  })
+  const availableStemsBySource = useMemo(() => {
+    const map = new Map<number, string[]>()
+    uniqueSources.forEach((sourceId, i) => {
+      const d = stemsQueries[i]?.data
+      if (d?.ready) {
+        map.set(sourceId, [...d.stems.map(s => s.name), ...d.speaker_tracks.map(t => t.name)])
+      }
+    })
+    return map
+  }, [uniqueSources, stemsQueries])
 
   // A save's answer is the new timeline; read it in, and read the history again. A refused save (another window saved first,
   // 409) reads the timeline again, so the next edit names the revision that is there.
@@ -203,6 +228,185 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   const one = chosen.length === 1 ? byId.get(chosen[0] as string) : undefined
   const chosenGroups = doc.groups.filter(g => g.members.some(m => selected.has(m)))
   const primaryShots = useMemo(() => doc.shots.filter(s => shotDomain(s) === 'video' && shotLane(s) === 0), [doc.shots])
+  const videoNums = useMemo(
+    () => [...new Set(doc.shots.filter(s => shotDomain(s) === 'video').map(shotLane))].sort((a, b) => a - b),
+    [doc.shots],
+  )
+  const audioNums = useMemo(
+    () => [...new Set(doc.shots.filter(s => shotDomain(s) === 'audio').map(shotLane))].sort((a, b) => a - b),
+    [doc.shots],
+  )
+  const useMultiTrack = videoNums.length > 1 || audioNums.length > 0 || doc.shots.some(s => s.mute !== undefined || s.video_mute)
+
+  const { groupedLanes, items } = useMemo(() => {
+    if (doc.shots.length === 0) return { groupedLanes: lanesOf(doc), items: [] as TimelineItem[] }
+    const groupOf = new Map<string, string>()
+    for (const g of doc.groups) for (const m of g.members) groupOf.set(m, g.id)
+    const builtLanes: TimelineLane[] = []
+    const builtItems: TimelineItem[] = []
+    const iconBtn = (label: string, active: boolean, icon: React.ReactNode, onClick: () => void) => (
+      <button
+        type="button"
+        aria-label={label}
+        aria-pressed={active}
+        onClick={onClick}
+        className={`inline-flex size-6 items-center justify-center rounded-control border transition-state ${
+          active
+            ? 'border-accent/50 bg-accent/15 text-foreground hover:bg-accent/25'
+            : 'border-border bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground'
+        }`}
+      >
+        {icon}
+      </button>
+    )
+
+    const addStemLanes = (laneId: string, parentLabel: string, laneShots: DocShot[]) => {
+      const stemNames = [
+        ...new Set(laneShots.flatMap(s => [...(availableStemsBySource.get(s.source_id) ?? []), ...s.stems.map(t => t.stem)])),
+      ]
+      for (const st of stemNames) {
+        const subId = `stem:${laneId}:${st}`
+        const lead = laneShots[0] as DocShot
+        const isOn = stemEnabled(lead, st)
+        builtLanes.push({
+          id: subId,
+          label: stemLabel(st),
+          header: (
+            <span className="flex items-center gap-1 pl-2">
+              <CornerDownRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              {iconBtn(
+                isOn ? `Disable ${stemLabel(st)} on ${parentLabel}` : `Enable ${stemLabel(st)} on ${parentLabel}`,
+                isOn,
+                isOn ? <Volume2 className="size-3.5" aria-hidden="true" /> : <VolumeX className="size-3.5" aria-hidden="true" />,
+                () =>
+                  void send.run({
+                    op: 'audio',
+                    shots: laneShots.map(s => s.id),
+                    mute: !mainAudioEnabled(lead),
+                    stems: toggleStemOnShot(lead, st),
+                  }),
+              )}
+            </span>
+          ),
+        })
+        for (const s of laneShots) {
+          const entry = s.stems.find(t => t.stem === st)
+          const suffix = entry ? (entry.mute ? ' (muted)' : `, ${entry.gain_db} dB`) : ' (off)'
+          builtItems.push({
+            id: `${s.id}:${st}`,
+            lane: subId,
+            start: seconds(s.at),
+            length: lengthOf(s),
+            label: `${stemLabel(st)}${suffix}`,
+            kind: 'audio',
+          })
+        }
+      }
+    }
+
+    for (const n of videoNums) {
+      const laneShots = doc.shots.filter(s => shotDomain(s) === 'video' && shotLane(s) === n)
+      const lead = laneShots[0] as DocShot
+      const laneId = shotLaneId(lead)
+      const baseLabel = videoNums.length === 1 && n === 0 ? 'Video' : `Video ${String(n + 1)} · ${nameOf(lead.source_id)}`
+      const isVis = videoEnabled(lead)
+      const isMainOn = mainAudioEnabled(lead)
+      const isFocused = activeVideoLane === n
+      builtLanes.push({
+        id: laneId,
+        label: baseLabel,
+        header: (
+          <span className="flex items-center gap-1">
+            {iconBtn(
+              isVis ? `Disable video on ${baseLabel}` : `Enable video on ${baseLabel}`,
+              isVis,
+              isVis ? <Eye className="size-3.5" aria-hidden="true" /> : <EyeOff className="size-3.5" aria-hidden="true" />,
+              () => void send.run({ op: 'audio', shots: laneShots.map(s => s.id), video_mute: isVis }),
+            )}
+            {videoNums.length > 1 &&
+              iconBtn(`Show ${nameOf(lead.source_id)}`, isFocused, <Monitor className="size-3.5" aria-hidden="true" />, () =>
+                setActiveVideoLane(n),
+              )}
+          </span>
+        ),
+      })
+      for (const s of laneShots) {
+        builtItems.push({
+          id: s.id,
+          lane: laneId,
+          start: seconds(s.at),
+          length: lengthOf(s),
+          label: `${nameOf(s.source_id)} from ${format.runningTime(seconds(s.start))}`,
+          kind: 'video',
+          group: groupOf.get(s.id),
+        })
+      }
+      const mainLaneId = `main-audio:${laneId}`
+      builtLanes.push({
+        id: mainLaneId,
+        label: 'Main audio',
+        header: (
+          <span className="flex items-center gap-1 pl-2">
+            <CornerDownRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+            {iconBtn(
+              isMainOn ? `Mute main audio on ${baseLabel}` : `Enable main audio on ${baseLabel}`,
+              isMainOn,
+              isMainOn ? <Volume2 className="size-3.5" aria-hidden="true" /> : <VolumeX className="size-3.5" aria-hidden="true" />,
+              () => void send.run({ op: 'audio', shots: laneShots.map(s => s.id), mute: isMainOn }),
+            )}
+          </span>
+        ),
+      })
+      for (const s of laneShots) {
+        builtItems.push({
+          id: `${s.id}:main`,
+          lane: mainLaneId,
+          start: seconds(s.at),
+          length: lengthOf(s),
+          label: `${nameOf(s.source_id)} audio${mainAudioEnabled(s) ? '' : ' (muted)'}`,
+          kind: 'audio',
+        })
+      }
+      addStemLanes(laneId, baseLabel, laneShots)
+    }
+
+    for (const n of audioNums) {
+      const laneShots = doc.shots.filter(s => shotDomain(s) === 'audio' && shotLane(s) === n)
+      const lead = laneShots[0] as DocShot
+      const laneId = shotLaneId(lead)
+      const baseLabel =
+        audioNums.length === 1 && n === 0 ? `Audio · ${nameOf(lead.source_id)}` : `Audio ${String(n + 1)} · ${nameOf(lead.source_id)}`
+      const isMainOn = mainAudioEnabled(lead)
+      builtLanes.push({
+        id: laneId,
+        label: baseLabel,
+        header: iconBtn(
+          isMainOn ? `Mute ${baseLabel}` : `Enable ${baseLabel}`,
+          isMainOn,
+          isMainOn ? <Volume2 className="size-3.5" aria-hidden="true" /> : <VolumeX className="size-3.5" aria-hidden="true" />,
+          () => void send.run({ op: 'audio', shots: laneShots.map(s => s.id), mute: isMainOn }),
+        ),
+      })
+      for (const s of laneShots) {
+        builtItems.push({
+          id: s.id,
+          lane: laneId,
+          start: seconds(s.at),
+          length: lengthOf(s),
+          label: `${nameOf(s.source_id)} from ${format.runningTime(seconds(s.start))}${mainAudioEnabled(s) ? '' : ' (muted)'}`,
+          kind: 'audio',
+          group: groupOf.get(s.id),
+        })
+      }
+      addStemLanes(laneId, baseLabel, laneShots)
+    }
+
+    return { groupedLanes: builtLanes, items: builtItems }
+  }, [doc, videoNums, audioNums, nameOf, availableStemsBySource, activeVideoLane, send])
+
+  const lanes = useMemo(() => lanesWithFilters(groupedLanes, filters), [groupedLanes, filters])
+  const allItems = useMemo(() => [...items, ...filterItems(filters)], [items, filters])
+
   const clips = useMemo(
     () =>
       primaryShots.map(s => ({
@@ -236,15 +440,28 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           addAllError={addAll.error}
         />
         <section aria-label="Preview" className="grid min-w-0 gap-3">
-          <EditListPlayer
-            label="Preview of the timeline"
-            clips={clips}
-            aspect={aspectNumber(first)}
-            fps={first ? frameRate(first) : undefined}
-            playerRef={player}
-            empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape on the left.</EmptyState>}
-            className="w-full max-w-2xl"
-          />
+          {useMultiTrack ? (
+            <TimelinePreview
+              doc={doc}
+              duration={tl.duration_seconds}
+              nameOf={nameOf}
+              position={position}
+              onPositionChange={setPosition}
+              activeVideoLane={activeVideoLane}
+              onActiveVideoLaneChange={setActiveVideoLane}
+              aspect={aspectNumber(first)}
+            />
+          ) : (
+            <EditListPlayer
+              label="Preview of the timeline"
+              clips={clips}
+              aspect={aspectNumber(first)}
+              fps={first ? frameRate(first) : undefined}
+              playerRef={player}
+              empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape on the left.</EmptyState>}
+              className="w-full max-w-2xl"
+            />
+          )}
         </section>
       </div>
       <section aria-label="Timeline" className="grid min-w-0 gap-3">

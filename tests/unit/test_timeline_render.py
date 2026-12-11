@@ -676,17 +676,75 @@ def test_filters_reach_the_renderer_in_lane_order_not_time_order():
     assert [a.effect for a in got] == ["vhs", "gain", "focus"]
 
 
-def test_plan_renders_only_video_lane_0_and_reports_clearly_for_audio_only_timelines(engine, tmp_path, tape_models):
+def test_plan_switches_video_lanes_with_video_mute_and_mixes_audio_tracks(engine, tmp_path, tape_models, monkeypatch):
+    import subprocess
+
+    from strata_python import media
+
+    from app import stems as stems_mod
+
     pid, sid = timeline(engine, tmp_path)
     with Session(engine) as s:
         project = projects.get(s, pid)
+        src = s.get(Source, sid)
+        assert src is not None
+        stems_mod.decompose(s, src)
         doc = timeline_doc.empty()
         doc, v0 = timeline_doc.add(doc, sid, [("0", "5")], how="source", name="V1", at="0", lane=0, domain="video")
-        doc, _v1 = timeline_doc.add(doc, sid, [("0", "5")], how="source", name="V2", at="0", lane=1, domain="video")
-        doc, _a0 = timeline_doc.add(doc, sid, [("0", "5")], how="source", name="A1", at="0", lane=0, domain="audio")
+        doc, v1 = timeline_doc.add(doc, sid, [("0", "5")], how="source", name="V2", at="0", lane=1, domain="video")
+        doc, a0 = timeline_doc.add(doc, sid, [("0", "5")], how="source", name="A1", at="0", lane=0, domain="audio")
+
+        # Lane 0 wins picture when both are visible; all 3 main audio tracks are in mix_audio.
         planned = timeline_render.plan(s, project, doc, timeline_render.PREVIEW)
         assert [p.shot for p in planned.items if isinstance(p, timeline_render.Piece)] == v0
+        assert planned.custom_audio is True
+        assert [(t.shot, t.label) for t in planned.mix_audio] == [(v0[0], "main"), (v1[0], "main"), (a0[0], "main")]
 
-        audio_only = timeline_doc.delete(doc, shots=v0)
-        with pytest.raises(ValueError, match="video lane 1 only"):
-            timeline_render.plan(s, project, audio_only, timeline_render.PREVIEW)
+        # Hiding lane 0 video (`video_mute=True`) switches picture to lane 1; muting v0+v1 main audio leaves a0 + v0 speech stem.
+        doc2 = timeline_doc.set_audio(
+            doc, v0[0], video_mute=True, mute=True, stems=[{"stem": "speech", "gain_db": 0.0, "mute": False}]
+        )
+        doc2 = timeline_doc.set_audio(doc2, v1[0], mute=True)
+        planned2 = timeline_render.plan(s, project, doc2, timeline_render.PREVIEW)
+        assert [p.shot for p in planned2.items if isinstance(p, timeline_render.Piece)] == v1
+        assert [(t.shot, t.label) for t in planned2.mix_audio] == [(v0[0], "speech"), (a0[0], "main")]
+
+        # Disabling all video shots refuses render with a clear message.
+        doc3 = timeline_doc.set_audio(doc2, v1[0], video_mute=True)
+        with pytest.raises(ValueError, match="no enabled video shots"):
+            timeline_render.plan(s, project, doc3, timeline_render.PREVIEW)
+
+        # Unmuting video restores lane 0.
+        doc4 = timeline_doc.set_audio(doc2, v0[0], video_mute=False)
+        assert [
+            p.shot
+            for p in timeline_render.plan(s, project, doc4, timeline_render.PREVIEW).items
+            if isinstance(p, timeline_render.Piece)
+        ] == v0
+
+    # Exercise `_mix_audio_onto` for 0 tracks (silence), 1 track, and multi-track amix.
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str], *, check: bool = False, **_k):
+        assert check is True
+        cmds.append(cmd)
+        with open(cmd[-1], "wb") as f:
+            f.write(b"mixed-mp4")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(media, "tool", lambda name: name)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    target = str(tmp_path / "out.mp4")
+    (tmp_path / "out.mp4").write_bytes(b"video")
+    timeline_render._mix_audio_onto(target, (), 5.0)  # pyright: ignore[reportPrivateUsage]
+    assert "anullsrc=r=48000:cl=stereo" in cmds[-1]
+    t1 = timeline_render.MixTrack(
+        "s1", sid, str(tmp_path / "a.flac"), "speech", Fraction(0), Fraction(5), Fraction(1), 0.0, "k"
+    )
+    t2 = timeline_render.MixTrack(
+        "s2", sid, str(tmp_path / "b.mp3"), "main", Fraction(0), Fraction(5), Fraction(0), -3.0, ""
+    )
+    timeline_render._mix_audio_onto(target, (t1,), 5.0)  # pyright: ignore[reportPrivateUsage]
+    assert "adelay=1000|1000" in " ".join(cmds[-1])
+    timeline_render._mix_audio_onto(target, (t1, t2), 5.0)  # pyright: ignore[reportPrivateUsage]
+    assert "amix=inputs=2" in " ".join(cmds[-1])
