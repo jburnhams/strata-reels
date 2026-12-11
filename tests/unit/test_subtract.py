@@ -56,13 +56,18 @@ def test_subtract_reference_reduces_backing_bleed_and_handles_stereo_and_lags():
     assert bleed_frac > 0.15
     assert float(np.sqrt(np.mean(cleaned**2))) < float(np.sqrt(np.mean(mic**2))) * 0.85
 
-    # Stereo (2, N) input and negative fine-lag (-32 ms)
+    # Stereo (2, N) input and negative fine-lag (-32 ms), plus piecewise sync_points
     bleed_neg = np.zeros_like(ref)
     bleed_neg[:-shift] = 0.5 * ref[shift:]
     stereo = np.stack([bleed_neg + 0.2 * voice, bleed_neg * 0.8 + 0.2 * voice], axis=0).astype(np.float32)
     cleaned_st, bleed_st = subtract.subtract_reference(stereo, ref, strength=0.8, sr=sr, n_fft=512, hop=128)
     assert cleaned_st.shape == stereo.shape
     assert bleed_st > 0.1
+    cleaned_sp, bleed_sp = subtract.subtract_reference(
+        stereo, ref, strength=0.8, sr=sr, n_fft=512, hop=128, sync_points=[[0.0, 0.032], [4.0, 0.032]]
+    )
+    assert cleaned_sp.shape == stereo.shape
+    assert bleed_sp > 0.1
 
 
 def test_decode_stereo_and_encode_flac_and_cleanup(tmp_path, monkeypatch):
@@ -74,9 +79,10 @@ def test_decode_stereo_and_encode_flac_and_cleanup(tmp_path, monkeypatch):
 
     monkeypatch.setattr(media, "tool", lambda name: name)
     monkeypatch.setattr(subprocess, "check_output", fake_out)
-    pcm = subtract.decode_stereo("/tmp/a.mp4", start=1.5, duration=2.0)
+    pcm = subtract.decode_stereo("/tmp/a.mp4", start=1.5, duration=2.0, speed=0.998)
     assert pcm.shape == (2, 2)
     assert "-ss" in cmds[-1]
+    assert "atempo=0.998000" in cmds[-1]
 
     monkeypatch.setattr(subprocess, "check_output", lambda *_a, **_k: b"")
     assert subtract.decode_stereo("/tmp/empty.mp4", start=0.0, duration=1.0).shape == (2, 0)
@@ -146,7 +152,9 @@ def test_subtract_edit_route_streaming_and_render_plan(client: TestClient, engin
     # Mock ffmpeg decode/encode for deterministic fast streaming + render planning
     calls = {"encode": 0}
 
-    def fake_decode(_path: str, *, start: float, duration: float, sr: int = subtract.SR) -> np.ndarray:
+    def fake_decode(
+        _path: str, *, start: float, duration: float, sr: int = subtract.SR, speed: float = 1.0
+    ) -> np.ndarray:
         n = max(1, round(duration * sr))
         t = np.arange(n, dtype=np.float32) / sr
         wave = np.sin(2 * np.pi * 440.0 * t + start).astype(np.float32)

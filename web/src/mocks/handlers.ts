@@ -729,6 +729,9 @@ export const handlers = [
           method: unmatched ? ('unchanged' as const) : ('gcc-phat' as const),
           confidence: unmatched ? 1.2 : 42.0,
           applied: !unmatched,
+          speed: !unmatched && i === 1 ? 0.9982 : 1,
+          drift_ppm: !unmatched && i === 1 ? 1800 : 0,
+          sync_points_count: !unmatched && i === 1 ? 8 : 0,
           detail: unmatched && i === 2 ? 'no confident audio match found' : null,
         }
       })

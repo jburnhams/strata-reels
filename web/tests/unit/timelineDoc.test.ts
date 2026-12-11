@@ -162,7 +162,7 @@ describe('timeline document', () => {
     expect(visibleVideoAt(mutedDoc, 2)).toBeNull()
 
     // Backing-track subtraction marks overlapping non-reference shots as subtracted (0-based srcStart)
-    const lateShot = { ...shot, id: 'v_late', source_id: 4, lane: 0, at: '20', start: '5', end: '10', mute: false, stems: [] }
+    const lateShot = { ...shot, id: 'v_late', source_id: 4, lane: 0, at: '20', start: '5', end: '10', mute: false, speed: 0.998, stems: [] }
     const subDoc = readDoc({
       shots: [{ ...v0, start: '3', end: '13', stems: [] }, a0, lateShot],
       groups: [],
@@ -172,7 +172,7 @@ describe('timeline document', () => {
     const subTracks = activeAudioTracksOf(subDoc, names)
     expect(subTracks.find(t => t.shotId === 'v0')).toMatchObject({ subtracted: true, srcStart: 0 })
     expect(subTracks.find(t => t.shotId === 'a0')?.subtracted).toBeUndefined()
-    expect(subTracks.find(t => t.shotId === 'v_late')).toMatchObject({ srcStart: 5 })
+    expect(subTracks.find(t => t.shotId === 'v_late')).toMatchObject({ srcStart: 5, speed: 0.998 })
     expect(subTracks.find(t => t.shotId === 'v_late')?.subtracted).toBeUndefined()
   })
 })

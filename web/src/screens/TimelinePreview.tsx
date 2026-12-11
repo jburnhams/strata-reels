@@ -26,10 +26,11 @@ export const trackAudioUrl = (t: ActiveAudioTrack, projectId?: number, revision?
   return api.url(`/api/sources/${t.sourceId}/audio`)
 }
 
-/** Sync a single HTMLMediaElement to `targetTime` and `shouldPlay` without thrashing seeks when within 0.15 s. */
-export function syncElement(el: HTMLMediaElement | null | undefined, targetTime: number, shouldPlay: boolean, volume?: number) {
+/** Sync a single HTMLMediaElement to `targetTime`, `shouldPlay`, `volume`, and `rate` without thrashing seeks within 0.15 s. */
+export function syncElement(el: HTMLMediaElement | null | undefined, targetTime: number, shouldPlay: boolean, volume?: number, rate = 1) {
   if (!el) return
   if (volume !== undefined) el.volume = volume
+  if (el.playbackRate !== rate) el.playbackRate = rate
   if (Math.abs(el.currentTime - targetTime) > 0.15) {
     el.currentTime = Math.max(0, targetTime)
   }
@@ -88,16 +89,18 @@ export function TimelinePreview({
     (t: number, isPlaying: boolean) => {
       const vid = visibleVideoAt(doc, t, activeVideoLane)
       if (vid) {
-        const localT = seconds(vid.start) + (t - seconds(vid.at))
-        syncElement(videoRef.current, localT, isPlaying)
+        const rate = vid.speed ?? 1
+        const localT = seconds(vid.start) + (t - seconds(vid.at)) * rate
+        syncElement(videoRef.current, localT, isPlaying, undefined, rate)
       } else {
         videoRef.current?.pause()
       }
       for (const tr of audioTracks) {
         const el = audioRefs.current.get(tr.id)
         const inRange = t >= tr.at && t < tr.at + tr.length
-        const localT = tr.srcStart + (t - tr.at)
-        syncElement(el, inRange ? localT : tr.srcStart, isPlaying && inRange, gainToVolume(tr.gainDb))
+        const rate = tr.speed ?? 1
+        const localT = tr.srcStart + (t - tr.at) * rate
+        syncElement(el, inRange ? localT : tr.srcStart, isPlaying && inRange, gainToVolume(tr.gainDb), rate)
       }
     },
     [doc, activeVideoLane, audioTracks],

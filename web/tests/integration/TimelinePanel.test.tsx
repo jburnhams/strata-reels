@@ -300,7 +300,7 @@ describe('Timeline tab', () => {
     await user.click(await screen.findByRole('button', { name: 'Align to jingle bells.mp3' }))
     expect(await screen.findByText('Aligned to jingle bells.mp3')).toBeInTheDocument()
     expect(screen.getByText(/-5\.00s \(gcc-phat, score 42\)/)).toBeInTheDocument()
-    expect(screen.getByText(/\+1\.50s \(gcc-phat, score 42\)/)).toBeInTheDocument()
+    expect(screen.getByText(/\+1\.50s \(gcc-phat, score 42, speed 0\.9982x, 8 sync pts\)/)).toBeInTheDocument()
     expect(screen.getByText(/no confident audio match found/)).toBeInTheDocument()
     expect(screen.getAllByText(/unchanged/).length).toBeGreaterThan(0)
     const alignedRef = mock.timelines[1]?.at(-1)?.doc.shots.find(s => s.source_id === audioId)

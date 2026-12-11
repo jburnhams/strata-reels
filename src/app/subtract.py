@@ -20,6 +20,7 @@ import itertools
 import json
 import os
 import subprocess
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -69,6 +70,7 @@ def subtract_reference(
     sr: int = SR,
     n_fft: int = N_FFT,
     hop: int = HOP,
+    sync_points: Sequence[Sequence[float]] | None = None,
 ) -> tuple[NDArray[np.float32], float]:
     """Suppress backing-track bleed from `ref` inside `mic` by `strength` in `[0.0, 1.0]`.
 
@@ -99,34 +101,44 @@ def subtract_reference(
     py = (np.abs(y_mono) ** 2).astype(np.float32)
     px = (np.abs(x_mono) ** 2).astype(np.float32)
 
-    # 1. Fine-align reference STFT frames to mic STFT frames within ±150 ms using broadband log-energy envelope.
+    # 1. Align reference STFT frames to mic STFT frames: piecewise-linear from `sync_points` if provided,
+    #    else broadband log-energy envelope alignment within ±150 ms.
     max_lag = max(1, round(0.15 * sr / hop))
-    em = np.log1p(np.sum(py, axis=1) * 1e3)
-    er = np.log1p(np.sum(px, axis=1) * 1e3)
-    em_c = em - float(em.mean())
-    er_c = er - float(er.mean())
-    em_n = em_c / (float(np.linalg.norm(em_c)) + 1e-12)
-    er_n = er_c / (float(np.linalg.norm(er_c)) + 1e-12)
-    best_lag = 0
-    best_c = -1.0
-    for lag in range(-max_lag, max_lag + 1):
-        a_m, b_m = max(0, lag), t_frames + min(0, lag)
-        a_r, b_r = max(0, -lag), t_frames - max(0, lag)
-        if b_m - a_m < 4:
-            continue
-        c = float(np.dot(em_n[a_m:b_m], er_n[a_r:b_r]))
-        if c > best_c:
-            best_c = c
-            best_lag = lag
-
-    if best_lag != 0:
-        px_al = np.zeros_like(px)
-        if best_lag > 0:
-            px_al[best_lag:] = px[:-best_lag]
-        else:
-            px_al[:best_lag] = px[-best_lag:]
+    if sync_points and len(sync_points) >= 2:
+        pts_t = np.array([float(p[0]) for p in sync_points], dtype=np.float64)
+        pts_off = np.array([float(p[1]) for p in sync_points], dtype=np.float64)
+        frame_t = np.arange(t_frames, dtype=np.float64) * (hop / sr)
+        # offset = ref_time - clip_time -> ref frame index = clip frame + offset * sr / hop
+        shift_f = np.round(np.interp(frame_t, pts_t, pts_off) * (sr / hop)).astype(np.int64)
+        src_idx = np.clip(np.arange(t_frames, dtype=np.int64) + shift_f, 0, t_frames - 1)
+        px_al = px[src_idx]
     else:
-        px_al = px
+        em = np.log1p(np.sum(py, axis=1) * 1e3)
+        er = np.log1p(np.sum(px, axis=1) * 1e3)
+        em_c = em - float(em.mean())
+        er_c = er - float(er.mean())
+        em_n = em_c / (float(np.linalg.norm(em_c)) + 1e-12)
+        er_n = er_c / (float(np.linalg.norm(er_c)) + 1e-12)
+        best_lag = 0
+        best_c = -1.0
+        for lag in range(-max_lag, max_lag + 1):
+            a_m, b_m = max(0, lag), t_frames + min(0, lag)
+            a_r, b_r = max(0, -lag), t_frames - max(0, lag)
+            if b_m - a_m < 4:
+                continue
+            c = float(np.dot(em_n[a_m:b_m], er_n[a_r:b_r]))
+            if c > best_c:
+                best_c = c
+                best_lag = lag
+
+        if best_lag != 0:
+            px_al = np.zeros_like(px)
+            if best_lag > 0:
+                px_al[best_lag:] = px[:-best_lag]
+            else:
+                px_al[:best_lag] = px[-best_lag:]
+        else:
+            px_al = px
 
     # 2. Room reverb decay envelope (~90 ms) on aligned reference power.
     decay = float(np.exp(-hop / (sr * 0.09)))
@@ -185,12 +197,15 @@ def subtract_reference(
     return (out_2d[0] if is_1d else out_2d), bleed_frac
 
 
-def decode_stereo(path: str, *, start: float, duration: float, sr: int = SR) -> NDArray[np.float32]:
-    """Decode stereo float32 PCM `(2, N)` from `path` via ffmpeg."""
+def decode_stereo(path: str, *, start: float, duration: float, sr: int = SR, speed: float = 1.0) -> NDArray[np.float32]:
+    """Decode stereo float32 PCM `(2, N)` from `path` via ffmpeg, optionally applying `atempo=speed`."""
     cmd: list[str] = [media.tool("ffmpeg"), "-nostdin", "-v", "error"]
     if start > 0:
         cmd += ["-ss", f"{start:.6f}"]
-    cmd += ["-t", f"{max(0.01, duration):.6f}", "-i", path, "-vn", "-ac", "2", "-ar", str(sr), "-f", "f32le", "pipe:1"]
+    cmd += ["-t", f"{max(0.01, duration):.6f}", "-i", path, "-vn"]
+    if abs(speed - 1.0) >= 1e-5:
+        cmd += ["-af", f"atempo={speed:.6f}"]
+    cmd += ["-ac", "2", "-ar", str(sr), "-f", "f32le", "pipe:1"]
     raw = subprocess.check_output(cmd, timeout=SUBTRACT_TIMEOUT_S)  # noqa: S603 - fixed ffmpeg argv
     interleaved = np.frombuffer(raw, dtype=np.float32)
     n_frames = len(interleaved) // 2
@@ -247,6 +262,8 @@ def cache_key(
             "start": shot["start"],
             "end": shot["end"],
             "at": shot["at"],
+            "speed": shot.get("speed", 1.0),
+            "sync_points": shot.get("sync_points"),
         },
         "ref": {
             "fp": ref_src.fingerprint,
@@ -304,9 +321,11 @@ def ensure_subtracted(
     r_path = ref_src.path
     s_clip_off = shot_src.clip_start or 0.0
     r_clip_off = ref_src.clip_start or 0.0
+    s_speed = float(shot.get("speed") or 1.0)
+    s_sync_pts: list[list[float]] | None = shot.get("sync_points")
     results.release(db)
 
-    mic = decode_stereo(s_path, start=s_start + s_clip_off, duration=s_dur, sr=SR)
+    mic = decode_stereo(s_path, start=s_start + s_clip_off, duration=s_dur, sr=SR, speed=s_speed)
     if mic.shape[1] == 0:
         return None
     ref_pcm = decode_stereo(r_path, start=r_start + r_clip_off + (ov_a - r_at), duration=ov_b - ov_a, sr=SR)
@@ -315,7 +334,9 @@ def ensure_subtracted(
     i1 = min(mic.shape[1], i0 + ref_pcm.shape[1])
     if i1 > i0:
         seg_len = i1 - i0
-        cleaned, _ = subtract_reference(mic[:, i0:i1], ref_pcm[:, :seg_len], strength=amount, sr=SR)
+        cleaned, _ = subtract_reference(
+            mic[:, i0:i1], ref_pcm[:, :seg_len], strength=amount, sr=SR, sync_points=s_sync_pts
+        )
         # 20 ms linear crossfade at overlap boundaries to avoid any clicks
         fade = min(int(0.02 * SR), seg_len // 4)
         if fade > 1:

@@ -1830,6 +1830,11 @@ export interface components {
             /** Detail */
             detail: string | null;
             /**
+             * Drift Ppm
+             * @default 0
+             */
+            drift_ppm: number;
+            /**
              * Method
              * @enum {string}
              */
@@ -1845,6 +1850,16 @@ export interface components {
             source_id: number;
             /** Source Name */
             source_name: string;
+            /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+            /**
+             * Sync Points Count
+             * @default 0
+             */
+            sync_points_count: number;
         };
         /**
          * Analysis

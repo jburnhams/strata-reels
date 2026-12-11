@@ -150,14 +150,16 @@ describe('TimelinePreview', () => {
     const pause = vi.fn()
     const el = {
       volume: 1,
+      playbackRate: 1,
       currentTime: 0,
       paused: true,
       play,
       pause,
     } as unknown as HTMLMediaElement
 
-    syncElement(el, 2.0, true, 0.5)
+    syncElement(el, 2.0, true, 0.5, 0.998)
     expect(el.volume).toBe(0.5)
+    expect(el.playbackRate).toBe(0.998)
     expect(el.currentTime).toBe(2.0)
     expect(play).toHaveBeenCalledTimes(1)
     await Promise.resolve()

@@ -19,6 +19,7 @@ export type DocShot = {
   domain?: ShotDomain
   mute?: boolean
   video_mute?: boolean
+  speed?: number
 }
 export type DocGroup = { id: string; name: string; how: string; members: string[] }
 export type DocSubtract = { reference_shot_id: string; amount: number }
@@ -49,6 +50,7 @@ export type ActiveAudioTrack = {
   srcStart: number
   length: number
   gainDb: number
+  speed?: number
   subtracted?: boolean
 }
 
@@ -75,7 +77,7 @@ export function activeAudioTracksOf(doc: Doc, nameOf: (sourceId: number) => stri
         srcStart: overlapsRef ? 0 : srcStart,
         length,
         gainDb: s.gain_db,
-        ...(overlapsRef ? { subtracted: true } : {}),
+        ...(overlapsRef ? { subtracted: true } : s.speed && s.speed !== 1 ? { speed: s.speed } : {}),
       })
     }
     for (const st of s.stems) {

@@ -555,7 +555,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                 <li key={a.shot_id}>
                   <strong>{a.source_name}</strong>:{' '}
                   {a.applied
-                    ? `${a.offset_s >= 0 ? '+' : ''}${a.offset_s.toFixed(2)}s (${a.method}, score ${a.confidence})`
+                    ? `${a.offset_s >= 0 ? '+' : ''}${a.offset_s.toFixed(2)}s (${a.method}, score ${a.confidence}${a.speed !== 1 ? `, speed ${a.speed.toFixed(4)}x` : ''}${a.sync_points_count > 0 ? `, ${a.sync_points_count} sync pts` : ''})`
                     : (a.detail ?? 'unchanged')}
                 </li>
               ))}
