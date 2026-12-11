@@ -501,7 +501,7 @@ def precompute_all(db: Session, doc: dict[str, Any], ref_shot_id: str) -> int:
     def _safe_run(j: _Job) -> tuple[str, str, str] | None:
         try:
             return _run_job(j)
-        except (subprocess.CalledProcessError, OSError) as exc:
+        except (subprocess.CalledProcessError, media.MediaError, OSError) as exc:
             log.warning("backing-track split failed for %s: %s", j.s_path, exc)
             return None
 
