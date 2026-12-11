@@ -84,6 +84,8 @@ import {
   videoEnabled,
 } from './timelineDoc'
 
+const fetchStems = (sourceId: number) => api.get('/api/sources/{source_id}/stems', { path: { source_id: sourceId } })
+
 export function TimelinePanel({ project }: { project: ProjectDetail }) {
   const load = useLoad({
     queryKey: keys.timeline(project.id),
@@ -122,7 +124,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   const stemsQueries = useQueries({
     queries: uniqueSources.map(sourceId => ({
       queryKey: keys.stems(sourceId),
-      queryFn: () => api.get('/api/sources/{source_id}/stems', { path: { source_id: sourceId } }),
+      queryFn: fetchStems.bind(null, sourceId),
     })),
   })
   const availableStemsBySource = useMemo(() => {
@@ -236,7 +238,11 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     () => [...new Set(doc.shots.filter(s => shotDomain(s) === 'audio').map(shotLane))].sort((a, b) => a - b),
     [doc.shots],
   )
-  const useMultiTrack = videoNums.length > 1 || audioNums.length > 0 || doc.shots.some(s => s.mute !== undefined || s.video_mute)
+  const useMultiTrack =
+    videoNums.length > 1 ||
+    videoNums.some(n => n > 0) ||
+    audioNums.length > 0 ||
+    doc.shots.some(s => s.mute !== undefined || s.video_mute || s.stems.length > 0)
 
   const { groupedLanes, items } = useMemo(() => {
     if (doc.shots.length === 0) return { groupedLanes: lanesOf(doc), items: [] as TimelineItem[] }
@@ -596,7 +602,7 @@ function Sound({
 }) {
   const load = useLoad({
     queryKey: keys.stems(shot.source_id),
-    queryFn: () => api.get('/api/sources/{source_id}/stems', { path: { source_id: shot.source_id } }),
+    queryFn: fetchStems.bind(null, shot.source_id),
   })
   const [gain, setGain] = useState(shot.gain_db)
   const [chosen, setChosen] = useState<Record<string, DocStem>>(Object.fromEntries(shot.stems.map(t => [t.stem, t])))

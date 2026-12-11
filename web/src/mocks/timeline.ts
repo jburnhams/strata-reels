@@ -238,16 +238,20 @@ export function editTo(steps: TimelineSteps | undefined, b: EditBody): TimelineS
     doc.groups.push({ id: `g${doc.seq}`, name: b.name ?? 'Group', how: 'manual', members })
     label = `Grouped ${members.length} shots as ${b.name ?? 'Group'}`
   } else if (b.op === 'audio') {
-    const s = shot(b.shots?.[0])
-    if (!s) return { detail: 'there is no such shot on the timeline', status: 404 }
-    if (b.gain_db != null) s.gain_db = b.gain_db
-    if (b.stems != null) s.stems = b.stems
-    if (b.mute != null) s.mute = b.mute
-    if (b.video_mute != null) {
-      if (b.video_mute) s.video_mute = true
-      else delete s.video_mute
+    const ids = b.shots ?? []
+    if (!ids.length) return { detail: "change at least one shot's sound: name it in `shots`", status: 400 }
+    for (const sid of ids) {
+      const s = shot(sid)
+      if (!s) return { detail: 'there is no such shot on the timeline', status: 404 }
+      if (b.gain_db != null) s.gain_db = b.gain_db
+      if (b.stems != null) s.stems = b.stems
+      if (b.mute != null) s.mute = b.mute
+      if (b.video_mute != null) {
+        if (b.video_mute) s.video_mute = true
+        else delete s.video_mute
+      }
     }
-    label = "Changed a shot's sound"
+    label = b.video_mute != null ? "Changed a shot's track settings" : "Changed a shot's sound"
   } else if (b.op === 'ungroup') {
     doc.groups = doc.groups.filter(g => g.id !== b.group)
     label = 'Ungrouped'

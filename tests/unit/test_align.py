@@ -303,12 +303,17 @@ def test_align_keeps_groups_together_preserves_exact_ref_and_skips_noop_save(
         doc, v1_ids = timeline_doc.add(doc, v1.id, [("0", "15")], how="source", name="g1", at="0")
         doc, v2_ids = timeline_doc.add(doc, v2.id, [("0", "15")], how="source", name="g2", at="20")
         doc, _ = timeline_doc.group(doc, [v1_ids[0], v2_ids[0]], name="Pair")
-        # Put reference at a non-millisecond rational (10/3 s) so we verify exact rational preservation.
+        # Put reference at a non-millisecond rational (10/3 s) so we verify exact rational preservation,
+        # and group a companion audio shot with it so we verify ref-group members stay fixed.
         doc, a_ids = timeline_doc.add(doc, a1.id, [("0", "15")], how="source", name="song", at="10/3", domain="audio")
+        doc, a2_ids = timeline_doc.add(
+            doc, a1.id, [("0", "15")], how="source", name="song2", at="10/3", lane=1, domain="audio"
+        )
+        doc, _ = timeline_doc.group(doc, [a_ids[0], a2_ids[0]], name="RefGroup")
         step = timelines.save(s, p, None, doc, label="seed", author="test")
         s.commit()
         pid, rev, ref_id = p.id, step.id, a_ids[0]
-        g1_shot, g2_shot = v1_ids[0], v2_ids[0]
+        g1_shot, g2_shot, ref_mate = v1_ids[0], v2_ids[0], a2_ids[0]
 
     # 1. No-op alignment: all noise -> no revision saved, reference keeps exact "10/3".
     monkeypatch.setattr(align, "decode_audio", lambda path, **_k: _rng_wave(hash(path) & 0xFFFF, 15.0))
@@ -344,3 +349,57 @@ def test_align_keeps_groups_together_preserves_exact_ref_and_skips_noop_save(
     by_a = {a["shot_id"]: a for a in out["alignments"]}
     assert by_a[g2_shot]["applied"] is True
     assert "group Pair" in (by_a[g2_shot]["detail"] or "")
+    assert by_a[ref_mate]["method"] == "unchanged"
+    assert by_a[ref_mate]["applied"] is False
+
+
+def test_decode_audio_and_segments_in_helpers(engine, tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from strata_python import media
+
+    from app import speech
+
+    cmds: list[list[str]] = []
+
+    def fake_out(cmd: list[str], **_k) -> bytes:
+        cmds.append(cmd)
+        return np.array([0.25, -0.5], dtype=np.float32).tobytes()
+
+    monkeypatch.setattr(media, "tool", lambda name: name)
+    monkeypatch.setattr(subprocess, "check_output", fake_out)
+    pcm = align.decode_audio("/tmp/a.mp4", start=2.0, duration=10.0)
+    assert pcm.shape == (2,)
+    assert "-ss" in cmds[-1]
+    assert "-t" in cmds[-1]
+    assert align._gcc_phat(pcm, pcm) == (0.0, 0.0, 0.0)  # pyright: ignore[reportPrivateUsage]
+
+    fake_res = SimpleNamespace(
+        payload={
+            "segments": [
+                {"start": 0.0, "end": 1.0, "text": "early", "words": []},
+                {"start": 2.0, "end": 5.0, "text": "doubtful", "doubtful": True, "words": []},
+                {
+                    "start": 2.5,
+                    "end": 4.5,
+                    "text": "jingle bells",
+                    "words": [
+                        {"start": 1.0, "end": 1.5, "word": "pre"},
+                        {"start": 2.5, "end": 3.5, "word": "jingle"},
+                        {"start": 3.5, "end": 4.5, "word": "bells"},
+                    ],
+                },
+            ]
+        }
+    )
+    monkeypatch.setattr(speech, "current", lambda _db, _src: fake_res)
+    with Session(engine) as s:
+        f = tmp_path / "seg.mp4"
+        f.write_bytes(b"v" * 200)
+        src, _ = sources.add(s, str(f), probe=answer(TAPE))
+        s.commit()
+        segs = align._segments_in(s, src, 2.0, 6.0)  # pyright: ignore[reportPrivateUsage]
+        assert len(segs) == 1
+        assert segs[0]["start"] == 0.5
+        assert [w["word"] for w in segs[0]["words"]] == ["jingle", "bells"]

@@ -128,7 +128,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Str
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
-from strata_python import web
+from strata_python import media, web
 from strata_python.client import ServiceClient
 from strata_python.clients import models
 from strata_python.db.web import DbSession, add_database
@@ -1097,7 +1097,26 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         if sources.kind(source) == "audio":
             if not os.path.isfile(source.path):
                 raise KeyError(f"{source.name}'s file is not on disk")
-            return FileResponse(source.path, headers={"Cache-Control": REVALIDATE})
+            fmt = (media.Probe.from_json(source.path, source.probe).format or "").lower()
+            parts = {p.strip() for p in fmt.split(",")}
+            mime = next(
+                (
+                    m
+                    for keys, m in (
+                        ({"mp3"}, "audio/mpeg"),
+                        ({"wav"}, "audio/wav"),
+                        ({"flac"}, "audio/flac"),
+                        ({"ogg"}, "audio/ogg"),
+                        ({"m4a", "mp4", "mov"}, "audio/mp4"),
+                        ({"aac"}, "audio/aac"),
+                        ({"webm", "matroska"}, "audio/webm"),
+                        ({"aiff"}, "audio/aiff"),
+                    )
+                    if parts & keys
+                ),
+                "audio/mpeg",
+            )
+            return FileResponse(source.path, media_type=mime, headers={"Cache-Control": REVALIDATE})
         return FileResponse(
             browse.file_of(s, source, "proxy"), media_type="video/mp4", headers={"Cache-Control": REVALIDATE}
         )

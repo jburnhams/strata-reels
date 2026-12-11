@@ -73,7 +73,7 @@ describe('TimelinePreview', () => {
     vi.restoreAllMocks()
   })
 
-  it('converts gain dB to volume, builds audio URLs, and syncs media elements safely', () => {
+  it('converts gain dB to volume, builds audio URLs, and syncs media elements safely', async () => {
     expect(gainToVolume(0)).toBe(1)
     expect(gainToVolume(-6)).toBeCloseTo(0.501, 2)
     expect(gainToVolume(12)).toBe(1)
@@ -110,6 +110,7 @@ describe('TimelinePreview', () => {
     syncElement(null, 1, true, 0.5)
 
     // Mock media element covers seek, no-seek, play (with rejected promise), already-playing, pause, already-paused
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const play = vi.fn().mockRejectedValue(new Error('autoplay'))
     const pause = vi.fn()
     const el = {
@@ -124,6 +125,9 @@ describe('TimelinePreview', () => {
     expect(el.volume).toBe(0.5)
     expect(el.currentTime).toBe(2.0)
     expect(play).toHaveBeenCalledTimes(1)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
 
     // Within 0.15 s and already playing -> no seek, no second play
     ;(el as unknown as { paused: boolean }).paused = false
@@ -177,11 +181,23 @@ describe('TimelinePreview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cam 2' }))
     expect(onActiveVideoLaneChange).toHaveBeenCalledWith(1)
 
-    // Scrub timeline position
+    // Scrub timeline position and rerender at 3 s so playback starts from the scrubbed position
     fireEvent.change(screen.getByLabelText('Preview timeline position'), { target: { value: '3' } })
     expect(onPositionChange).toHaveBeenCalledWith(3)
+    rerender(
+      <TimelinePreview
+        doc={baseDoc}
+        duration={8}
+        nameOf={names}
+        position={3}
+        onPositionChange={onPositionChange}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onActiveVideoLaneChange}
+        aspect={16 / 9}
+      />,
+    )
 
-    // Play and step two RAF frames: first mid-timeline (t=2.5), second past duration (stops playback)
+    // Play and step two RAF frames: first mid-timeline (t=5.5), second past duration (stops playback at 8)
     fireEvent.click(screen.getByRole('button', { name: 'Play preview' }))
     expect(screen.getByRole('button', { name: 'Pause preview' })).toBeInTheDocument()
 
@@ -189,7 +205,7 @@ describe('TimelinePreview', () => {
       now = 3500
       rafCb?.(now)
     })
-    expect(onPositionChange).toHaveBeenLastCalledWith(2.5)
+    expect(onPositionChange).toHaveBeenLastCalledWith(5.5)
     expect(playSpy).toHaveBeenCalled()
 
     act(() => {
@@ -198,6 +214,23 @@ describe('TimelinePreview', () => {
     })
     expect(onPositionChange).toHaveBeenLastCalledWith(8)
     expect(screen.getByRole('button', { name: 'Play preview' })).toBeInTheDocument()
+
+    // Pressing Play at the end of the timeline restarts from 0
+    rerender(
+      <TimelinePreview
+        doc={baseDoc}
+        duration={8}
+        nameOf={names}
+        position={8}
+        onPositionChange={onPositionChange}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onActiveVideoLaneChange}
+        aspect={16 / 9}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Play preview' }))
+    expect(onPositionChange).toHaveBeenLastCalledWith(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Pause preview' }))
 
     // No video enabled at gap + muted audio + default aspect (omitted)
     const emptyAudioDoc = readDoc({

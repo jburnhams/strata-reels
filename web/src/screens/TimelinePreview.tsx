@@ -31,7 +31,10 @@ export function syncElement(el: HTMLMediaElement | null | undefined, targetTime:
     el.currentTime = Math.max(0, targetTime)
   }
   if (shouldPlay) {
-    if (el.paused) void Promise.resolve(el.play()).catch(() => {})
+    if (el.paused)
+      void Promise.resolve(el.play()).catch(err => {
+        console.warn('TimelinePreview playback failed:', err)
+      })
   } else if (!el.paused) {
     el.pause()
   }
@@ -141,7 +144,18 @@ export function TimelinePreview({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" onPress={() => setPlaying(p => !p)} aria-label={playing ? 'Pause preview' : 'Play preview'}>
+        <Button
+          size="sm"
+          variant="outline"
+          onPress={() => {
+            if (!playing && duration > 0 && posRef.current >= duration) {
+              posRef.current = 0
+              onPositionChange(0)
+            }
+            setPlaying(p => !p)
+          }}
+          aria-label={playing ? 'Pause preview' : 'Play preview'}
+        >
           {playing ? <Pause className="size-3.5" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
           {playing ? 'Pause' : 'Play'}
         </Button>
@@ -169,7 +183,7 @@ export function TimelinePreview({
           </span>
           {videoLanes.map(([lane, shot]) => {
             const isShown = activeShot !== null && shotLane(activeShot) === lane
-            const enabled = videoEnabled(shot)
+            const enabled = doc.shots.some(s => shotDomain(s) === 'video' && shotLane(s) === lane && videoEnabled(s))
             return (
               <Button
                 key={lane}
@@ -186,8 +200,14 @@ export function TimelinePreview({
       )}
 
       <p className="type-caption text-muted-foreground">
-        Audio mix ({audioTracks.length}):{' '}
-        {audioTracks.length > 0 ? audioTracks.map(t => t.label).join(', ') : 'Muted (enable an audio track or stem below)'}
+        {(() => {
+          const labels = [...new Set(audioTracks.map(t => t.label))]
+          return (
+            <>
+              Audio mix ({labels.length}): {labels.length > 0 ? labels.join(', ') : 'Muted (enable an audio track or stem below)'}
+            </>
+          )
+        })()}
       </p>
 
       <div className="hidden" aria-hidden="true">

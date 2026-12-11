@@ -679,7 +679,7 @@ def test_filters_reach_the_renderer_in_lane_order_not_time_order():
 def test_plan_switches_video_lanes_with_video_mute_and_mixes_audio_tracks(engine, tmp_path, tape_models, monkeypatch):
     import subprocess
 
-    from strata_python import media
+    from strata_python import media, render
 
     from app import stems as stems_mod
 
@@ -748,3 +748,85 @@ def test_plan_switches_video_lanes_with_video_mute_and_mixes_audio_tracks(engine
     assert "adelay=1000|1000" in " ".join(cmds[-1])
     timeline_render._mix_audio_onto(target, (t1, t2), 5.0)  # pyright: ignore[reportPrivateUsage]
     assert "amix=inputs=2" in " ".join(cmds[-1])
+
+    # If ffmpeg fails, the temporary `.mix.mp4` file is removed.
+    def fail_run(cmd: list[str], *, check: bool = False, **_k):
+        with open(cmd[-1], "wb") as f:
+            f.write(b"partial")
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(subprocess, "run", fail_run)
+    with pytest.raises(subprocess.CalledProcessError):
+        timeline_render._mix_audio_onto(target, (t1,), 5.0)  # pyright: ignore[reportPrivateUsage]
+    assert not (tmp_path / "out.mp4.mix.mp4").exists()
+
+    # Silent video sources (no audio stream) are omitted from `_plan_mix_audio`.
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with Session(engine) as s:
+        silent_f = tmp_path / "silent.mp4"
+        silent_f.write_bytes(b"silent" * 100)
+        silent_probe = {**TAPE, "streams": [st for st in TAPE["streams"] if st["codec_type"] == "video"]}
+        silent_src, _ = sources.add(s, str(silent_f), probe=answer(silent_probe))
+        project = projects.get(s, pid)
+        projects.add_source(s, project, silent_src)
+        s.commit()
+        silent_doc, _ = timeline_doc.add(
+            timeline_doc.empty(), silent_src.id, [("0", "5")], how="source", name="s", origin={}, at="0", lane=0
+        )
+        # Shorter overlapping shot on lane 1 creates an interior boundary where lane 0 merges across [0, 2] + [2, 5].
+        silent_doc, _ = timeline_doc.add(
+            silent_doc, silent_src.id, [("0", "2")], how="source", name="s_sub", origin={}, at="0", lane=1
+        )
+        silent_doc, _ = timeline_doc.add(
+            silent_doc, sid, [("0", "5")], how="source", name="a", origin={}, at="0", lane=0, domain="audio"
+        )
+        silent_doc, _ = timeline_doc.add(
+            silent_doc, sid, [("0", "2")], how="source", name="late", origin={}, at="10", lane=0, domain="audio"
+        )
+        silent_plan = timeline_render.plan(
+            s, project, silent_doc, timeline_render.PREVIEW, start=Fraction(0), end=Fraction(5)
+        )
+        assert [t.source_id for t in silent_plan.mix_audio] == [sid]
+
+        # `make()` mixes custom audio onto the output and records `mix_audio` in the manifest.
+        head = timelines.head(s, project)
+        rev = timelines.save(
+            s, project, None if head is None else head.id, silent_doc, label="silent+audio", author="test"
+        )
+        silent_src.sha256 = "b" * 64
+        s.flush()
+        out_spec = timeline_render.output_of(s, project, timeline_render.PREVIEW, silent_plan)
+        rkey = timeline_render.key_of(s, project, timeline_render.PREVIEW, silent_plan, out_spec)
+        row = TimelineRender(
+            project_id=project.id, revision_id=rev.id, profile="preview", skip=[], key=rkey, start="0", end="5"
+        )
+        s.add(row)
+        s.commit()
+        row_id = row.id
+
+    def fake_render(cuts, out_path, *, output, **_k):
+        with open(out_path, "wb") as f:
+            f.write(b"video-only")
+        return render.Rendered(
+            probe=TAPE,
+            frames=125,
+            duration=5.0,
+            rate="25",
+            width=640,
+            height=360,
+            command=["ffmpeg"],
+            ffmpeg="ffmpeg 7.0",
+            sha256="0" * 64,
+            bytes=10,
+            cuts=(),
+            output={},
+            effects=(),
+        )
+
+    monkeypatch.setattr(render, "render", fake_render)
+    with Session(engine) as s:
+        done = timeline_render.make(s, s.get(TimelineRender, row_id))  # type: ignore[arg-type]
+        s.commit()
+        assert done.manifest is not None
+        assert len(done.manifest["app"]["mix_audio"]) == 1
+        assert done.manifest["app"]["mix_audio"][0]["source_id"] == sid

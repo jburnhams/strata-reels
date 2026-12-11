@@ -200,7 +200,8 @@ def _plan_mix_audio(
             raise KeyError(f"source {s['source_id']} is gone")
         clip_off = mediatime.rational(f"{source.clip_start:.6f}") if source.clip_start else Fraction(0)
         tl_at = ca - origin
-        if timeline_doc.main_audio_enabled(s):
+        has_audio = media.Probe.from_json(source.path, source.probe).audio is not None
+        if timeline_doc.main_audio_enabled(s) and has_audio:
             tracks.append(
                 MixTrack(
                     shot=s["id"],
@@ -259,6 +260,7 @@ def plan(
     from app import stems as stems_mod
 
     lo, hi = _window(doc, start, end)
+    custom_audio = _needs_custom_audio(doc)
     fix = project.neutralise and "colour" not in prof.skip
     own = {} if "look" in prof.skip else projects.source_looks(db, project)
     items: list[Piece | Fraction] = []
@@ -280,7 +282,7 @@ def plan(
         }
         resolved: tuple[tuple[str, str, float, bool], ...] = ()
         stem_key = ""
-        if mix and "stems" not in prof.skip:
+        if mix and not custom_audio and "stems" not in prof.skip:
             stem_key, found = stems_mod.resolve_clip_stems(db, source, mix)
             resolved = tuple((s["name"], s["path"], float(s["gain_db"]), bool(s["mute"])) for s in found)
         mine_id = own[source.id][0] if source.id in own else None
@@ -309,7 +311,6 @@ def plan(
     # Focus halves first, on whole shots (a half is laid out against its cut); a camera then divides a shot, carrying them.
     paired, rest = _focus_pairs(items, _effects(doc, prof, origin, total))
     placed, rest = _cameras(paired, rest)
-    custom_audio = _needs_custom_audio(doc)
     mix_audio = _plan_mix_audio(db, doc, prof, origin, total) if custom_audio else ()
     return Plan(placed, rest, origin, total, custom_audio=custom_audio, mix_audio=mix_audio)
 
@@ -713,70 +714,75 @@ def _mix_audio_onto(target: str, tracks: Sequence[MixTrack], total_s: float) -> 
     """Replace `target`'s audio stream with the ffmpeg mix of every enabled `MixTrack` (or silence when none)."""
     tmp = f"{target}.mix.mp4"
     cmd: list[str] = [media.tool("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", target]
-    if not tracks:
+    try:
+        if not tracks:
+            cmd += [
+                "-f",
+                "lavfi",
+                "-t",
+                f"{max(0.01, total_s):.6f}",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-shortest",
+                tmp,
+            ]
+            subprocess.run(cmd, check=True)  # noqa: S603 - fixed ffmpeg argv
+            os.replace(tmp, target)
+            return
+
+        filters: list[str] = []
+        labels: list[str] = []
+        for idx, tr in enumerate(tracks, start=1):
+            st = float(tr.src_start)
+            dur = max(0.01, float(tr.src_end - tr.src_start))
+            delay_ms = max(0, round(float(tr.timeline_at) * 1000))
+            cmd += ["-ss", f"{st:.6f}", "-t", f"{dur:.6f}", "-i", tr.path]
+            chain = f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={tr.gain_db:.2f}dB"
+            if delay_ms > 0:
+                chain += f",adelay={delay_ms}|{delay_ms}"
+            out_lbl = f"[a{idx}]"
+            filters.append(f"{chain}{out_lbl}")
+            labels.append(out_lbl)
+        if len(labels) == 1:
+            filters.append(f"{labels[0]}apad=whole_dur={max(0.01, total_s):.6f}[amix]")
+        else:
+            filters.append(
+                f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:dropout_transition=0:normalize=0,"
+                f"apad=whole_dur={max(0.01, total_s):.6f}[amix]"
+            )
         cmd += [
-            "-f",
-            "lavfi",
-            "-t",
-            f"{max(0.01, total_s):.6f}",
-            "-i",
-            "anullsrc=r=48000:cl=stereo",
+            "-filter_complex",
+            ";".join(filters),
             "-map",
             "0:v:0",
             "-map",
-            "1:a:0",
+            "[amix]",
             "-c:v",
             "copy",
             "-c:a",
             "aac",
             "-b:a",
             "192k",
-            "-shortest",
+            "-t",
+            f"{max(0.01, total_s):.6f}",
             tmp,
         ]
         subprocess.run(cmd, check=True)  # noqa: S603 - fixed ffmpeg argv
         os.replace(tmp, target)
-        return
-
-    filters: list[str] = []
-    labels: list[str] = []
-    for idx, tr in enumerate(tracks, start=1):
-        st = float(tr.src_start)
-        dur = max(0.01, float(tr.src_end - tr.src_start))
-        delay_ms = max(0, round(float(tr.timeline_at) * 1000))
-        cmd += ["-ss", f"{st:.6f}", "-t", f"{dur:.6f}", "-i", tr.path]
-        chain = f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={tr.gain_db:.2f}dB"
-        if delay_ms > 0:
-            chain += f",adelay={delay_ms}|{delay_ms}"
-        out_lbl = f"[a{idx}]"
-        filters.append(f"{chain}{out_lbl}")
-        labels.append(out_lbl)
-    if len(labels) == 1:
-        filters.append(f"{labels[0]}apad=whole_dur={max(0.01, total_s):.6f}[amix]")
-    else:
-        filters.append(
-            f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:dropout_transition=0:normalize=0,"
-            f"apad=whole_dur={max(0.01, total_s):.6f}[amix]"
-        )
-    cmd += [
-        "-filter_complex",
-        ";".join(filters),
-        "-map",
-        "0:v:0",
-        "-map",
-        "[amix]",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-t",
-        f"{max(0.01, total_s):.6f}",
-        tmp,
-    ]
-    subprocess.run(cmd, check=True)  # noqa: S603 - fixed ffmpeg argv
-    os.replace(tmp, target)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> TimelineRender:
@@ -868,6 +874,24 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
             "sources": [
                 {"id": s.id, "name": s.name, "sha256": s.sha256, "fingerprint": s.fingerprint} for s in sources.values()
             ],
+            **(
+                {
+                    "mix_audio": [
+                        {
+                            "shot": tr.shot,
+                            "source_id": tr.source_id,
+                            "label": tr.label,
+                            "timeline_at": mediatime.text(tr.timeline_at),
+                            "start": mediatime.text(tr.src_start),
+                            "end": mediatime.text(tr.src_end),
+                            "gain_db": tr.gain_db,
+                        }
+                        for tr in p.mix_audio
+                    ]
+                }
+                if p.custom_audio
+                else {}
+            ),
         },
         **made.manifest(),
     }

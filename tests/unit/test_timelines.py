@@ -333,32 +333,41 @@ def test_add_source_and_add_all_stack_videos_and_audio_tracks(client: TestClient
     assert bad_img.status_code == 400
     assert "not a video or audio source" in bad_img.json()["detail"]
 
-    # Toggle mute & video_mute via op="audio"
-    shot_id = shots_out[0]["id"]
+    # Toggle mute & video_mute across multiple shots via op="audio"
+    shot_ids = [shots_out[0]["id"], shots_out[1]["id"]]
     m1 = client.post(
         f"{base}/edit",
-        json={"base": r3.json()["revision"], "op": "audio", "shots": [shot_id], "mute": True, "video_mute": True},
+        json={"base": r3.json()["revision"], "op": "audio", "shots": shot_ids, "mute": True, "video_mute": True},
     )
     assert m1.status_code == 200, m1.text
-    edited = next(sh for sh in m1.json()["doc"]["shots"] if sh["id"] == shot_id)
-    assert edited["mute"] is True
-    assert edited["video_mute"] is True
+    for sid in shot_ids:
+        edited = next(sh for sh in m1.json()["doc"]["shots"] if sh["id"] == sid)
+        assert edited["mute"] is True
+        assert edited["video_mute"] is True
 
     m2 = client.post(
         f"{base}/edit",
-        json={"base": m1.json()["revision"], "op": "audio", "shots": [shot_id], "mute": False, "video_mute": False},
+        json={"base": m1.json()["revision"], "op": "audio", "shots": shot_ids, "mute": False, "video_mute": False},
     )
     assert m2.status_code == 200, m2.text
-    edited2 = next(sh for sh in m2.json()["doc"]["shots"] if sh["id"] == shot_id)
+    edited2 = next(sh for sh in m2.json()["doc"]["shots"] if sh["id"] == shot_ids[0])
     assert edited2["mute"] is False
     assert "video_mute" not in edited2
 
-    # GET /api/sources/{id}/audio streams audio-only files directly, 404s if missing, and streams video proxy for videos
+    # Empty shots list is refused
+    assert (
+        client.post(
+            f"{base}/edit", json={"base": m2.json()["revision"], "op": "audio", "shots": [], "mute": True}
+        ).status_code
+        == 400
+    )
+
+    # GET /api/sources/{id}/audio streams audio-only files with audio/* MIME and 404s when missing or video has no proxy
     aud_resp = client.get(f"/api/sources/{a1_id}/audio")
     assert aud_resp.status_code == 200
+    assert aud_resp.headers["content-type"].startswith("audio/")
     assert aud_resp.content == b"a1" * 200
     (tmp_path / "song.mp3").unlink()
     assert client.get(f"/api/sources/{a1_id}/audio").status_code == 404
-    # Video source without proxy yet returns 404 (delegates to browse.file_of(..., "proxy"))
     v1_id = shots_out[0]["source_id"]
     assert client.get(f"/api/sources/{v1_id}/audio").status_code == 404
