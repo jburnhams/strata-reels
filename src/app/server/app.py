@@ -387,7 +387,7 @@ class TimelineEditIn(BaseModel):
 
     base: int | None = None
     op: Literal[
-        "group", "ungroup", "move", "trim", "delete", "audio", "restore",
+        "group", "ungroup", "move", "trim", "delete", "audio", "subtract", "restore",
         "filter_add", "filter_move", "filter_trim", "filter_set", "filter_attach", "filter_delete",
         "filter_preset", "filter_link", "filter_unlink",
     ]  # fmt: skip
@@ -401,6 +401,8 @@ class TimelineEditIn(BaseModel):
     stems: list[dict[str, Any]] | None = None
     mute: bool | None = None
     video_mute: bool | None = None
+    reference_shot_id: str | None = None  # subtract: master audio shot to subtract from overlapping clips
+    amount: float | None = None  # subtract: 0.0..1.0 subtraction strength
     revision: int | None = None  # restore: the saved state to go back to
     # filters (`filter_*`): `shots[0]` is the shot a filter is attached to (none: free); `at` is its start on the timeline
     filter: str | None = None
@@ -572,6 +574,22 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         project = projects.get(s, project_id)
         timelines.edit(s, project, b.base, b.model_dump(exclude={"base"}), author=WHO)
         return timelines.get(s, project)
+
+    @app.get("/api/projects/{project_id}/timeline/subtracted/{shot_id}", response_class=FileResponse)
+    def get_timeline_subtracted(project_id: int, shot_id: str, s: DbSession) -> FileResponse:
+        """Stream a shot's main audio with the timeline's reference backing track subtracted (cached FLAC)."""
+        from app import subtract
+
+        project = projects.get(s, project_id)
+        tl = timelines.get(s, project)
+        doc = tl.doc
+        sub: dict[str, Any] | None = doc.get("subtract_audio")
+        if sub is None or float(sub.get("amount") or 0.0) <= 0.0 or not sub.get("reference_shot_id"):
+            raise KeyError("backing-track subtraction is not active on this timeline")
+        res = subtract.ensure_subtracted(s, doc, shot_id, str(sub["reference_shot_id"]), float(sub["amount"]))
+        if res is None:
+            raise KeyError(f"shot {shot_id} has no subtracted audio overlap")
+        return FileResponse(res[0], media_type="audio/flac", headers={"Cache-Control": REVALIDATE})
 
     @app.get("/api/projects/{project_id}/songs")
     def get_project_songs(project_id: int, s: DbSession) -> songs.ProjectSongsOut:

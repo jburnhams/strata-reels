@@ -502,4 +502,20 @@ describe('Timeline tab', () => {
     await user.click(await screen.findByRole('button', { name: 'Enable Audio · jingle.mp3' }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[2]?.mute).toBe(false))
   })
+
+  it('adjusts backing-track subtraction and master audio volume independently', async () => {
+    const { fireEvent } = await import('@testing-library/react')
+    setupMultiCam()
+    openApp('/projects/1?tab=timeline')
+    const subSlider = await screen.findByRole('slider', { name: 'Subtract jingle.mp3 from videos' })
+    const volSlider = screen.getByRole('slider', { name: 'jingle.mp3 volume' })
+
+    fireEvent.change(subSlider, { target: { value: '75' } })
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.subtract_audio).toEqual({ reference_shot_id: 'a1', amount: 0.75 }))
+    expect(screen.getByText('75%')).toBeInTheDocument()
+
+    fireEvent.change(volSlider, { target: { value: '3' } })
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[2]?.gain_db).toBe(3))
+    expect(screen.getByText('+3 dB')).toBeInTheDocument()
+  })
 })

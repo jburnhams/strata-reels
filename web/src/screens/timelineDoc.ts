@@ -21,7 +21,8 @@ export type DocShot = {
   video_mute?: boolean
 }
 export type DocGroup = { id: string; name: string; how: string; members: string[] }
-export type Doc = { shots: DocShot[]; groups: DocGroup[] }
+export type DocSubtract = { reference_shot_id: string; amount: number }
+export type Doc = { shots: DocShot[]; groups: DocGroup[]; subtract_audio?: DocSubtract }
 
 export const shotLane = (s: DocShot): number => s.lane ?? 0
 export const shotDomain = (s: DocShot): ShotDomain => (s.domain === 'audio' ? 'audio' : 'video')
@@ -48,16 +49,22 @@ export type ActiveAudioTrack = {
   srcStart: number
   length: number
   gainDb: number
+  subtracted?: boolean
 }
 
 /** Every enabled audio track and stem across all video & audio shots on the timeline. */
 export function activeAudioTracksOf(doc: Doc, nameOf: (sourceId: number) => string): ActiveAudioTrack[] {
   const out: ActiveAudioTrack[] = []
+  const sub = doc.subtract_audio && doc.subtract_audio.amount > 0 ? doc.subtract_audio : null
+  const refShot = sub ? doc.shots.find(x => x.id === sub.reference_shot_id) : undefined
+  const refAt = refShot ? seconds(refShot.at) : 0
+  const refEnd = refShot ? refAt + lengthOf(refShot) : 0
   for (const s of doc.shots) {
     const at = seconds(s.at)
     const srcStart = seconds(s.start)
     const length = lengthOf(s)
     if (mainAudioEnabled(s)) {
+      const overlapsRef = Boolean(refShot && s.id !== refShot.id && Math.min(at + length, refEnd) - Math.max(at, refAt) >= 0.1)
       out.push({
         id: `${s.id}:main`,
         shotId: s.id,
@@ -65,9 +72,10 @@ export function activeAudioTracksOf(doc: Doc, nameOf: (sourceId: number) => stri
         label: nameOf(s.source_id),
         kind: 'main',
         at,
-        srcStart,
+        srcStart: overlapsRef ? 0 : srcStart,
         length,
         gainDb: s.gain_db,
+        ...(overlapsRef ? { subtracted: true } : {}),
       })
     }
     for (const st of s.stems) {
@@ -135,7 +143,8 @@ export const text = (s: number): string => String(Math.round(s * 1000) / 1000)
 /** The document out of the API's untyped `doc`, shots in timeline order. */
 export function readDoc(doc: Record<string, unknown>): Doc {
   const shots = ((doc.shots as DocShot[] | undefined) ?? []).slice().sort((a, b) => seconds(a.at) - seconds(b.at))
-  return { shots, groups: (doc.groups as DocGroup[] | undefined) ?? [] }
+  const subtract_audio = doc.subtract_audio as DocSubtract | undefined
+  return { shots, groups: (doc.groups as DocGroup[] | undefined) ?? [], ...(subtract_audio ? { subtract_audio } : {}) }
 }
 
 export const lengthOf = (s: DocShot): number => seconds(s.end) - seconds(s.start)

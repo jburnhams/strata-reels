@@ -169,7 +169,10 @@ def _visible_video_slices(
 
 
 def _needs_custom_audio(doc: dict[str, Any]) -> bool:
-    """Whether the timeline uses multi-track audio, audio-only tracks, or explicit per-shot `mute`."""
+    """Whether the timeline uses multi-track audio, audio-only tracks, explicit per-shot `mute`, or backing-track subtraction."""
+    sub: dict[str, Any] | None = doc.get("subtract_audio")
+    if sub is not None and float(sub.get("amount") or 0.0) > 0.0:
+        return True
     return any(
         timeline_doc.shot_domain(s) == "audio" or timeline_doc.shot_lane(s) > 0 or "mute" in s for s in doc["shots"]
     )
@@ -184,6 +187,11 @@ def _plan_mix_audio(
 ) -> tuple[MixTrack, ...]:
     """Collect every enabled main audio track and stem across all shots overlapping `[origin, origin + total)`."""
     from app import stems as stems_mod
+    from app import subtract as subtract_mod
+
+    sub_cfg: dict[str, Any] | None = doc.get("subtract_audio")
+    sub_ref = str(sub_cfg["reference_shot_id"]) if sub_cfg is not None and sub_cfg.get("reference_shot_id") else None
+    sub_amt = float(sub_cfg.get("amount") or 0.0) if sub_cfg is not None else 0.0
 
     hi = origin + total
     tracks: list[MixTrack] = []
@@ -202,19 +210,39 @@ def _plan_mix_audio(
         tl_at = ca - origin
         has_audio = media.Probe.from_json(source.path, source.probe).audio is not None
         if timeline_doc.main_audio_enabled(s) and has_audio:
-            tracks.append(
-                MixTrack(
-                    shot=s["id"],
-                    source_id=source.id,
-                    path=source.path,
-                    label="main",
-                    src_start=src_start + clip_off,
-                    src_end=src_end + clip_off,
-                    timeline_at=tl_at,
-                    gain_db=float(s.get("gain_db", 0.0)),
-                    stem_key="",
-                )
+            sub_res = (
+                subtract_mod.ensure_subtracted(db, doc, s["id"], sub_ref, sub_amt)
+                if sub_ref is not None and sub_amt > 0.0 and s["id"] != sub_ref
+                else None
             )
+            if sub_res is not None:
+                tracks.append(
+                    MixTrack(
+                        shot=s["id"],
+                        source_id=source.id,
+                        path=sub_res[0],
+                        label="main",
+                        src_start=ca - a,
+                        src_end=cb - a,
+                        timeline_at=tl_at,
+                        gain_db=float(s.get("gain_db", 0.0)),
+                        stem_key=f"sub:{sub_res[1]}",
+                    )
+                )
+            else:
+                tracks.append(
+                    MixTrack(
+                        shot=s["id"],
+                        source_id=source.id,
+                        path=source.path,
+                        label="main",
+                        src_start=src_start + clip_off,
+                        src_end=src_end + clip_off,
+                        timeline_at=tl_at,
+                        gain_db=float(s.get("gain_db", 0.0)),
+                        stem_key="",
+                    )
+                )
         enabled_stems = [st for st in (s.get("stems") or ()) if not st.get("mute")]
         if enabled_stems and "stems" not in prof.skip:
             enabled_names = {str(st["stem"]) for st in enabled_stems}
