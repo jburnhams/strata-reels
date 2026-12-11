@@ -233,6 +233,7 @@ export const paths = {
   timelineAddAll: '/api/projects/:id/timeline/add-all',
   timelineAlign: '/api/projects/:id/timeline/align',
   timelineEdit: '/api/projects/:id/timeline/edit',
+  timelineSubtracted: '/api/projects/:id/timeline/subtracted/:shotId',
   timelineSteps: '/api/projects/:id/timeline/revisions',
   timelineRender: '/api/projects/:id/timeline/render',
   timelineRenders: '/api/projects/:id/timeline/renders',
@@ -795,6 +796,10 @@ export const handlers = [
     mock.timelines[p.id] = made
     return HttpResponse.json(stateOf(p.id, made))
   }),
+  http.get(
+    at(paths.timelineSubtracted),
+    () => new HttpResponse(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), { headers: { 'Content-Type': 'audio/flac' } }),
+  ),
   // src/app/people.py project_people: each member tape's named people, added up by identity; a tape whose faces are not
   // stored yet (its people say they are waiting) is listed, not counted.
   // src/app/songs.py project_songs: each tape's songs, merged by title and artist; the tapes never asked, or with no music

@@ -8973,6 +8973,22 @@
        "title": "Shot Id",
        "type": "string"
       }
+     },
+     {
+      "in": "query",
+      "name": "rev",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Rev"
+      }
      }
     ],
     "responses": {

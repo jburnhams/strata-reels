@@ -178,7 +178,7 @@ def test_subtract_edit_route_streaming_and_render_plan(client: TestClient, engin
     assert resp1.content == b"fLaC-subtracted"
     assert calls["encode"] == 1
 
-    resp2 = client.get(f"{base}/subtracted/{v_shot}")
+    resp2 = client.get(f"{base}/subtracted/{v_shot}?rev={r1.json()['revision']}")
     assert resp2.status_code == 200
     assert calls["encode"] == 1
 

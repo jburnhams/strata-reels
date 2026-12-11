@@ -20,6 +20,7 @@ import itertools
 import json
 import os
 import subprocess
+import uuid
 from collections.abc import Sequence
 from typing import Any
 
@@ -189,11 +190,14 @@ def subtract_reference(
     fk = np.array([0.2, 0.6, 0.2], dtype=np.float32)
     gain = np.apply_along_axis(lambda row: np.convolve(row, fk, mode="same"), 1, gain).astype(np.float32)
 
-    # 5. Apply gain mask to every channel.
+    # 5. Apply gain mask to every channel, preserving the first/last hop samples outside the Hann window.
     out_2d = mic_2d.copy()
     for ch in range(mic_2d.shape[0]):
         zc = _stft(mic_2d[ch, :n], n_fft, hop)[:t_frames]
-        out_2d[ch, :n] = _istft(zc * gain, n, n_fft, hop)
+        recon = _istft(zc * gain, n, n_fft, hop)
+        # Keep the few boundary samples where Hann window sum is tiny untouched
+        edge = min(hop // 2, n // 4)
+        out_2d[ch, edge : n - edge] = recon[edge : n - edge]
     return (out_2d[0] if is_1d else out_2d), bleed_frac
 
 
@@ -217,7 +221,7 @@ def decode_stereo(path: str, *, start: float, duration: float, sr: int = SR, spe
 def encode_flac(audio: NDArray[np.float32], dest: str, *, sr: int = SR) -> None:
     """Atomically encode stereo float32 PCM `(2, N)` to a FLAC file at `dest`."""
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    tmp = f"{dest}.tmp.{os.getpid()}.flac"
+    tmp = f"{dest}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}.flac"
     clipped = np.clip(audio, -1.0, 1.0).T.astype(np.float32, copy=False)
     cmd = [
         media.tool("ffmpeg"),
@@ -309,7 +313,10 @@ def ensure_subtracted(
     ref_src = db.get(Source, int(ref["source_id"]))
     if shot_src is None or ref_src is None:
         raise KeyError("source for audio subtraction is gone")
-    if media.Probe.from_json(shot_src.path, shot_src.probe).audio is None:
+    if (
+        media.Probe.from_json(shot_src.path, shot_src.probe).audio is None
+        or media.Probe.from_json(ref_src.path, ref_src.probe).audio is None
+    ):
         return None
 
     key = cache_key(shot, shot_src, ref, ref_src, amount)

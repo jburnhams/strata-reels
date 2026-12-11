@@ -576,13 +576,12 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         return timelines.get(s, project)
 
     @app.get("/api/projects/{project_id}/timeline/subtracted/{shot_id}", response_class=FileResponse)
-    def get_timeline_subtracted(project_id: int, shot_id: str, s: DbSession) -> FileResponse:
+    def get_timeline_subtracted(project_id: int, shot_id: str, s: DbSession, rev: int | None = None) -> FileResponse:
         """Stream a shot's main audio with the timeline's reference backing track subtracted (cached FLAC)."""
         from app import subtract
 
         project = projects.get(s, project_id)
-        tl = timelines.get(s, project)
-        doc = tl.doc
+        doc = timelines._revision_of(s, project, rev).doc if rev is not None else timelines.get(s, project).doc  # pyright: ignore[reportPrivateUsage]
         sub: dict[str, Any] | None = doc.get("subtract_audio")
         if sub is None or float(sub.get("amount") or 0.0) <= 0.0 or not sub.get("reference_shot_id"):
             raise KeyError("backing-track subtraction is not active on this timeline")

@@ -5902,7 +5902,9 @@ export interface operations {
     };
     get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                rev?: number | null;
+            };
             header?: never;
             path: {
                 project_id: number;
