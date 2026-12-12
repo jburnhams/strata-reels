@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,18 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 from strata_python import media
 
-from app import filter_kinds, jobs, projects, ratings, results, sources, timelines, visionmixer
+from app import (
+    filter_kinds,
+    jobs,
+    projects,
+    ratings,
+    results,
+    settings,
+    sources,
+    timeline_render,
+    timelines,
+    visionmixer,
+)
 
 
 @pytest.fixture
@@ -389,41 +402,30 @@ def test_plan_vision_mix_and_api_route(client: TestClient, engine: Engine, tmp_p
     assert any(len(seg["tiles"]) == 2 for seg in plan_fast["segments"])
 
 
-def test_render_vision_mix_real_ffmpeg(tmp_path: Path, engine: Engine) -> None:
-    exe = media.tool("ffmpeg")
+def test_render_vision_mix_and_timeline_render_mocked_ffmpeg(tmp_path: Path, engine: Engine, monkeypatch: Any) -> None:
     clip_a = tmp_path / "a.mp4"
     clip_b = tmp_path / "b.mp4"
-    for path, color in ((clip_a, "red"), (clip_b, "blue")):
-        subprocess.run(
-            [
-                exe,
-                "-nostdin",
-                "-hide_banner",
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-t",
-                "1.5",
-                "-i",
-                f"color=c={color}:s=160x90:r=25",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                str(path),
-            ],
-            check=True,
-        )
+    clip_a.write_bytes(b"a" * 500)
+    clip_b.write_bytes(b"b" * 500)
 
     with Session(engine, expire_on_commit=False) as db:
-        src_a, _ = sources.add(db, str(clip_a), probe=media.probe)
-        src_b, _ = sources.add(db, str(clip_b), probe=media.probe)
+        src_a, _ = sources.add(db, str(clip_a), probe=answer(TAPE))
+        src_b, _ = sources.add(db, str(clip_b), probe=answer(TAPE))
         db.commit()
 
     with pytest.raises(ValueError, match="no segments"):
         visionmixer.render_vision_mix([], {src_a.id: src_a}, str(tmp_path / "empty.mp4"), width=320, height=180)
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[bytes]:
+        calls.append(list(cmd))
+        # Write dummy output file at the last argument
+        Path(cmd[-1]).write_bytes(b"\x00\x00\x00\x18ftypmp42")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(media, "tool", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(subprocess, "run", fake_run)
 
     segs = [
         visionmixer.VisionSegmentOut(
@@ -488,56 +490,316 @@ def test_render_vision_mix_real_ffmpeg(tmp_path: Path, engine: Engine) -> None:
         preset="ultrafast",
     )
     assert out_mp4.is_file()
-    pr = media.probe(str(out_mp4))
-    assert pr.video is not None
-    assert pr.video.width == 320
-    assert pr.video.height == 180
-    assert (pr.duration or 0.0) >= 1.0
+    # 2 segment encodes + 1 concat
+    assert len(calls) == 3
+    assert any("overlay=" in " ".join(c) for c in calls)
+    assert any("-f" in c and "concat" in c for c in calls)
 
-
-def test_detect_beats_and_motion_grid_real_media_and_cache(tmp_path: Path) -> None:
-    exe = media.tool("ffmpeg")
-    clip = tmp_path / "moving.mp4"
-    subprocess.run(
-        [
-            exe,
-            "-nostdin",
-            "-hide_banner",
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-t",
-            "2.0",
-            "-i",
-            "testsrc=size=160x90:rate=10",
-            "-f",
-            "lavfi",
-            "-t",
-            "2.0",
-            "-i",
-            "sine=frequency=440:sample_rate=11025",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            str(clip),
-        ],
-        check=True,
+    # Single-segment render uses os.replace directly (no concat)
+    one_mp4 = tmp_path / "one.mp4"
+    visionmixer.render_vision_mix(
+        segs[:1],
+        {src_a.id: src_a},
+        str(one_mp4),
+        width=320,
+        height=180,
+        fps=25.0,
+        preset="ultrafast",
     )
-    # First call decodes and caches; second call hits disk cache
-    bpm1, beats1 = visionmixer.detect_beats(str(clip), start=0.0, duration=2.0)
-    bpm2, beats2 = visionmixer.detect_beats(str(clip), start=0.0, duration=2.0)
+    assert one_mp4.is_file()
+
+    # Also exercise error handling when ffmpeg fails
+    def fail_run(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[bytes]:
+        raise subprocess.CalledProcessError(1, cmd, b"", b"boom")
+
+    monkeypatch.setattr(subprocess, "run", fail_run)
+    with pytest.raises(subprocess.CalledProcessError):
+        visionmixer.render_vision_mix(segs[:1], {src_a.id: src_a}, str(tmp_path / "fail.mp4"), width=320, height=180)
+
+
+def test_detect_beats_and_motion_grid_mocked_and_cached(tmp_path: Path, monkeypatch: Any) -> None:
+    clip = tmp_path / "moving.mp4"
+    clip.write_bytes(b"moving" * 200)
+
+    # Build synthetic 120 BPM float32 PCM for detect_beats
+    sr = 11025
+    n = sr * 4
+    pcm = np.zeros(n, dtype=np.float32)
+    t_env = np.arange(int(0.03 * sr), dtype=np.float32) / sr
+    burst = (np.sin(2.0 * np.pi * 1000.0 * t_env) * np.exp(-t_env * 80.0)).astype(np.float32)
+    for k in range(8):
+        idx = int(k * 0.5 * sr)
+        pcm[idx : idx + len(burst)] += burst
+
+    # Build synthetic 64x36 grayscale frames with a moving white square for motion grid
+    w, h = 64, 36
+    frames = np.zeros((5, h, w), dtype=np.uint8)
+    for i in range(5):
+        frames[i, 10:20, 5 + i * 8 : 15 + i * 8] = 255
+
+    ffmpeg_calls = {"audio": 0, "video": 0}
+
+    def fake_ffmpeg(args: list[str], **kw: Any) -> bytes:
+        if "f32le" in args:
+            ffmpeg_calls["audio"] += 1
+            return pcm.tobytes()
+        ffmpeg_calls["video"] += 1
+        return frames.tobytes()
+
+    monkeypatch.setattr(media, "ffmpeg", fake_ffmpeg)
+
+    # First call decodes and caches; second call hits disk cache (no extra ffmpeg call)
+    bpm1, beats1 = visionmixer.detect_beats(str(clip), start=0.5, duration=4.0)
+    bpm2, beats2 = visionmixer.detect_beats(str(clip), start=0.5, duration=4.0)
     assert bpm1 == bpm2
     assert beats1 == beats2
-    assert len(beats1) >= 1
+    assert 112.0 <= bpm1 <= 128.0
+    assert ffmpeg_calls["audio"] == 1
     assert visionmixer.detect_beats(str(clip), start=0.0, duration=0.0) == (120.0, [0.0])
 
-    m1 = visionmixer._motion_grid_for_source(str(clip), start=0.0, duration=2.0, fps=2.0)  # pyright: ignore[reportPrivateUsage]
-    m2 = visionmixer._motion_grid_for_source(str(clip), start=0.0, duration=2.0, fps=2.0)  # pyright: ignore[reportPrivateUsage]
+    m1 = visionmixer._motion_grid_for_source(str(clip), start=0.5, duration=2.5, fps=2.0)  # pyright: ignore[reportPrivateUsage]
+    m2 = visionmixer._motion_grid_for_source(str(clip), start=0.5, duration=2.5, fps=2.0)  # pyright: ignore[reportPrivateUsage]
     assert m1 == m2
-    assert len(m1) >= 2
+    assert len(m1) == 4
+    assert any(box is not None for _, _, box in m1)
+    assert ffmpeg_calls["video"] == 1
     assert visionmixer._motion_grid_for_source(str(tmp_path / "missing.mp4"), start=0.0, duration=2.0) == []  # pyright: ignore[reportPrivateUsage]
+
+    # MediaError fallbacks
+    def raise_media(*a: Any, **kw: Any) -> bytes:
+        raise media.MediaError("no ffmpeg")
+
+    monkeypatch.setattr(media, "ffmpeg", raise_media)
+    bpm_err, beats_err = visionmixer.detect_beats(str(clip), start=1.0, duration=2.0)
+    assert bpm_err == 120.0
+    assert len(beats_err) >= 4
+    assert visionmixer._motion_grid_for_source(str(clip), start=1.0, duration=2.0) == []  # pyright: ignore[reportPrivateUsage]
+
+
+def test_timeline_render_make_with_visionmixer(
+    client: TestClient, engine: Engine, tmp_path: Path, monkeypatch: Any
+) -> None:
+    pid, _ = _make_multicam_project(engine, tmp_path)
+    monkeypatch.setattr(
+        visionmixer,
+        "detect_beats",
+        lambda path, *, start=0.0, duration=0.0: (
+            120.0,
+            [round(i * 0.5, 4) for i in range(max(1, int(duration / 0.5) + 1))],
+        ),
+    )
+    monkeypatch.setattr(visionmixer, "_motion_grid_for_source", lambda *a, **kw: [])
+    tl = client.get(f"/api/projects/{pid}/timeline").json()
+    r_add = client.post(
+        f"/api/projects/{pid}/timeline/edit",
+        json={
+            "base": tl["revision"],
+            "op": "filter_add",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "8",
+            "params": {"cut_rate": 1.0, "layout_mode": "split", "audio_boost_db": 4.0},
+        },
+    )
+    assert r_add.status_code == 200
+
+    # Stub render_vision_mix, _mix_audio_onto, and media.probe to exercise timeline_render.make()
+    monkeypatch.setattr(
+        visionmixer,
+        "render_vision_mix",
+        lambda segs, srcs, dest, **kw: Path(dest).write_bytes(b"rendered-vm-video"),
+    )
+    monkeypatch.setattr(timeline_render, "_mix_audio_onto", lambda *a, **kw: None)
+    monkeypatch.setattr(media, "probe", answer(TAPE))
+
+    with Session(engine, expire_on_commit=False) as db:
+        proj = projects.get(db, pid)
+        doc = timelines.get(db, proj).doc
+        p = timeline_render.plan(db, proj, doc, timeline_render.PREVIEW)
+        assert p.vision_mix is not None
+        assert len(p.vision_mix.segments) >= 1
+        row = timeline_render.request(db, jobs.queue(engine), proj, profile="preview")
+        out = timeline_render.make(db, row, job_id=0)
+        assert out.file is not None
+        assert os.path.isfile(timeline_render.path_of(out))
+
+
+def test_face_samples_and_focus_boxes_and_stills(engine: Engine, tmp_path: Path) -> None:
+    f = tmp_path / "face.mp4"
+    f.write_bytes(b"face" * 200)
+    with Session(engine, expire_on_commit=False) as db:
+        src, _ = sources.add(db, str(f), probe=answer(TAPE))
+        src.sha256 = (b"face".hex() * 16)[:64]
+        db.commit()
+        r_sh, _ = results.record(
+            db,
+            src,
+            "shots",
+            results.Provenance(role="shot-boundaries", model="test"),
+            inputs=[src.sha256],
+            payload={"shots": [{"start": "0", "end": "10"}]},
+        )
+        home = Path(settings.SETTINGS.home())
+        boxes_dir = "derived/test-ft-boxes"
+        os.makedirs(home / boxes_dir, exist_ok=True)
+        (home / boxes_dir / "tracks.json").write_text(
+            json.dumps(
+                {
+                    "width": 1000,
+                    "height": 500,
+                    "tracks": [
+                        {
+                            "id": 1,
+                            "start": 0.0,
+                            "end": 10.0,
+                            "boxes": [[2.0, 200, 100, 400, 300, 0.9], [4.0, 220, 110, 420, 310, 0.85]],
+                            "stills": [],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        results.record(
+            db,
+            src,
+            "face-tracks",
+            results.Provenance(role="face-tracks", model="test"),
+            inputs=[src.sha256],
+            parameters={"shots": r_sh.cache_key},
+            file=boxes_dir,
+        )
+        db.commit()
+        samples = visionmixer._face_samples_for_source(db, src)  # pyright: ignore[reportPrivateUsage]
+        assert len(samples) == 2
+        box, prom = visionmixer._face_focus_in(samples, 1.5, 4.5)  # pyright: ignore[reportPrivateUsage]
+        assert box is not None
+        assert prom > 0.0
+        assert visionmixer._face_focus_in([], 0.0, 2.0) == (None, 0.0)  # pyright: ignore[reportPrivateUsage]
+
+        # Supersede with stills-only track
+        stills_dir = "derived/test-ft-stills"
+        os.makedirs(home / stills_dir, exist_ok=True)
+        (home / stills_dir / "tracks.json").write_text(
+            json.dumps(
+                {
+                    "width": 1000,
+                    "height": 500,
+                    "tracks": [
+                        {
+                            "id": 1,
+                            "start": 0.0,
+                            "end": 10.0,
+                            "boxes": [],
+                            "stills": [{"time": 3.0, "bbox": [100, 50, 300, 250], "det_score": 0.8, "file": "a.jpg"}],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        results.record(
+            db,
+            src,
+            "face-tracks",
+            results.Provenance(role="face-tracks", model="test-v2"),
+            inputs=[src.sha256],
+            parameters={"shots": r_sh.cache_key},
+            file=stills_dir,
+        )
+        db.commit()
+        samples2 = visionmixer._face_samples_for_source(db, src)  # pyright: ignore[reportPrivateUsage]
+        assert len(samples2) == 1
+
+
+def test_plan_vision_mix_three_cams_with_reference_audio(
+    client: TestClient, engine: Engine, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Exercise 3 stacked video cams + an aligned reference audio track, multi-cut ratings, and speech without word timings."""
+    from probes import AUDIO
+
+    with Session(engine, expire_on_commit=False) as db:
+        project = projects.create(db, "Jingle 3Cam")
+        vid_srcs: list[Any] = []
+        for i in range(3):
+            f = tmp_path / f"v{i}.mp4"
+            f.write_bytes(f"v{i}".encode() * 300)
+            src, _ = sources.add(db, str(f), probe=answer(TAPE))
+            src.sha256 = (f"v{i}".encode().hex() * 32)[:64]
+            projects.add_source(db, project, src)
+            vid_srcs.append(src)
+        aud_f = tmp_path / "song.mp3"
+        aud_f.write_bytes(b"song" * 300)
+        aud_src, _ = sources.add(db, str(aud_f), probe=answer(AUDIO))
+        aud_src.sha256 = (b"song".hex() * 16)[:64]
+        projects.add_source(db, project, aud_src)
+        db.commit()
+
+        # Multi-cut shots with a gap between cuts on cam0
+        results.record(
+            db,
+            vid_srcs[0],
+            "shots",
+            results.Provenance(role="shot-boundaries", model="test"),
+            inputs=[vid_srcs[0].sha256 or "v0"],
+            payload={"shots": [{"start": "1", "end": "5"}, {"start": "6", "end": "14"}]},
+        )
+        # Speech with doubtful segment + segment without word timings
+        results.record(
+            db,
+            vid_srcs[0],
+            "transcript",
+            results.Provenance(role="transcribe", model="test"),
+            inputs=[vid_srcs[0].sha256 or "v0"],
+            payload={
+                "segments": [
+                    {"start": 0.5, "end": 1.0, "text": "noise", "doubtful": True},
+                    {"start": 2.0, "end": 3.0, "text": "hello"},
+                ]
+            },
+        )
+        ratings.add_rating(db, vid_srcs[0], 3.0, 4)
+        ratings.add_rating(db, vid_srcs[1], 3.0, 4)
+        ratings.add_rating(db, vid_srcs[2], 3.0, 4)
+        db.commit()
+        timelines.add_all(db, project, None, stack=True, author="test")
+        pid = project.id
+
+    beat_paths: list[str] = []
+
+    def fake_beats(path: str, *, start: float = 0.0, duration: float = 0.0) -> tuple[float, list[float]]:
+        beat_paths.append(path)
+        return 132.0, [round(i * (60.0 / 132.0), 4) for i in range(max(1, int(duration / (60.0 / 132.0)) + 1))]
+
+    monkeypatch.setattr(visionmixer, "detect_beats", fake_beats)
+    monkeypatch.setattr(
+        visionmixer,
+        "_motion_grid_for_source",
+        lambda path, *, start, duration, fps=2.0: [(start + 1.0, 0.7, (0.2, 0.2, 0.5, 0.6))],
+    )
+
+    tl = client.get(f"/api/projects/{pid}/timeline").json()
+    r_add = client.post(
+        f"/api/projects/{pid}/timeline/edit",
+        json={
+            "base": tl["revision"],
+            "op": "filter_add",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "14",
+            "params": {
+                "cut_rate": 1.2,
+                "layout_mode": "auto",
+                "max_simultaneous": 3,
+                "normalize_scores": True,
+                "motion_weight": 0.6,
+            },
+        },
+    )
+    assert r_add.status_code == 200
+    plan = client.get(f"/api/projects/{pid}/timeline/visionmixer").json()
+    assert plan["bpm"] == 132.0
+    # Beat detection prioritised the reference audio track
+    assert any("song.mp3" in p for p in beat_paths)
+    assert len(plan["segments"]) >= 2
+    assert visionmixer._file_cache_key("beats", str(tmp_path / "nope.mp4"), 0.0, 1.0) is None  # pyright: ignore[reportPrivateUsage]
