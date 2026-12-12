@@ -142,7 +142,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   const visionMixQuery = useQuery({
     queryKey: ['timeline-visionmixer', project.id, tl.revision, project.aspect_ratio ?? ''],
     queryFn: () => api.get('/api/projects/{project_id}/timeline/visionmixer', { path: { project_id: project.id } }),
-    enabled: hasVisionMixer || (projectAspect !== undefined && doc.shots.length > 0),
+    enabled: hasVisionMixer || projectAspect !== undefined,
   })
 
   const uniqueSources = useMemo(() => [...new Set(doc.shots.map(s => s.source_id))], [doc.shots])
