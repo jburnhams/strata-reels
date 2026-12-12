@@ -1351,6 +1351,73 @@ def test_person_keys_crop_visibility_and_per_person_fairness(engine: Engine, tmp
         group_s = sum(seg.end - seg.start for seg in plan_grp.segments if seg.tiles[0].shot_id == "s1")
         assert group_s >= 14.0
 
+        # Plan-level crop-aware crediting: s0 has Alice (left) and Bob (right) far apart in a narrow split tile
+        # alongside s2 (Carol). When compute_crop drops one peripheral face, only the visible person gets credited,
+        # so the planner flips which face it keeps across segments to keep both Alice and Bob's participation balanced.
+        face_by_src[srcs[0].id] = [
+            visionmixer._FaceSample(float(t), (0.05, 0.25, 0.20, 0.55), 0.95, 1, 100)  # pyright: ignore[reportPrivateUsage]
+            for t in range(25)
+        ] + [
+            visionmixer._FaceSample(float(t), (0.80, 0.25, 0.95, 0.55), 0.90, 2, 200)  # pyright: ignore[reportPrivateUsage]
+            for t in range(25)
+        ]
+        face_by_src[srcs[2].id] = [
+            visionmixer._FaceSample(float(t), (0.40, 0.25, 0.60, 0.55), 0.95, 3, 300)  # pyright: ignore[reportPrivateUsage]
+            for t in range(25)
+        ]
+        vm_split = {
+            "id": "vm_crop_fair",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "24",
+            "seed": 1,
+            "params": {"layout_mode": "split", "max_simultaneous": 2, "cut_rate": 2.0, "normalize_scores": True},
+        }
+        doc_crop = {
+            "shots": [
+                {
+                    "id": "s0",
+                    "source_id": srcs[0].id,
+                    "domain": "video",
+                    "lane": 0,
+                    "at": "0",
+                    "start": "0",
+                    "end": "24",
+                },
+                {
+                    "id": "s2",
+                    "source_id": srcs[2].id,
+                    "domain": "video",
+                    "lane": 1,
+                    "at": "0",
+                    "start": "0",
+                    "end": "24",
+                },
+            ],
+            "filters": [vm_split],
+        }
+        plan_crop = visionmixer.plan_vision_mix(db, doc_crop, vm_split, compute_motion=False)
+        s0_crops = [t.crop for seg in plan_crop.segments for t in seg.tiles if t.shot_id == "s0"]
+        assert s0_crops
+        kept_alice = sum(
+            1
+            for c in s0_crops
+            if "p:100"
+            in visionmixer._visible_people_in_crop(  # pyright: ignore[reportPrivateUsage]
+                c, [((0.05, 0.25, 0.20, 0.55), 1.0, "p:100"), ((0.80, 0.25, 0.95, 0.55), 1.0, "p:200")]
+            )
+        )
+        kept_bob = sum(
+            1
+            for c in s0_crops
+            if "p:200"
+            in visionmixer._visible_people_in_crop(  # pyright: ignore[reportPrivateUsage]
+                c, [((0.05, 0.25, 0.20, 0.55), 1.0, "p:100"), ((0.80, 0.25, 0.95, 0.55), 1.0, "p:200")]
+            )
+        )
+        assert kept_alice >= 1
+        assert kept_bob >= 1
+
 
 def test_render_vision_mix_exact_frame_counts_and_speed(engine: Engine, tmp_path: Path, monkeypatch: Any) -> None:
     """`render_vision_mix` encodes exact integer frame counts (`-frames:v`), uses `eof_action=repeat`, and applies

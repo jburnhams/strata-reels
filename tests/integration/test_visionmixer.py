@@ -120,7 +120,8 @@ def test_render_vision_mix_real_ffmpeg_zero_cumulative_drift(tmp_path: pytest.Te
         duration=6.0,
         probe="{}",
     )
-    # 12 fractional-duration segments of 0.37s each = 4.44s total (111 frames at 25fps)
+    # 12 fractional-duration segments of 0.37s each = 4.44s total (111 frames at 25fps),
+    # including a speed=0.5 segment to exercise real-ffmpeg setpts speed resampling.
     segs = [
         visionmixer.VisionSegmentOut(
             start=round(i * 0.37, 4),
@@ -135,6 +136,7 @@ def test_render_vision_mix_real_ffmpeg_zero_cumulative_drift(tmp_path: pytest.Te
                     src_end=round((i + 1) * 0.37, 4),
                     rect=visionmixer.RectOut(x=0, y=0, w=1, h=1),
                     crop=visionmixer.RectOut(x=0, y=0, w=1, h=1),
+                    speed=0.5 if i == 0 else 1.0,
                     area_share=1.0,
                     boost_db=0.0,
                     score=1.0,
@@ -157,4 +159,22 @@ def test_render_vision_mix_real_ffmpeg_zero_cumulative_drift(tmp_path: pytest.Te
     )
     pr = media.probe(str(out_mp4))
     assert pr.video is not None
-    assert pr.duration == pytest.approx(4.44, abs=0.05)
+    assert pr.duration == pytest.approx(4.44, abs=0.01)
+    ffprobe = media.tool("ffprobe")
+    nb_frames_raw = subprocess.check_output(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_frames",
+            "-show_entries",
+            "stream=nb_read_frames",
+            "-of",
+            "default=nokey=1:noprint_wrappers=1",
+            str(out_mp4),
+        ],
+        text=True,
+    ).strip()
+    assert int(nb_frames_raw) == 111

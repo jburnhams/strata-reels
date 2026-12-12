@@ -647,7 +647,7 @@ def _face_tracks_in(
     frozenset[int],
     list[NDArray[np.float32]],
 ]:
-    """Like `_face_focus_in`, but preserves each face box's `track_id` for crop-aware person tracking."""
+    """Return `(per_track_boxes_with_track_id, prominence_score 0..1, person_ids, track_embeddings)` near `[t0, t1]`."""
     if not samples:
         return [], 0.0, frozenset(), []
     pad = 1.0
@@ -1102,12 +1102,15 @@ def plan_vision_mix(
         bs_at = float(mediatime.rational(beat_shot["at"]))
         bs_start = float(mediatime.rational(beat_shot["start"]))
         bs_end = float(mediatime.rational(beat_shot["end"]))
+        bs_raw_spd = beat_shot.get("speed")
+        bs_spd = float(bs_raw_spd) if isinstance(bs_raw_spd, (int, float)) and bs_raw_spd > 0.0 else 1.0
         clip_off = float(beat_src.clip_start or 0.0)
-        rel_lo = max(0.0, win_lo - bs_at)
-        rel_dur = max(0.1, min(bs_end - bs_start - rel_lo, win_hi - max(win_lo, bs_at)))
-        bpm, raw_beats = detect_beats(beat_src.path, start=clip_off + bs_start + rel_lo, duration=rel_dur)
+        rel_lo_src = max(0.0, win_lo - bs_at) * bs_spd
+        rel_dur_src = max(0.1, min(bs_end - bs_start - rel_lo_src, (win_hi - max(win_lo, bs_at)) * bs_spd))
+        raw_bpm, raw_beats = detect_beats(beat_src.path, start=clip_off + bs_start + rel_lo_src, duration=rel_dur_src)
+        bpm = round(raw_bpm * bs_spd, 2)
         beat_origin = max(win_lo, bs_at)
-        beats = [round(beat_origin + b, 4) for b in raw_beats if win_lo <= beat_origin + b <= win_hi]
+        beats = [round(beat_origin + b / bs_spd, 4) for b in raw_beats if win_lo <= beat_origin + b / bs_spd <= win_hi]
     else:
         bpm, beats = 120.0, []
 
