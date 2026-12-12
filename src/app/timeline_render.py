@@ -456,14 +456,20 @@ def plan(
     # Focus halves first, on whole shots (a half is laid out against its cut); a camera then divides a shot, carrying them.
     paired, rest = _focus_pairs(items, _effects(doc, prof, origin, total))
     placed, rest = _cameras(paired, rest)
+    target_aspect = projects.parse_aspect(project.aspect_ratio)
     vm_plan: visionmixer.VisionMixPlanOut | None = None
     if "effects" not in prof.skip:
         vm_f = visionmixer.active_visionmixer_filter(doc)
         if vm_f is not None:
-            cand = visionmixer.plan_vision_mix(db, doc, vm_f, lo=origin, hi=origin + total)
+            cand = visionmixer.plan_vision_mix(db, doc, vm_f, lo=origin, hi=origin + total, target_aspect=target_aspect)
             if cand.segments:
                 vm_plan = cand
                 custom_audio = True
+    if vm_plan is None and target_aspect is not None:
+        ps = visionmixer.plan_pan_and_scan(db, doc, target_aspect, lo=origin, hi=origin + total)
+        if ps.segments:
+            vm_plan = ps
+            custom_audio = True
     mix_audio = _plan_mix_audio(db, doc, prof, origin, total) if custom_audio else ()
     return Plan(placed, rest, origin, total, custom_audio=custom_audio, mix_audio=mix_audio, vision_mix=vm_plan)
 
@@ -685,6 +691,8 @@ def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render
         ]
     if p.vision_mix is not None:
         data["vision_mix"] = p.vision_mix.model_dump(mode="json")
+    if project.aspect_ratio is not None:
+        data["aspect_ratio"] = project.aspect_ratio
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 

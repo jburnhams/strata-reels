@@ -307,7 +307,9 @@ export function TimelinePreview({
               )
             })}
             <span className="pointer-events-none absolute top-2 left-2 rounded-control bg-black/70 px-2 py-0.5 text-xs text-white">
-              Vision mixer · {Math.round(visionMix.bpm)} BPM · {visionSeg.tiles.length} {visionSeg.tiles.length === 1 ? 'cam' : 'cams'}
+              {visionMix.filter_id === 'aspect-pan-scan' && visionSeg.tiles[0]
+                ? `Video ${visionSeg.tiles[0].lane + 1}: ${nameOf(visionSeg.tiles[0].source_id)}`
+                : `Vision mixer · ${Math.round(visionMix.bpm)} BPM · ${visionSeg.tiles.length} ${visionSeg.tiles.length === 1 ? 'cam' : 'cams'}`}
             </span>
           </>
         ) : activeSrc ? (

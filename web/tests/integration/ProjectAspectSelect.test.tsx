@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest'
+import { parseAspectRatio } from '../../src/components/ProjectAspectSelect'
+import { openApp, screen, waitFor } from '../utils/render'
+import { mock } from '../utils/server'
+
+describe('ProjectAspectSelect', () => {
+  it('parses valid and invalid aspect ratios', () => {
+    expect(parseAspectRatio(null)).toBeUndefined()
+    expect(parseAspectRatio(undefined)).toBeUndefined()
+    expect(parseAspectRatio('16')).toBeUndefined()
+    expect(parseAspectRatio('0:9')).toBeUndefined()
+    expect(parseAspectRatio('16:9')).toBeCloseTo(16 / 9, 4)
+    expect(parseAspectRatio('9:16')).toBeCloseTo(9 / 16, 4)
+  })
+
+  it('switches between preset, custom, and match-source aspect ratios and shows validation errors', async () => {
+    const { user } = openApp('/projects/1')
+    const select = await screen.findByLabelText('Project aspect ratio')
+    expect(select).toHaveValue('')
+
+    // Pick a preset (9:16)
+    await user.selectOptions(select, '9:16')
+    await waitFor(() => expect(mock.projects[0]?.aspect_ratio).toBe('9:16'))
+
+    // Pick Custom… -> enter valid custom ratio 5:4 -> Apply
+    await user.selectOptions(select, 'custom')
+    const customInput = await screen.findByLabelText('Custom aspect ratio')
+    await user.clear(customInput)
+    await user.type(customInput, '5:4')
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(mock.projects[0]?.aspect_ratio).toBe('5:4'))
+
+    // Enter invalid custom ratio -> shows server validation error
+    await user.clear(customInput)
+    await user.type(customInput, 'bad')
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(await screen.findByText(/aspect_ratio must be/)).toBeInTheDocument()
+
+    // Empty custom input resets to match source (null)
+    await user.clear(customInput)
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(mock.projects[0]?.aspect_ratio).toBeNull())
+
+    // Pick Match source from dropdown directly
+    await user.selectOptions(select, '')
+    await waitFor(() => expect(mock.projects[0]?.aspect_ratio).toBeNull())
+  })
+
+  it('mounts with a saved custom aspect ratio and shows the custom input immediately', async () => {
+    if (mock.projects[0]) mock.projects[0].aspect_ratio = '2.39:1'
+    openApp('/projects/1?tab=timeline')
+    expect(await screen.findByLabelText('Project aspect ratio')).toHaveValue('custom')
+    expect(screen.getByLabelText('Custom aspect ratio')).toHaveValue('2.39:1')
+  })
+})

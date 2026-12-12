@@ -100,6 +100,7 @@ type MockProject = {
   look?: string | null
   lookStrength?: number
   neutralise?: boolean
+  aspect_ratio?: string | null
   sourceLooks?: Record<number, { look: string; strength: number }>
 }
 function initialProjects(): MockProject[] {
@@ -254,6 +255,7 @@ export const paths = {
   lookExport: '/api/looks/export',
   lookVideoPreview: '/api/looks/video-previews/:key.mp4',
   projectLook: '/api/projects/:id/look',
+  projectAspect: '/api/projects/:id/aspect',
   lookSamples: '/api/projects/:id/look/samples',
   lookSample: '/api/projects/:id/look/samples/:n',
   colourStudio: '/api/projects/:id/colour-studio',
@@ -341,6 +343,7 @@ const projectOut = (p: MockProject) => ({
   look: p.look ?? null,
   look_strength: p.lookStrength ?? 1,
   neutralise: p.neutralise ?? true,
+  aspect_ratio: p.aspect_ratio ?? null,
   members: p.sourceIds.flatMap(id => sourceOf(id) ?? []),
   source_looks: Object.entries(p.sourceLooks ?? {}).map(([id, v]) => ({ source_id: Number(id), look: v.look, look_strength: v.strength })),
 })
@@ -833,14 +836,35 @@ export const handlers = [
     }
     return HttpResponse.json({ target_lufs: -16.0, levels, clean_levels })
   }),
+  http.put(at(paths.projectAspect), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const body = (await request.json()) as { aspect_ratio?: string | null }
+    const raw = body.aspect_ratio?.trim() ?? ''
+    if (raw === '' || raw.toLowerCase() === 'source') {
+      p.aspect_ratio = null
+      return HttpResponse.json(projectOut(p))
+    }
+    const parts = raw.split(':')
+    const w = Number(parts[0])
+    const h = Number(parts[1])
+    if (parts.length !== 2 || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0 || w / h < 0.2 || w / h > 5) {
+      return HttpResponse.json({ detail: `aspect_ratio must be 'W:H', got ${raw}` }, { status: 400 })
+    }
+    p.aspect_ratio = `${parts[0]?.trim()}:${parts[1]?.trim()}`
+    return HttpResponse.json(projectOut(p))
+  }),
   http.get(at(paths.timelineVisionMixer), ({ params }) => {
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)
     const head = (mock.timelines[p.id] ?? []).at(-1)
     const vm = (head?.doc.filters ?? []).find(f => f.kind === 'visionmixer')
-    if (!vm) return HttpResponse.json(null)
+    const arParts = p.aspect_ratio?.split(':')
+    const targetAr = arParts && arParts.length === 2 ? Number(arParts[0]) / Number(arParts[1]) : undefined
+    if (!vm && !targetAr) return HttpResponse.json(null)
     const vids = (head?.doc.shots ?? []).filter(s => (s.domain ?? 'video') === 'video')
-    const tiles = vids.slice(0, 2).map((s, i, arr) => ({
+    const chosen = vm ? vids.slice(0, 2) : vids.slice(0, 1)
+    const tiles = chosen.map((s, i, arr) => ({
       shot_id: s.id,
       source_id: s.source_id,
       lane: s.lane ?? i,
@@ -850,14 +874,14 @@ export const handlers = [
       crop: { x: 0.1, y: 0.05, w: 0.8, h: 0.9 },
       src_aspect: 16 / 9,
       area_share: 1 / arr.length,
-      boost_db: 4.5 / arr.length,
+      boost_db: vm ? 4.5 / arr.length : 0,
       score: 0.8,
     }))
     return HttpResponse.json({
-      filter_id: vm.id,
-      bpm: 120,
-      beats: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4],
-      output_aspect: 16 / 9,
+      filter_id: vm ? vm.id : 'aspect-pan-scan',
+      bpm: vm ? 120 : 0,
+      beats: vm ? [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4] : [],
+      output_aspect: targetAr ?? 16 / 9,
       segments: tiles.length > 0 ? [{ start: 0, end: 4, layout: tiles.length === 1 ? 'single' : 'split', tiles }] : [],
     })
   }),

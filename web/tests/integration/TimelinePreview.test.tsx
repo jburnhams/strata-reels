@@ -581,6 +581,21 @@ describe('TimelinePreview', () => {
     expect(screen.getByTestId('vm-tile-v1').firstElementChild).toHaveStyle({ width: '60%', height: '100%' })
     expect(gains[0]?.value).toBeCloseTo(10 ** (3 / 20), 2)
 
+    // Pan-and-scan plan shows normal video label instead of Vision mixer badge
+    rerender(
+      <TimelinePreview
+        doc={baseDoc}
+        duration={8}
+        nameOf={names}
+        position={0.5}
+        onPositionChange={onPos}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onLane}
+        visionMix={{ ...plan, filter_id: 'aspect-pan-scan' }}
+      />,
+    )
+    expect(screen.getByText('Video 1: Cam 1')).toBeInTheDocument()
+
     unmount()
     vi.unstubAllGlobals()
   })

@@ -3200,9 +3200,38 @@
     "title": "Progress",
     "type": "object"
    },
+   "ProjectAspectIn": {
+    "properties": {
+     "aspect_ratio": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Aspect Ratio"
+     }
+    },
+    "title": "ProjectAspectIn",
+    "type": "object"
+   },
    "ProjectDetail": {
     "description": "A project with its sources, in the order it plays them.",
     "properties": {
+     "aspect_ratio": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "target output aspect ratio as \"W:H\" (e.g. \"16:9\", \"9:16\"), or None to match source",
+      "title": "Aspect Ratio"
+     },
      "created": {
       "format": "date-time",
       "title": "Created",
@@ -3271,6 +3300,7 @@
      "look",
      "look_strength",
      "neutralise",
+     "aspect_ratio",
      "members",
      "source_looks"
     ],
@@ -3293,6 +3323,18 @@
    "ProjectOut": {
     "description": "A project in the list.",
     "properties": {
+     "aspect_ratio": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "target output aspect ratio as \"W:H\" (e.g. \"16:9\", \"9:16\"), or None to match source",
+      "title": "Aspect Ratio"
+     },
      "created": {
       "format": "date-time",
       "title": "Created",
@@ -3345,7 +3387,8 @@
      "reels",
      "look",
      "look_strength",
-     "neutralise"
+     "neutralise",
+     "aspect_ratio"
     ],
     "title": "ProjectOut",
     "type": "object"
@@ -7911,6 +7954,55 @@
     "summary": "Put Project"
    }
   },
+  "/api/projects/{project_id}/aspect": {
+   "put": {
+    "operationId": "put_project_aspect_api_projects__project_id__aspect_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProjectAspectIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Project Aspect"
+   }
+  },
   "/api/projects/{project_id}/colour-studio": {
    "get": {
     "operationId": "get_colour_studio_api_projects__project_id__colour_studio_get",
@@ -9450,7 +9542,7 @@
   },
   "/api/projects/{project_id}/timeline/visionmixer": {
    "get": {
-    "description": "Compute the active visionmixer filter's beat-synced multi-camera layout and per-tile audio boost plan.",
+    "description": "Compute the active visionmixer filter's layout plan, or full-screen pan-and-scan when project aspect_ratio is set.",
     "operationId": "get_timeline_visionmixer_api_projects__project_id__timeline_visionmixer_get",
     "parameters": [
      {
