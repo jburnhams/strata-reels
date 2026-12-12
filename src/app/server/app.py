@@ -201,6 +201,19 @@ class SplitSourceOut(BaseModel):
     second: sources.Described
 
 
+class GroupSourcesIn(BaseModel):
+    source_ids: list[int]
+    name: str | None = None
+
+
+class RenameGroupIn(BaseModel):
+    name: str
+
+
+class GroupMemberRemovedOut(BaseModel):
+    group: sources.SourceGroupDetail | None = None
+
+
 class ProjectIn(BaseModel):
     name: str
 
@@ -876,6 +889,58 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         jobs.ingest_later(q, first)
         jobs.ingest_later(q, second)
         return SplitSourceOut(first=sources.Described.of(first), second=sources.Described.of(second))
+
+    def _delete_segment(s: Session, source_id: int, level: clips.Level, index: int) -> sources.DeleteSegmentOut:
+        source = one(s, source_id)
+        start, end = clips.resolve_span(s, source, level, index)
+        action, first, second, group = sources.delete_span(
+            s, source, float(start), float(end), label=f"{level} {index + 1}"
+        )
+        q = jobs.queue(records.engine())
+        jobs.ingest_later(q, first)
+        if second is not None:
+            jobs.ingest_later(q, second)
+        return sources.DeleteSegmentOut(
+            action=action,
+            source=sources.Described.of(first),
+            second=sources.Described.of(second) if second is not None else None,
+            group=sources.group_out(s, group) if group is not None else None,
+        )
+
+    @app.delete("/api/sources/{source_id}/chapters/{chapter}")
+    def delete_chapter_segment(source_id: int, chapter: int, s: DbSession) -> sources.DeleteSegmentOut:
+        return _delete_segment(s, source_id, "chapter", chapter)
+
+    @app.delete("/api/sources/{source_id}/scenes/{scene}")
+    def delete_scene_segment(source_id: int, scene: int, s: DbSession) -> sources.DeleteSegmentOut:
+        return _delete_segment(s, source_id, "scene", scene)
+
+    @app.delete("/api/sources/{source_id}/shots/{shot}")
+    def delete_shot_segment(source_id: int, shot: int, s: DbSession) -> sources.DeleteSegmentOut:
+        return _delete_segment(s, source_id, "shot", shot)
+
+    @app.post("/api/source-groups", status_code=201)
+    def post_source_group(b: GroupSourcesIn, s: DbSession) -> sources.SourceGroupDetail:
+        group = sources.group_sources(s, b.source_ids, name=b.name)
+        return sources.group_detail(s, group)
+
+    @app.get("/api/source-groups/{group_id}")
+    def get_source_group(group_id: int, s: DbSession) -> sources.SourceGroupDetail:
+        return sources.group_detail(s, sources.get_group(s, group_id))
+
+    @app.patch("/api/source-groups/{group_id}")
+    def patch_source_group(group_id: int, b: RenameGroupIn, s: DbSession) -> sources.SourceGroupDetail:
+        group = sources.rename_group(s, group_id, b.name)
+        return sources.group_detail(s, group)
+
+    @app.delete("/api/source-groups/{group_id}", status_code=204)
+    def delete_source_group(group_id: int, s: DbSession) -> None:
+        sources.ungroup(s, group_id)
+
+    @app.delete("/api/source-groups/{group_id}/members/{source_id}")
+    def delete_source_group_member(group_id: int, source_id: int, s: DbSession) -> GroupMemberRemovedOut:
+        remaining = sources.remove_from_group(s, group_id, source_id)
+        return GroupMemberRemovedOut(group=sources.group_detail(s, remaining) if remaining is not None else None)
 
     def one(s: Session, source_id: int) -> sources.Source:
         found = s.get(sources.Source, source_id)

@@ -68,7 +68,7 @@
 //   view's one filled button while the tape waits for it: it says the chapters are right, which the
 //   weights are later fitted on (`./app fit-chapters`). A regroup after it asks again.
 import { useQueryClient } from '@tanstack/react-query'
-import { Download, Play, Scissors } from 'lucide-react'
+import { Download, Play, Scissors, Trash2 } from 'lucide-react'
 import { type FormEvent, memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import {
@@ -116,6 +116,7 @@ import {
 import {
   api,
   type Chapter,
+  type DeleteSegment,
   type EffectiveDate,
   FINISHED,
   keys,
@@ -489,6 +490,130 @@ function SplitVideo({
   )
 }
 
+/** Describe what deleting `[start, end]` from a video of length `duration` will do, or null if it covers the whole video. */
+export function describeDeleteEffect(start: number, end: number, duration: number | null): string | null {
+  if (duration == null) return null
+  const clampedEnd = Math.min(end, duration)
+  const atStart = start <= 0.1
+  const atEnd = duration - clampedEnd <= 0.1
+  if (atStart && atEnd) return null
+  if (atStart) return `Trims the start of this video to ${format.runningTime(clampedEnd)} and re-runs analysis.`
+  if (atEnd) return `Trims the end of this video to ${format.runningTime(start)} and re-runs analysis.`
+  return `Splits this video around ${format.runningTime(start)}–${format.runningTime(clampedEnd)} into two grouped parts and re-runs analysis on both.`
+}
+
+function DeleteSegmentButton({
+  label,
+  start,
+  end,
+  duration,
+  onDelete,
+}: {
+  label: string
+  start: number
+  end: number
+  duration: number | null
+  onDelete: () => Promise<void>
+}) {
+  const [open, setOpen] = useState(false)
+  const action = useAsyncAction(async () => {
+    await onDelete()
+    setOpen(false)
+  })
+  const effect = describeDeleteEffect(start, end, duration)
+  if (!effect) return null
+  return (
+    <Popover
+      label={`Delete ${label}`}
+      open={open}
+      onOpenChange={setOpen}
+      trigger={
+        <Button size="sm" variant="outline">
+          <Trash2 className="size-3.5" aria-hidden="true" />
+          Delete {label}
+        </Button>
+      }
+    >
+      <div className="grid max-w-xs gap-3">
+        <p className="type-body-sm">{effect}</p>
+        {action.error && (
+          <p role="alert" className="type-body-sm text-destructive">
+            {action.error}
+          </p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+          <AsyncButton
+            size="sm"
+            variant="default"
+            phase={action.phase}
+            error={action.error}
+            labels={{ idle: `Delete ${label}`, pending: 'Deleting…', done: 'Deleted', error: 'Try again' }}
+            onClick={() => void action.run()}
+          />
+        </div>
+      </div>
+    </Popover>
+  )
+}
+
+function SourceGroupBar({
+  groupId,
+  currentSourceId,
+  projectId,
+}: {
+  groupId: number
+  currentSourceId: number
+  projectId: string | undefined
+}) {
+  const queryClient = useQueryClient()
+  const load = useLoad({
+    queryKey: keys.sourceGroup(groupId),
+    queryFn: () => api.get('/api/source-groups/{group_id}', { path: { group_id: groupId } }),
+  })
+  const ungroup = useAsyncAction(async () => {
+    await api.delete('/api/source-groups/{group_id}', { path: { group_id: groupId } })
+    await queryClient.invalidateQueries({ queryKey: keys.sources })
+    await queryClient.invalidateQueries({ queryKey: keys.projects })
+    await queryClient.invalidateQueries({ queryKey: keys.scenes(currentSourceId) })
+  })
+  if (load.status !== 'ready' || load.data.members.length < 2) return null
+  return (
+    <div className="grid max-w-2xl gap-2 rounded-md border border-border p-3 type-body-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium">
+          Group: {load.data.name} ({format.count(load.data.members.length, 'part')})
+        </span>
+        <AsyncButton
+          size="sm"
+          variant="ghost"
+          phase={ungroup.phase}
+          error={ungroup.error}
+          labels={{ idle: 'Ungroup', pending: 'Ungrouping…', done: 'Ungrouped', error: 'Try again' }}
+          onClick={() => void ungroup.run()}
+        />
+      </div>
+      <ol aria-label={`Parts of ${load.data.name}`} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {load.data.members.map((m, i) => (
+          <li key={m.id}>
+            {m.id === currentSourceId ? (
+              <span aria-current="page" className="font-medium text-foreground">
+                Part {i + 1}: {m.name}
+              </span>
+            ) : (
+              <TextLink to={projectId ? `/projects/${projectId}/sources/${m.id}` : `/sources/${m.id}`}>
+                Part {i + 1}: {m.name}
+              </TextLink>
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
 function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
   const { projectId } = useParams()
   const { source, scenes, analysis } = data
@@ -532,6 +657,14 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
       void queryClient.invalidateQueries({ queryKey: keys.castReferencePacks(source.id) })
       poll()
     }
+    const afterDelete = (res: DeleteSegment) => {
+      if (res.second) setSplitCreated(res.second)
+      void queryClient.invalidateQueries({ queryKey: keys.sources })
+      void queryClient.invalidateQueries({ queryKey: keys.projects })
+      void queryClient.invalidateQueries({ queryKey: keys.scenes(source.id) })
+      if (res.group) void queryClient.invalidateQueries({ queryKey: keys.sourceGroup(res.group.id) })
+      poll()
+    }
     const dateJson = (v: PartialDateValue) => ({ date: v?.date ?? null, precision: v?.precision ?? null })
     return {
       mark: (scene, start) =>
@@ -565,6 +698,11 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
             json: dateJson(value),
           })
           .then(shown),
+      deleteChapter: chapter =>
+        api.delete('/api/sources/{source_id}/chapters/{chapter}', { path: { source_id: source.id, chapter } }).then(afterDelete),
+      deleteScene: scene =>
+        api.delete('/api/sources/{source_id}/scenes/{scene}', { path: { source_id: source.id, scene } }).then(afterDelete),
+      deleteShot: shot => api.delete('/api/sources/{source_id}/shots/{shot}', { path: { source_id: source.id, shot } }).then(afterDelete),
     }
   }, [queryClient, poll, source.id])
 
@@ -636,6 +774,7 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
             .
           </p>
         )}
+        {source.group_id != null && <SourceGroupBar groupId={source.group_id} currentSourceId={source.id} projectId={projectId} />}
         {contents.length > 0 && (
           <MediaContents
             label="Chapters of the tape"
@@ -676,6 +815,7 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
               {data.chapters?.length ? <ChaptersCheck id={source.id} run={run} regrouping={data.regrouping} /> : null}
               <SceneList
                 sourceId={source.id}
+                sourceDuration={source.kind === 'video' ? source.duration : null}
                 scenes={scenes}
                 chapters={data.chapters}
                 playing={playing}
@@ -720,6 +860,7 @@ function TapeSound({
 
 function SceneList({
   sourceId,
+  sourceDuration,
   scenes,
   chapters,
   playing,
@@ -728,6 +869,7 @@ function SceneList({
   corrections,
 }: {
   sourceId: number
+  sourceDuration: number | null
   scenes: Scene[]
   chapters: Chapter[] | null
   playing: number
@@ -742,6 +884,7 @@ function SceneList({
         <SceneItem
           key={s.index}
           sourceId={sourceId}
+          sourceDuration={sourceDuration}
           scene={s}
           time={s.index === playing ? time : undefined}
           open={open.isOpen(String(s.index))}
@@ -752,6 +895,8 @@ function SceneList({
           onSplit={corrections.split}
           onSceneDate={corrections.sceneDate}
           onCutDate={corrections.cutDate}
+          onDeleteScene={corrections.deleteScene}
+          onDeleteShot={corrections.deleteShot}
         />
       ))}
     </ol>
@@ -760,7 +905,15 @@ function SceneList({
   return (
     <ol aria-label="Chapters" className="grid gap-12">
       {chapters.map(c => (
-        <ChapterItem key={c.index} sourceId={sourceId} chapter={c} onSeek={onSeek} first={scenes[c.scenes[0]]} corrections={corrections}>
+        <ChapterItem
+          key={c.index}
+          sourceId={sourceId}
+          sourceDuration={sourceDuration}
+          chapter={c}
+          onSeek={onSeek}
+          first={scenes[c.scenes[0]]}
+          corrections={corrections}
+        >
           {list(`Scenes of ${chapterName(c).toLowerCase()}`, c.scenes.map(i => scenes[i]).filter(Boolean), true)}
         </ChapterItem>
       ))}
@@ -781,6 +934,9 @@ type Corrections = {
   chapterDate: (scene: number, value: PartialDateValue) => Promise<void>
   sceneDate: (scene: number, value: PartialDateValue) => Promise<void>
   cutDate: (shot: number, value: PartialDateValue) => Promise<void>
+  deleteChapter: (chapter: number) => Promise<void>
+  deleteScene: (scene: number) => Promise<void>
+  deleteShot: (shot: number) => Promise<void>
 }
 
 /** The chapters' check: the gate waiting for the person, or when they confirmed them; regrouping says so first. */
@@ -827,6 +983,7 @@ function ChaptersCheck({ id, run, regrouping }: { id: number; run: Job<WorkflowR
 /** A chapter: its name, span and summary, what the namer guessed and why, a doubt where there is one, then its scenes. */
 function ChapterItem({
   sourceId,
+  sourceDuration,
   chapter,
   first,
   onSeek,
@@ -834,6 +991,7 @@ function ChapterItem({
   children,
 }: {
   sourceId: number
+  sourceDuration: number | null
   chapter: Chapter
   /** Its first scene, where joining it to the chapter before is marked. */
   first: Scene | undefined
@@ -885,6 +1043,13 @@ function ChapterItem({
             own={chapter.capture_date}
             effective={chapter.effective_capture_date}
             save={value => corrections.chapterDate(chapter.scenes[0], value)}
+          />
+          <DeleteSegmentButton
+            label={`chapter ${chapter.index + 1}`}
+            start={chapter.start}
+            end={chapter.end}
+            duration={sourceDuration}
+            onDelete={() => corrections.deleteChapter(chapter.index)}
           />
           {chapter.index > 0 && first && first.mark === null && (
             <MarkButton
@@ -1036,6 +1201,7 @@ function DatePopover({
 // Memoised: only the scene being played gets a `time`, so the playhead re-draws one scene.
 const SceneItem = memo(function SceneItem({
   sourceId,
+  sourceDuration,
   scene,
   time,
   open,
@@ -1045,8 +1211,11 @@ const SceneItem = memo(function SceneItem({
   onSplit,
   onSceneDate,
   onCutDate,
+  onDeleteScene,
+  onDeleteShot,
 }: {
   sourceId: number
+  sourceDuration: number | null
   scene: Scene
   time: number | undefined
   open: boolean
@@ -1058,6 +1227,8 @@ const SceneItem = memo(function SceneItem({
   onSplit: Corrections['split']
   onSceneDate: Corrections['sceneDate']
   onCutDate: Corrections['cutDate']
+  onDeleteScene: Corrections['deleteScene']
+  onDeleteShot: Corrections['deleteShot']
 }) {
   const [shotsOpen, setShotsOpen] = useState(false)
   const name = sceneName(scene)
@@ -1109,6 +1280,13 @@ const SceneItem = memo(function SceneItem({
           effective={scene.effective_capture_date}
           save={value => onSceneDate(scene.index, value)}
         />
+        <DeleteSegmentButton
+          label={name.toLowerCase()}
+          start={scene.start}
+          end={scene.end}
+          duration={sourceDuration}
+          onDelete={() => onDeleteScene(scene.index)}
+        />
         <span>{format.count(scene.shots, 'shot')}</span>
         {scene.people?.length ? <span>{describeCast(scene.people)}</span> : faces && <span>{faces}</span>}
         {scene.confidence !== null && scene.confidence < UNSURE && (
@@ -1126,7 +1304,15 @@ const SceneItem = memo(function SceneItem({
         <blockquote className="border-l-2 border-border pl-3 type-body-sm text-muted-foreground">“{scene.speech}”</blockquote>
       ) : null}
       <Disclosure summary={`The shots of ${name.toLowerCase()}`} open={shotsOpen} onOpenChange={setShotsOpen}>
-        <SceneShots sourceId={sourceId} scene={scene} onSeek={onSeek} onSplit={onSplit} onCutDate={onCutDate} />
+        <SceneShots
+          sourceId={sourceId}
+          sourceDuration={sourceDuration}
+          scene={scene}
+          onSeek={onSeek}
+          onSplit={onSplit}
+          onCutDate={onCutDate}
+          onDeleteShot={onDeleteShot}
+        />
       </Disclosure>
       <Disclosure summary={`What ${name.toLowerCase()} shows, and why`} open={open} onOpenChange={onOpenChange}>
         <SceneDetail scene={scene} />
@@ -1140,16 +1326,20 @@ const SceneItem = memo(function SceneItem({
  *  scene before. */
 function SceneShots({
   sourceId,
+  sourceDuration,
   scene,
   onSeek,
   onSplit,
   onCutDate,
+  onDeleteShot,
 }: {
   sourceId: number
+  sourceDuration: number | null
   scene: Scene
   onSeek: (t: number, play?: boolean) => void
   onSplit: Corrections['split']
   onCutDate: Corrections['cutDate']
+  onDeleteShot: Corrections['deleteShot']
 }) {
   return (
     <ol aria-label={`Shots of ${sceneName(scene).toLowerCase()}`} className="grid gap-3">
@@ -1187,6 +1377,13 @@ function SceneShots({
               own={c.capture_date}
               effective={c.effective_capture_date}
               save={value => onCutDate(c.shot, value)}
+            />
+            <DeleteSegmentButton
+              label={label.toLowerCase()}
+              start={c.start}
+              end={c.end}
+              duration={sourceDuration}
+              onDelete={() => onDeleteShot(c.shot)}
             />
             {marked && <Status tone="info">{marked}</Status>}
             {/* keyed by what each does, so a mark's "Saved" does not carry over to the button that replaces it */}

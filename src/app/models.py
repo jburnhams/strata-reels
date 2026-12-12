@@ -45,6 +45,16 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
+class SourceGroup(Base):
+    """A logical group of split source records that the person treats as one source item."""
+
+    __tablename__ = "source_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str] = mapped_column(String(512))
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
+
+
 class Source(Base):
     __tablename__ = "sources"
     __table_args__ = (
@@ -77,6 +87,10 @@ class Source(Base):
     # multiple source records. None means the start / end of the underlying file.
     clip_start: Mapped[float | None] = mapped_column(Float, default=None)
     clip_end: Mapped[float | None] = mapped_column(Float, default=None)
+    # Optional logical group connecting split parts of a source video so they can be viewed and managed as one item.
+    group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_groups.id", ondelete="SET NULL"), default=None, index=True
+    )
 
 
 class Project(Base):

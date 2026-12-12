@@ -35,7 +35,15 @@ import {
   shownOf,
 } from '../../src/screens/ReelScreen'
 import { describeReels, parseLength, tapeChoice } from '../../src/screens/ReelsScreen'
-import { describePicture, describeSources, followRuns, framesPerSecond } from '../../src/screens/SourcesScreen'
+import {
+  buildSourceRows,
+  describePicture,
+  describeSources,
+  followRuns,
+  framesPerSecond,
+  rowDuration,
+  rowWorstRun,
+} from '../../src/screens/SourcesScreen'
 import { describeDisk, describeSystem, homeDisk } from '../../src/screens/SystemScreen'
 import {
   answeredNote,
@@ -54,6 +62,7 @@ import {
   chapterName,
   checkOf,
   describeCast,
+  describeDeleteEffect,
   describeFaces,
   describeJobNow,
   describeMark,
@@ -493,5 +502,33 @@ describe('describeProjectSongs', () => {
     expect(say({ songs: [], not_asked: ['a.mkv'], no_music: ['c.mkv'] })).toBe(
       'No songs found; 1 tape not asked yet (a.mkv), 1 tape with no music split out (c.mkv).',
     )
+  })
+})
+
+describe('segment deletion and source grouping helpers', () => {
+  it('describes trim_start, trim_end, split, and whole-video refusal', () => {
+    expect(describeDeleteEffect(0, 25, 100)).toMatch(/Trims the start of this video to 0:25/)
+    expect(describeDeleteEffect(75, 100, 100)).toMatch(/Trims the end of this video to 1:15/)
+    expect(describeDeleteEffect(25, 70, 100)).toMatch(/Splits this video around 0:25–1:10 into two grouped parts/)
+    expect(describeDeleteEffect(0, 100, 100)).toBeNull()
+    expect(describeDeleteEffect(0, 25, null)).toBeNull()
+  })
+
+  it('collapses grouped sources into one row, handles null durations and missing runs, and keeps lone members single', () => {
+    const a = { ...initialSources[0], id: 10, group_id: 1, duration: null }
+    const b = { ...initialSources[1], id: 11, group_id: 1, duration: null }
+    const c = { ...initialSources[2], id: 12, group_id: null }
+    const lone = { ...initialSources[3], id: 13, group_id: 2 }
+    const groups = [
+      { id: 1, name: 'Grouped Tape', source_ids: [10, 11, 999] },
+      { id: 2, name: 'Singleton', source_ids: [13] },
+    ]
+    const rows = buildSourceRows([a, b, c, lone], groups)
+    expect(rows.map(r => r.key)).toEqual(['group:1', 'source:12', 'source:13'])
+    expect(rows[0].kind).toBe('group')
+    if (rows[0].kind === 'group') expect(rows[0].members.map(m => m.id)).toEqual([10, 11])
+    expect(rowDuration(rows[0])).toBeNull()
+    expect(rowWorstRun(rows[0], new Map([[11, tapeRunDone]]))).toBe(tapeRunDone)
+    expect(rowWorstRun(rows[0], null)).toBeNull()
   })
 })

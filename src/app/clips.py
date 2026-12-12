@@ -8,6 +8,7 @@ import os
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any, Literal
 
 from sqlalchemy.orm import Session
@@ -40,12 +41,7 @@ def _safe_stem(name: str) -> str:
     return cleaned or "tape"
 
 
-def resolve(db: Session, source: Source, level: Level, index: int) -> Clip:
-    """Resolve `level` `index` (0-based) of `source` into a `Clip`, checking the source file is still intact.
-    KeyError when the analysis step has not run or the index is out of range; FileNotFoundError / ValueError when the
-    source file is missing, changed or has an empty span."""
-    stem = _safe_stem(source.name)
-    item: dict[str, Any]
+def _resolve_item(db: Session, source: Source, level: Level, index: int) -> dict[str, Any]:
     if level == "chapter":
         grouped = chapters.current(db, source)
         if grouped is None:
@@ -53,7 +49,40 @@ def resolve(db: Session, source: Source, level: Level, index: int) -> Clip:
         items: list[dict[str, Any]] = grouped.payload["chapters"]
         if index < 0 or index >= len(items):
             raise KeyError(f"{source.name} has no chapter {index + 1}")
-        item = items[index]
+        return items[index]
+    if level == "scene":
+        grouped = scenes.current(db, source)
+        if grouped is None:
+            raise KeyError(f"{source.name} has no scenes yet")
+        items = grouped.payload["scenes"]
+        if index < 0 or index >= len(items):
+            raise KeyError(f"{source.name} has no scene {index + 1}")
+        return items[index]
+    cut = shots.current(db, source)
+    if cut is None:
+        raise KeyError(f"{source.name} has no shots yet")
+    items = cut.payload["shots"]
+    if index < 0 or index >= len(items):
+        raise KeyError(f"{source.name} has no shot {index + 1}")
+    return items[index]
+
+
+def resolve_span(db: Session, source: Source, level: Level, index: int) -> tuple[Fraction, Fraction]:
+    """Resolve `level` `index` (0-based) of `source` into `(start, end)` in source-relative seconds."""
+    item = _resolve_item(db, source, level, index)
+    start, end = mediatime.rational(item["start"]), mediatime.rational(item["end"])
+    if end <= start:
+        raise ValueError(f"{level} {index + 1} has an empty span")
+    return start, end
+
+
+def resolve(db: Session, source: Source, level: Level, index: int) -> Clip:
+    """Resolve `level` `index` (0-based) of `source` into a `Clip`, checking the source file is still intact.
+    KeyError when the analysis step has not run or the index is out of range; FileNotFoundError / ValueError when the
+    source file is missing, changed or has an empty span."""
+    stem = _safe_stem(source.name)
+    item = _resolve_item(db, source, level, index)
+    if level == "chapter":
         title = chapters.titles(db, source).get(item["start"])
         if title is None:
             named = chapters.current_names(db, source).get(item["start"])
@@ -62,22 +91,8 @@ def resolve(db: Session, source: Source, level: Level, index: int) -> Clip:
         slug = _slug(title) if title else ""
         base = f"{stem}-chapter-{index + 1}-{slug}" if slug else f"{stem}-chapter-{index + 1}"
     elif level == "scene":
-        grouped = scenes.current(db, source)
-        if grouped is None:
-            raise KeyError(f"{source.name} has no scenes yet")
-        items = grouped.payload["scenes"]
-        if index < 0 or index >= len(items):
-            raise KeyError(f"{source.name} has no scene {index + 1}")
-        item = items[index]
         base = f"{stem}-scene-{index + 1}"
     else:
-        cut = shots.current(db, source)
-        if cut is None:
-            raise KeyError(f"{source.name} has no shots yet")
-        items = cut.payload["shots"]
-        if index < 0 or index >= len(items):
-            raise KeyError(f"{source.name} has no shot {index + 1}")
-        item = items[index]
         base = f"{stem}-shot-{index + 1}"
 
     start, end = mediatime.rational(item["start"]), mediatime.rational(item["end"])
