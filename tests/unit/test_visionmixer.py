@@ -204,6 +204,11 @@ def test_audio_boost_expr() -> None:
     expr = visionmixer.audio_boost_expr("s1", 0.0, [seg], 1.0)
     assert "between(t,1.000,4.000)" in expr
     assert "4.50" in expr
+    # Offset by track_timeline_at_s=1.0 and speed=1.5 -> (2-2)*1.5=0.0, (5-2)*1.5=4.5
+    expr_shifted = visionmixer.audio_boost_expr("s1", 0.0, [seg], 1.0, track_timeline_at_s=1.0, speed=1.5)
+    assert "between(t,0.000,4.500)" in expr_shifted
+    # Segment ending before track starts is skipped
+    assert visionmixer.audio_boost_expr("s1", -2.0, [seg], 1.0, track_timeline_at_s=5.0) == "-2.00dB"
 
 
 def _make_multicam_project(engine: Engine, tmp_path: Path) -> tuple[int, list[int]]:
@@ -495,7 +500,25 @@ def test_render_vision_mix_and_timeline_render_mocked_ffmpeg(tmp_path: Path, eng
     assert any("overlay=" in " ".join(c) for c in calls)
     assert any("-f" in c and "concat" in c for c in calls)
 
-    # Single-segment render uses os.replace directly (no concat)
+    # Leading & trailing gap padding keeps output synced to [origin_s, origin_s + total_s]
+    calls.clear()
+    padded_mp4 = tmp_path / "padded.mp4"
+    visionmixer.render_vision_mix(
+        segs[:1],
+        {src_a.id: src_a},
+        str(padded_mp4),
+        width=320,
+        height=180,
+        fps=25.0,
+        preset="ultrafast",
+        origin_s=-0.5,
+        total_s=2.0,
+    )
+    assert padded_mp4.is_file()
+    # Leading black gap + segment + trailing black gap + concat = 4 ffmpeg invocations
+    assert len(calls) == 4
+
+    # Single-segment render with no gaps uses os.replace directly (no concat)
     one_mp4 = tmp_path / "one.mp4"
     visionmixer.render_vision_mix(
         segs[:1],
@@ -557,8 +580,11 @@ def test_detect_beats_and_motion_grid_mocked_and_cached(tmp_path: Path, monkeypa
     assert ffmpeg_calls["audio"] == 1
     assert visionmixer.detect_beats(str(clip), start=0.0, duration=0.0) == (120.0, [0.0])
 
+    # allow_decode=False returns [] on cache miss without calling ffmpeg, but still reads disk cache
+    assert visionmixer._motion_grid_for_source(str(clip), start=0.5, duration=2.5, fps=2.0, allow_decode=False) == []  # pyright: ignore[reportPrivateUsage]
+    assert ffmpeg_calls["video"] == 0
     m1 = visionmixer._motion_grid_for_source(str(clip), start=0.5, duration=2.5, fps=2.0)  # pyright: ignore[reportPrivateUsage]
-    m2 = visionmixer._motion_grid_for_source(str(clip), start=0.5, duration=2.5, fps=2.0)  # pyright: ignore[reportPrivateUsage]
+    m2 = visionmixer._motion_grid_for_source(str(clip), start=0.5, duration=2.5, fps=2.0, allow_decode=False)  # pyright: ignore[reportPrivateUsage]
     assert m1 == m2
     assert len(m1) == 4
     assert any(box is not None for _, _, box in m1)
@@ -775,7 +801,7 @@ def test_plan_vision_mix_three_cams_with_reference_audio(
     monkeypatch.setattr(
         visionmixer,
         "_motion_grid_for_source",
-        lambda path, *, start, duration, fps=2.0: [(start + 1.0, 0.7, (0.2, 0.2, 0.5, 0.6))],
+        lambda path, *, start, duration, fps=2.0, **kw: [(start + 1.0, 0.7, (0.2, 0.2, 0.5, 0.6))],
     )
 
     tl = client.get(f"/api/projects/{pid}/timeline").json()

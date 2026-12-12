@@ -913,7 +913,14 @@ def _mix_audio_onto(
             delay_ms = max(0, round(float(tr.timeline_at) * 1000))
             cmd += ["-ss", f"{st:.6f}", "-t", f"{dur:.6f}", "-i", tr.path]
             vol_expr = (
-                visionmixer.audio_boost_expr(tr.shot, tr.gain_db, vision_segments, origin_s)
+                visionmixer.audio_boost_expr(
+                    tr.shot,
+                    tr.gain_db,
+                    vision_segments,
+                    origin_s,
+                    track_timeline_at_s=float(tr.timeline_at),
+                    speed=float(tr.speed),
+                )
                 if vision_segments
                 else f"{tr.gain_db:.2f}dB"
             )
@@ -1035,7 +1042,15 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
     os.makedirs(os.path.dirname(target), exist_ok=True)
     results.release(db)  # the render takes as long as the timeline and more: nothing in it reads the database
     if p.vision_mix is not None and p.vision_mix.segments:
-        out_h = int(output.height or 720)
+        if output.height is not None:
+            out_h = int(output.height)
+        else:
+            src_heights = [
+                int(pr_s.video.height)
+                for s in sources.values()
+                if (pr_s := media.Probe.from_json(s.path, s.probe)).video and pr_s.video.height
+            ]
+            out_h = max(src_heights, default=1080)
         out_w = max(2, round(out_h * p.vision_mix.output_aspect) & ~1)
         visionmixer.render_vision_mix(
             p.vision_mix.segments,
@@ -1045,6 +1060,8 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
             height=out_h,
             crf=output.crf,
             preset=output.preset,
+            origin_s=float(p.origin),
+            total_s=total,
         )
         _mix_audio_onto(
             target,

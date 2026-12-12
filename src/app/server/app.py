@@ -620,7 +620,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         vm = visionmixer.active_visionmixer_filter(doc)
         if vm is None:
             return None
-        return visionmixer.plan_vision_mix(s, doc, vm)
+        return visionmixer.plan_vision_mix(s, doc, vm, compute_motion=False)
 
     @app.get(
         "/api/projects/{project_id}/timeline/still",

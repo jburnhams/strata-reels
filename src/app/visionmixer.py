@@ -567,7 +567,7 @@ def _is_mid_word(t: float, words: Sequence[tuple[float, float]], margin: float =
 
 
 def _motion_grid_for_source(
-    path: str, *, start: float, duration: float, fps: float = 2.0
+    path: str, *, start: float, duration: float, fps: float = 2.0, allow_decode: bool = True
 ) -> list[tuple[float, float, tuple[float, float, float, float] | None]]:
     """Sample low-res 64x36 grayscale frame differences (disk-cached) -> `(t, energy 0..1, focus_box)`."""
     if duration <= 0.0 or not os.path.isfile(path):
@@ -589,6 +589,8 @@ def _motion_grid_for_source(
             ]
         except (OSError, ValueError, KeyError):
             pass
+    if not allow_decode:
+        return []
 
     w, h = 64, 36
     args: list[str] = []
@@ -752,6 +754,7 @@ def plan_vision_mix(
     *,
     lo: Fraction | None = None,
     hi: Fraction | None = None,
+    compute_motion: bool = True,
 ) -> VisionMixPlanOut:
     """Optimise a beat-synced, speech-aware, face/motion-cropped multi-cam layout for `vm_filter`."""
     params = validate_params(vm_filter.get("params") or {})
@@ -838,7 +841,7 @@ def plan_vision_mix(
         speech_words[sid] = _speech_words_for_source(db, src)
         src_aspects[sid] = _source_aspect(src)
         motion_grids[sid] = _motion_grid_for_source(
-            src.path, start=float(src.clip_start or 0.0), duration=min(dur, 600.0)
+            src.path, start=float(src.clip_start or 0.0), duration=min(dur, 600.0), allow_decode=compute_motion
         )
 
     def shot_span(s: dict[str, Any]) -> tuple[float, float, float, float]:
@@ -1065,14 +1068,30 @@ def plan_vision_mix(
 # --- FFmpeg rendering & dynamic audio boost --------------------------------------------------------------------------
 
 
-def audio_boost_expr(shot_id: str, base_gain_db: float, segments: Sequence[VisionSegmentOut], origin_s: float) -> str:
-    """Build a piecewise-constant ffmpeg `volume='...':eval=frame` dB expression for `shot_id` across `segments`."""
+def audio_boost_expr(
+    shot_id: str,
+    base_gain_db: float,
+    segments: Sequence[VisionSegmentOut],
+    origin_s: float,
+    *,
+    track_timeline_at_s: float = 0.0,
+    speed: float = 1.0,
+) -> str:
+    """Build a piecewise-constant ffmpeg `volume='...':eval=frame` dB expression for `shot_id` across `segments`.
+
+    `t` in ffmpeg's `volume` filter is local to the trimmed input (starting at 0 before `atempo` and `adelay`),
+    so each segment's timeline bounds are shifted by `origin_s + track_timeline_at_s` and scaled by `speed`.
+    """
+    offset = origin_s + track_timeline_at_s
+    rate = speed if speed > 0.0 else 1.0
     terms: list[str] = []
     for seg in segments:
         for tile in seg.tiles:
             if tile.shot_id == shot_id and tile.boost_db > 0.0:
-                a = max(0.0, seg.start - origin_s)
-                b = max(a, seg.end - origin_s)
+                b = (seg.end - offset) * rate
+                if b <= 0.0:
+                    continue
+                a = max(0.0, (seg.start - offset) * rate)
                 if b > a:
                     terms.append(f"between(t,{a:.3f},{b:.3f})*{tile.boost_db:.2f}")
     if not terms:
@@ -1091,18 +1110,64 @@ def render_vision_mix(
     fps: float = 25.0,
     crf: int = 18,
     preset: str = "medium",
+    origin_s: float = 0.0,
+    total_s: float | None = None,
 ) -> None:
-    """Composite `segments` (cropped, scaled, and stacked onto `width x height`) into a silent video file at `dest`."""
+    """Composite `segments` (cropped, scaled, and stacked onto `width x height`) into a silent video file at `dest`.
+
+    Inserts black gap segments for any leading offset (`seg.start - origin_s`), internal uncovered gaps, and trailing
+    remainder (`origin_s + total_s - last_end`) so every frame lands at its exact timeline timestamp in sync with audio.
+    """
     if not segments:
         raise ValueError("visionmixer has no segments to render")
     exe = media.tool("ffmpeg")
     w = max(2, width - (width % 2))
     h = max(2, height - (height % 2))
+
+    def _encode_black(out_path: str, dur_s: float) -> None:
+        subprocess.run(  # noqa: S603 - fixed ffmpeg argv
+            [
+                exe,
+                "-nostdin",
+                "-hide_banner",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-t",
+                f"{dur_s:.6f}",
+                "-i",
+                f"color=c=black:s={w}x{h}:r={fps:.4f}",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-crf",
+                str(crf),
+                "-preset",
+                preset,
+                "-pix_fmt",
+                "yuv420p",
+                "-t",
+                f"{dur_s:.6f}",
+                out_path,
+            ],
+            check=True,
+        )
+
     with tempfile.TemporaryDirectory(prefix="reels-vm-") as tmp_dir:
         seg_files: list[str] = []
-        for idx, seg in enumerate(segments):
+        cursor = origin_s
+        part_idx = 0
+        for seg in segments:
+            if seg.start > cursor + 0.005:
+                gap_out = os.path.join(tmp_dir, f"part-{part_idx:04d}.mp4")
+                _encode_black(gap_out, seg.start - cursor)
+                seg_files.append(gap_out)
+                part_idx += 1
             seg_dur = max(0.04, seg.end - seg.start)
-            seg_out = os.path.join(tmp_dir, f"seg-{idx:04d}.mp4")
+            seg_out = os.path.join(tmp_dir, f"part-{part_idx:04d}.mp4")
+            part_idx += 1
             cmd: list[str] = [exe, "-nostdin", "-hide_banner", "-v", "error", "-y"]
             cmd += ["-f", "lavfi", "-t", f"{seg_dur:.6f}", "-i", f"color=c=black:s={w}x{h}:r={fps:.4f}"]
 
@@ -1147,6 +1212,12 @@ def render_vision_mix(
             ]
             subprocess.run(cmd, check=True)  # noqa: S603 - fixed ffmpeg argv
             seg_files.append(seg_out)
+            cursor = max(cursor, seg.end)
+
+        if total_s is not None and origin_s + total_s > cursor + 0.005:
+            tail_out = os.path.join(tmp_dir, f"part-{part_idx:04d}.mp4")
+            _encode_black(tail_out, (origin_s + total_s) - cursor)
+            seg_files.append(tail_out)
 
         if len(seg_files) == 1:
             os.replace(seg_files[0], dest)
