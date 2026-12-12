@@ -13,9 +13,9 @@
 // - A group moves, selects and deletes as one (Timeline `groups`); Alt on a member acts on that shot alone. Grouping and
 //   ungrouping act on the selection.
 // - Layout is plain panes in a grid, not a Workspace: v1 has one editing view and no pane the person would resize or fold yet.
-import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CornerDownRight, Eye, EyeOff, Monitor, Volume2, VolumeX } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   AsyncButton,
@@ -75,11 +75,14 @@ import {
   shotDomain,
   shotLane,
   shotLaneId,
+  shotNormalize,
   shotOfItem,
   stemEnabled,
   stemLabel,
+  stemNormalize,
   text,
   toggleStemOnShot,
+  updateStemOnShot,
   validateShotChange,
   videoEnabled,
 } from './timelineDoc'
@@ -118,9 +121,18 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   const [activeVideoLane, setActiveVideoLane] = useState<number | null>(null)
   const [alignReport, setAlignReport] = useState<AlignTimeline | null>(null)
   const [liveSubPct, setLiveSubPct] = useState<number | null>(null)
-  const [liveRefGain, setLiveRefGain] = useState<number | null>(null)
+  const [liveGains, setLiveGains] = useState<Record<string, number>>({})
+  const [liveNorms, setLiveNorms] = useState<Record<string, boolean>>({})
+  const editQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const genRef = useRef(new Map<string, number>())
   const zoom = useTimelineZoom({ initial: 1, min: 0.02, max: 120 })
   const player = useRef<EditListState | null>(null)
+
+  const levelsQuery = useQuery({
+    queryKey: ['timeline-levels', project.id, tl.revision],
+    queryFn: () => api.get('/api/projects/{project_id}/timeline/levels', { path: { project_id: project.id } }),
+    enabled: doc.shots.length > 0,
+  })
 
   const uniqueSources = useMemo(() => [...new Set(doc.shots.map(s => s.source_id))], [doc.shots])
   const stemsQueries = useQueries({
@@ -163,6 +175,59 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) })
   }
   const send = useAsyncAction(post, { onError })
+  const commitLive = useCallback(
+    (key: string, apply: () => void, clear: () => void, edit: TimelineEdit) => {
+      const g = (genRef.current.get(key) ?? 0) + 1
+      genRef.current.set(key, g)
+      apply()
+      const run = async () => {
+        await send.run(edit)
+        if (genRef.current.get(key) === g) clear()
+      }
+      editQueueRef.current = editQueueRef.current.then(run, run)
+    },
+    [send],
+  )
+  const setLiveGainKeys = useCallback((trackIds: string[], db: number | null) => {
+    setLiveGains(prev => {
+      const next = { ...prev }
+      for (const id of trackIds) {
+        if (db === null) delete next[id]
+        else next[id] = db
+      }
+      return next
+    })
+  }, [])
+  const setLiveNormKeys = useCallback((trackIds: string[], norm: boolean | null) => {
+    setLiveNorms(prev => {
+      const next = { ...prev }
+      for (const id of trackIds) {
+        if (norm === null) delete next[id]
+        else next[id] = norm
+      }
+      return next
+    })
+  }, [])
+  const commitGain = useCallback(
+    (trackIds: string[], db: number, edit: TimelineEdit) =>
+      commitLive(
+        `g:${trackIds[0]}`,
+        () => setLiveGainKeys(trackIds, db),
+        () => setLiveGainKeys(trackIds, null),
+        edit,
+      ),
+    [commitLive, setLiveGainKeys],
+  )
+  const commitNorm = useCallback(
+    (trackIds: string[], checked: boolean, edit: TimelineEdit) =>
+      commitLive(
+        `n:${trackIds[0]}`,
+        () => setLiveNormKeys(trackIds, checked),
+        () => setLiveNormKeys(trackIds, null),
+        edit,
+      ),
+    [commitLive, setLiveNormKeys],
+  )
   const add = useAsyncAction(
     async (source_id: number, kind: 'chapter' | 'scene' | 'shot' | 'source', index: number) => {
       await saved(
@@ -271,6 +336,41 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
       </button>
     )
 
+    const mixControls = (
+      volLabel: string,
+      normLabel: string,
+      gainDb: number,
+      normalized: boolean,
+      onGain: (db: number) => void,
+      onNorm: (next: boolean) => void,
+    ) => (
+      <span className="ml-1 inline-flex items-center gap-1.5">
+        <input
+          type="range"
+          aria-label={volLabel}
+          min={-24}
+          max={12}
+          step={1}
+          value={Math.round(gainDb)}
+          onChange={e => onGain(Number(e.target.value))}
+          className="w-16 accent-accent"
+        />
+        <span className="type-caption w-9 text-right tabular-nums text-muted-foreground">
+          {Math.round(gainDb) > 0 ? `+${Math.round(gainDb)}` : Math.round(gainDb)} dB
+        </span>
+        <label className="type-caption inline-flex items-center gap-1 text-muted-foreground">
+          <input
+            type="checkbox"
+            aria-label={normLabel}
+            checked={normalized}
+            onChange={e => onNorm(e.target.checked)}
+            className="size-3.5 accent-accent"
+          />
+          Norm
+        </label>
+      </span>
+    )
+
     const addStemLanes = (laneId: string, parentLabel: string, laneShots: DocShot[]) => {
       const stemNames = [
         ...new Set(laneShots.flatMap(s => [...(availableStemsBySource.get(s.source_id) ?? []), ...s.stems.map(t => t.stem)])),
@@ -279,11 +379,15 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         const subId = `stem:${laneId}:${st}`
         const lead = laneShots[0] as DocShot
         const isOn = stemEnabled(lead, st)
+        const trackIds = laneShots.map(s => `${s.id}:${st}`)
+        const entry = lead.stems.find(t => t.stem === st)
+        const curGain = liveGains[trackIds[0] as string] ?? entry?.gain_db ?? 0
+        const curNorm = liveNorms[trackIds[0] as string] ?? stemNormalize(entry)
         builtLanes.push({
           id: subId,
           label: stemLabel(st),
           header: (
-            <span className="flex items-center gap-1 pl-2">
+            <span className="flex flex-wrap items-center gap-1 pl-2">
               <CornerDownRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
               {iconBtn(
                 isOn ? `Disable ${stemLabel(st)} on ${parentLabel}` : `Enable ${stemLabel(st)} on ${parentLabel}`,
@@ -295,6 +399,26 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                     shots: laneShots.map(s => s.id),
                     mute: !mainAudioEnabled(lead),
                     stems: toggleStemOnShot(lead, st),
+                  }),
+              )}
+              {mixControls(
+                `${stemLabel(st)} volume on ${parentLabel}`,
+                `Normalise ${stemLabel(st)} on ${parentLabel}`,
+                curGain,
+                curNorm,
+                db =>
+                  commitGain(trackIds, db, {
+                    op: 'audio',
+                    shots: laneShots.map(s => s.id),
+                    mute: !mainAudioEnabled(lead),
+                    stems: updateStemOnShot(lead, st, { gain_db: db }),
+                  }),
+                checked =>
+                  commitNorm(trackIds, checked, {
+                    op: 'audio',
+                    shots: laneShots.map(s => s.id),
+                    mute: !mainAudioEnabled(lead),
+                    stems: updateStemOnShot(lead, st, { normalize: checked }),
                   }),
               )}
             </span>
@@ -353,17 +477,28 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         })
       }
       const mainLaneId = `main-audio:${laneId}`
+      const mainTrackIds = laneShots.map(s => `${s.id}:main`)
+      const mainGain = liveGains[mainTrackIds[0] as string] ?? lead.gain_db
+      const mainNorm = liveNorms[mainTrackIds[0] as string] ?? shotNormalize(lead)
       builtLanes.push({
         id: mainLaneId,
         label: 'Main audio',
         header: (
-          <span className="flex items-center gap-1 pl-2">
+          <span className="flex flex-wrap items-center gap-1 pl-2">
             <CornerDownRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
             {iconBtn(
               isMainOn ? `Mute main audio on ${baseLabel}` : `Enable main audio on ${baseLabel}`,
               isMainOn,
               isMainOn ? <Volume2 className="size-3.5" aria-hidden="true" /> : <VolumeX className="size-3.5" aria-hidden="true" />,
               () => void send.run({ op: 'audio', shots: laneShots.map(s => s.id), mute: isMainOn }),
+            )}
+            {mixControls(
+              `Main audio volume on ${baseLabel}`,
+              `Normalise main audio on ${baseLabel}`,
+              mainGain,
+              mainNorm,
+              db => commitGain(mainTrackIds, db, { op: 'audio', shots: laneShots.map(s => s.id), gain_db: db }),
+              checked => commitNorm(mainTrackIds, checked, { op: 'audio', shots: laneShots.map(s => s.id), normalize: checked }),
             )}
           </span>
         ),
@@ -388,14 +523,29 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
       const baseLabel =
         audioNums.length === 1 && n === 0 ? `Audio · ${nameOf(lead.source_id)}` : `Audio ${String(n + 1)} · ${nameOf(lead.source_id)}`
       const isMainOn = mainAudioEnabled(lead)
+      const audioTrackIds = laneShots.map(s => `${s.id}:main`)
+      const audioGain = liveGains[audioTrackIds[0] as string] ?? lead.gain_db
+      const audioNorm = liveNorms[audioTrackIds[0] as string] ?? shotNormalize(lead)
       builtLanes.push({
         id: laneId,
         label: baseLabel,
-        header: iconBtn(
-          isMainOn ? `Mute ${baseLabel}` : `Enable ${baseLabel}`,
-          isMainOn,
-          isMainOn ? <Volume2 className="size-3.5" aria-hidden="true" /> : <VolumeX className="size-3.5" aria-hidden="true" />,
-          () => void send.run({ op: 'audio', shots: laneShots.map(s => s.id), mute: isMainOn }),
+        header: (
+          <span className="flex flex-wrap items-center gap-1">
+            {iconBtn(
+              isMainOn ? `Mute ${baseLabel}` : `Enable ${baseLabel}`,
+              isMainOn,
+              isMainOn ? <Volume2 className="size-3.5" aria-hidden="true" /> : <VolumeX className="size-3.5" aria-hidden="true" />,
+              () => void send.run({ op: 'audio', shots: laneShots.map(s => s.id), mute: isMainOn }),
+            )}
+            {mixControls(
+              `Volume on ${baseLabel}`,
+              `Normalise ${baseLabel}`,
+              audioGain,
+              audioNorm,
+              db => commitGain(audioTrackIds, db, { op: 'audio', shots: laneShots.map(s => s.id), gain_db: db }),
+              checked => commitNorm(audioTrackIds, checked, { op: 'audio', shots: laneShots.map(s => s.id), normalize: checked }),
+            )}
+          </span>
         ),
       })
       for (const s of laneShots) {
@@ -413,7 +563,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     }
 
     return { groupedLanes: builtLanes, items: builtItems }
-  }, [doc, videoNums, audioNums, nameOf, availableStemsBySource, activeVideoLane, send])
+  }, [doc, videoNums, audioNums, nameOf, availableStemsBySource, activeVideoLane, send, liveGains, liveNorms, commitGain, commitNorm])
 
   const lanes = useMemo(() => lanesWithFilters(groupedLanes, filters), [groupedLanes, filters])
   const allItems = useMemo(() => [...items, ...filterItems(filters)], [items, filters])
@@ -435,11 +585,8 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
 
   const savedSubPct = Math.round((refAudio && doc.subtract_audio?.reference_shot_id === refAudio.id ? doc.subtract_audio.amount : 0) * 100)
   const displaySubPct = liveSubPct ?? savedSubPct
-  const displayRefGain = liveRefGain ?? Math.round(refAudio?.gain_db ?? 0)
-  const gainOverrides = useMemo(
-    () => (refAudio && liveRefGain !== null ? { [refAudio.id]: liveRefGain } : undefined),
-    [refAudio, liveRefGain],
-  )
+  const refTrackId = refAudio ? `${refAudio.id}:main` : ''
+  const displayRefGain = Math.round((refTrackId ? liveGains[refTrackId] : undefined) ?? refAudio?.gain_db ?? 0)
 
   return (
     <div className="grid gap-6">
@@ -471,7 +618,11 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
               aspect={aspectNumber(first)}
               projectId={project.id}
               subtractAmount={displaySubPct / 100}
-              gainOverrides={gainOverrides}
+              gainOverrides={liveGains}
+              normalizeOverrides={liveNorms}
+              trackLevels={levelsQuery.data?.levels}
+              cleanLevels={levelsQuery.data?.clean_levels}
+              targetLufs={levelsQuery.data?.target_lufs}
             />
           ) : (
             <EditListPlayer
@@ -531,8 +682,12 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                   value={displaySubPct}
                   onChange={e => {
                     const pct = Number(e.target.value)
-                    setLiveSubPct(pct)
-                    void send.run({ op: 'subtract', reference_shot_id: refAudio.id, amount: pct / 100 }).finally(() => setLiveSubPct(null))
+                    commitLive(
+                      'sub',
+                      () => setLiveSubPct(pct),
+                      () => setLiveSubPct(null),
+                      { op: 'subtract', reference_shot_id: refAudio.id, amount: pct / 100 },
+                    )
                   }}
                   className="w-32 accent-accent"
                 />
@@ -545,13 +700,12 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                 type="range"
                 aria-label={`${nameOf(refAudio.source_id)} volume`}
                 min={-24}
-                max={6}
+                max={12}
                 step={1}
                 value={displayRefGain}
                 onChange={e => {
                   const db = Number(e.target.value)
-                  setLiveRefGain(db)
-                  void send.run({ op: 'audio', shots: [refAudio.id], gain_db: db }).finally(() => setLiveRefGain(null))
+                  commitGain([`${refAudio.id}:main`], db, { op: 'audio', shots: [refAudio.id], gain_db: db })
                 }}
                 className="w-32 accent-accent"
               />

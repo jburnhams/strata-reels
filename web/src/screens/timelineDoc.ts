@@ -5,7 +5,7 @@
 import { format, type TimelineChange, type TimelineGroup, type TimelineItem, type TimelineLane } from 'strata-react'
 
 /** One stem a shot plays in place of its mix. */
-export type DocStem = { stem: string; gain_db: number; mute: boolean }
+export type DocStem = { stem: string; gain_db: number; mute: boolean; normalize?: boolean }
 export type ShotDomain = 'video' | 'audio'
 export type DocShot = {
   id: string
@@ -19,23 +19,52 @@ export type DocShot = {
   domain?: ShotDomain
   mute?: boolean
   video_mute?: boolean
+  normalize?: boolean
   speed?: number
 }
 export type DocGroup = { id: string; name: string; how: string; members: string[] }
 export type DocSubtract = { reference_shot_id: string; amount: number }
 export type Doc = { shots: DocShot[]; groups: DocGroup[]; subtract_audio?: DocSubtract }
 
+export const TARGET_LUFS = -16
+export const MAX_NORM_GAIN_DB = 24
 export const shotLane = (s: DocShot): number => s.lane ?? 0
 export const shotDomain = (s: DocShot): ShotDomain => (s.domain === 'audio' ? 'audio' : 'video')
 export const mainAudioEnabled = (s: DocShot): boolean => (s.mute !== undefined ? !s.mute : s.stems.length === 0)
 export const videoEnabled = (s: DocShot): boolean => !s.video_mute
 export const stemEnabled = (s: DocShot, stem: string): boolean => s.stems.some(t => t.stem === stem && !t.mute)
+export const shotNormalize = (s: DocShot): boolean => (s.normalize !== undefined ? s.normalize : shotDomain(s) === 'video')
+export const stemNormalize = (st: DocStem | undefined): boolean => Boolean(st?.normalize)
+
+/** Estimate post-subtraction perceived loudness (LUFS) of `clean + (1 - amount) * bleed`. */
+export function postSubtractLufs(origLufs: number | undefined, cleanLufs: number | undefined, amount: number): number | undefined {
+  const a = Math.max(0, Math.min(1, amount))
+  if (a <= 0 || cleanLufs === undefined || !Number.isFinite(cleanLufs)) return origLufs
+  if (origLufs === undefined || !Number.isFinite(origLufs) || a >= 1) return cleanLufs
+  const pOrig = 10 ** (origLufs / 10)
+  const pClean = 10 ** (cleanLufs / 10)
+  const pPost = pClean + (1 - a) ** 2 * Math.max(0, pOrig - pClean)
+  return Math.round(10 * Math.log10(Math.max(1e-10, pPost)) * 100) / 100
+}
+
+/** Gain offset in dB that brings `measuredLufs` to `targetLufs`, clamped to `±MAX_NORM_GAIN_DB`. */
+export const normGainDb = (measuredLufs: number | undefined, targetLufs = TARGET_LUFS): number => {
+  if (measuredLufs === undefined || !Number.isFinite(measuredLufs)) return 0
+  return Math.max(-MAX_NORM_GAIN_DB, Math.min(MAX_NORM_GAIN_DB, targetLufs - measuredLufs))
+}
 
 /** Toggle one stem on `shot` without changing other stems' gains/states. */
 export function toggleStemOnShot(shot: DocShot, stem: string): DocStem[] {
   const existing = shot.stems.find(t => t.stem === stem)
   if (!existing) return [...shot.stems, { stem, gain_db: 0, mute: false }]
   return shot.stems.map(t => (t.stem === stem ? { ...t, mute: !t.mute } : t))
+}
+
+/** Update gain/mute/normalize of one stem on `shot` (keeping it muted if it was not yet enabled). */
+export function updateStemOnShot(shot: DocShot, stem: string, patch: Partial<Omit<DocStem, 'stem'>>): DocStem[] {
+  const existing = shot.stems.find(t => t.stem === stem)
+  if (!existing) return [...shot.stems, { stem, gain_db: 0, mute: true, ...patch }]
+  return shot.stems.map(t => (t.stem === stem ? { ...t, ...patch } : t))
 }
 
 /** One active audio source (main track or stem) to play in sync at timeline time. */
@@ -50,6 +79,7 @@ export type ActiveAudioTrack = {
   srcStart: number
   length: number
   gainDb: number
+  normalize: boolean
   speed?: number
   splitSig?: string
 }
@@ -78,6 +108,7 @@ export function activeAudioTracksOf(doc: Doc, nameOf: (sourceId: number) => stri
         srcStart: splitSig ? 0 : srcStart,
         length,
         gainDb: s.gain_db,
+        normalize: shotNormalize(s),
         ...(splitSig ? { splitSig } : s.speed && s.speed !== 1 ? { speed: s.speed } : {}),
       })
     }
@@ -94,6 +125,7 @@ export function activeAudioTracksOf(doc: Doc, nameOf: (sourceId: number) => stri
           srcStart: splitSig ? 0 : srcStart,
           length,
           gainDb: st.gain_db,
+          normalize: stemNormalize(st),
           ...(splitSig ? { splitSig } : s.speed && s.speed !== 1 ? { speed: s.speed } : {}),
         })
       }

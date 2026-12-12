@@ -329,6 +329,7 @@ def edit(db: Session, project: Project, base: int | None, change: dict[str, Any]
                 stems=change.get("stems"),
                 mute=change.get("mute"),
                 video_mute=change.get("video_mute"),
+                normalize=change.get("normalize"),
             )
         label = "Changed a shot's track settings" if change.get("video_mute") is not None else "Changed a shot's sound"
     return save(db, project, base, new, label=label, author=author)

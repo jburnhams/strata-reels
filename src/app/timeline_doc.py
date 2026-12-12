@@ -373,15 +373,19 @@ def set_audio(
     stems: list[dict[str, Any]] | None = None,
     mute: bool | None = None,
     video_mute: bool | None = None,
+    normalize: bool | None = None,
 ) -> dict[str, Any]:
-    """A shot's sound and visibility: its gain, main-audio `mute`, `video_mute`, and the stems it plays (each
-    `{stem, gain_db, mute}`). ValueError for a stem name that is not speech, music, sfx, residual or a `speaker:` voice."""
+    """A shot's sound and visibility: its gain, main-audio `mute`, `video_mute`, `normalize`, and the stems it plays
+    (each `{stem, gain_db, mute, normalize?}`). ValueError for a stem name that is not speech, music, sfx, residual or
+    a `speaker:` voice."""
     out = copy.deepcopy(doc)
     s = by_id(out, shot)
     if gain_db is not None:
         s["gain_db"] = _gain(gain_db)
     if mute is not None:
         s["mute"] = bool(mute)
+    if normalize is not None:
+        s["normalize"] = bool(normalize)
     if video_mute is not None:
         if video_mute:
             s["video_mute"] = True
@@ -392,10 +396,27 @@ def set_audio(
             if st["stem"] not in STEMS and not str(st["stem"]).startswith("speaker:"):
                 raise ValueError(f"{st['stem']} is not a stem: use {', '.join(STEMS)} or speaker:<voice>")
         s["stems"] = [
-            {"stem": st["stem"], "gain_db": _gain(st.get("gain_db", 0.0)), "mute": bool(st.get("mute", False))}
+            {
+                "stem": st["stem"],
+                "gain_db": _gain(st.get("gain_db", 0.0)),
+                "mute": bool(st.get("mute", False)),
+                **({"normalize": True} if st.get("normalize") else {}),
+            }
             for st in stems
         ]
     return out
+
+
+def shot_normalize(shot: dict[str, Any]) -> bool:
+    """Whether `shot`'s main audio is normalized relative to perceived loudness (defaults True for video, False for audio)."""
+    if "normalize" in shot:
+        return bool(shot["normalize"])
+    return shot_domain(shot) == "video"
+
+
+def stem_normalize(st: dict[str, Any]) -> bool:
+    """Whether an individual stem entry is normalized relative to perceived loudness (defaults False)."""
+    return bool(st.get("normalize", False))
 
 
 def main_audio_enabled(shot: dict[str, Any]) -> bool:

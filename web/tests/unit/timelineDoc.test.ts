@@ -6,17 +6,22 @@ import {
   itemsOf,
   lanesOf,
   mainAudioEnabled,
+  normGainDb,
   parseShotLane,
+  postSubtractLufs,
   readDoc,
   seconds,
   shotDomain,
   shotLane,
   shotLaneId,
+  shotNormalize,
   shotOfItem,
   stemEnabled,
   stemLabel,
+  stemNormalize,
   text,
   toggleStemOnShot,
+  updateStemOnShot,
   validateShotChange,
   videoEnabled,
   visibleVideoAt,
@@ -187,5 +192,37 @@ describe('timeline document', () => {
     expect(subTracks.find(t => t.id === 'v_late:main')).toMatchObject({ srcStart: 5, speed: 0.998 })
     expect(subTracks.find(t => t.id === 'v_late:speech')).toMatchObject({ srcStart: 5, speed: 0.998 })
     expect(subTracks.find(t => t.id === 'v_late:main')?.splitSig).toBeUndefined()
+
+    // Normalization defaults (video=true, audio=false, stem=false), normGainDb clamping, and updateStemOnShot
+    expect(shotNormalize(v0)).toBe(true)
+    expect(shotNormalize({ ...v0, normalize: false })).toBe(false)
+    expect(shotNormalize(a0)).toBe(false)
+    expect(shotNormalize({ ...a0, normalize: true })).toBe(true)
+    expect(stemNormalize(undefined)).toBe(false)
+    expect(stemNormalize({ stem: 'speech', gain_db: 0, mute: false, normalize: true })).toBe(true)
+    expect(normGainDb(undefined)).toBe(0)
+    expect(normGainDb(Number.NaN)).toBe(0)
+    expect(normGainDb(-22)).toBe(6)
+    expect(normGainDb(-60)).toBe(24)
+    expect(normGainDb(20)).toBe(-24)
+    expect(postSubtractLufs(-20, -26, 0)).toBe(-20)
+    expect(postSubtractLufs(-20, -26, 1)).toBe(-26)
+    expect(postSubtractLufs(-20, -26, 0.5)).toBeGreaterThan(-26)
+    expect(postSubtractLufs(-20, -26, 0.5)).toBeLessThan(-20)
+    expect(postSubtractLufs(-20, undefined, 0.5)).toBe(-20)
+    expect(postSubtractLufs(undefined, -26, 0.5)).toBe(-26)
+    const added = updateStemOnShot({ ...v0, stems: [{ stem: 'music', gain_db: -2, mute: false }] }, 'speech', {
+      gain_db: 3,
+      normalize: true,
+    })
+    expect(added).toEqual([
+      { stem: 'music', gain_db: -2, mute: false },
+      { stem: 'speech', gain_db: 3, mute: true, normalize: true },
+    ])
+    const updated = updateStemOnShot({ ...v0, stems: added }, 'speech', { gain_db: -4 })
+    expect(updated).toEqual([
+      { stem: 'music', gain_db: -2, mute: false },
+      { stem: 'speech', gain_db: -4, mute: true, normalize: true },
+    ])
   })
 })

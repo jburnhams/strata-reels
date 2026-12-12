@@ -6018,6 +6018,17 @@
       "title": "Name",
       "type": "string"
      },
+     "normalize": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Normalize"
+     },
      "op": {
       "enum": [
        "group",
@@ -6158,6 +6169,37 @@
      "op"
     ],
     "title": "TimelineEditIn",
+    "type": "object"
+   },
+   "TimelineLevelsOut": {
+    "description": "Per-track perceived loudness (integrated LUFS) for every audio track and stem on the timeline.",
+    "properties": {
+     "clean_levels": {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "title": "Clean Levels",
+      "type": "object"
+     },
+     "levels": {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "title": "Levels",
+      "type": "object"
+     },
+     "target_lufs": {
+      "default": -16.0,
+      "title": "Target Lufs",
+      "type": "number"
+     }
+    },
+    "required": [
+     "target_lufs",
+     "levels",
+     "clean_levels"
+    ],
+    "title": "TimelineLevelsOut",
     "type": "object"
    },
    "TimelineOut": {
@@ -8725,6 +8767,46 @@
      }
     },
     "summary": "Post Timeline Edit"
+   }
+  },
+  "/api/projects/{project_id}/timeline/levels": {
+   "get": {
+    "description": "Per-track perceived loudness (integrated LUFS) for every audio track and stem on the timeline.",
+    "operationId": "get_timeline_levels_api_projects__project_id__timeline_levels_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TimelineLevelsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Timeline Levels"
    }
   },
   "/api/projects/{project_id}/timeline/render": {

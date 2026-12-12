@@ -37,6 +37,7 @@ describe('Timeline tab', () => {
     await user.click((await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ }))[0]!)
     await user.click(screen.getByRole('button', { name: 'Ungroup' }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.groups).toEqual([]))
+    await screen.findByText('Ungrouped')
     await user.click(await screen.findByRole('button', { name: /Go back to: Added scene 1/ }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.label).toBe('Went back to: Added scene 1'))
     expect(mock.timelines[1]?.at(-1)?.doc.groups).toHaveLength(1)
@@ -516,6 +517,44 @@ describe('Timeline tab', () => {
 
     fireEvent.change(volSlider, { target: { value: '3' } })
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[2]?.gain_db).toBe(3))
-    expect(screen.getByText('+3 dB')).toBeInTheDocument()
+    expect(screen.getAllByText('+3 dB').length).toBeGreaterThan(0)
   })
+
+  it('provides per-video, per-stem, and per-audio-track volume sliders and Normalise checkboxes with video-only default', async () => {
+    const { fireEvent } = await import('@testing-library/react')
+    setupMultiCam()
+    const { user } = openApp('/projects/1?tab=timeline')
+
+    // By default, video-level Main audio Normalise is checked, while stem and standalone audio Normalise are unchecked
+    const v1Norm = await screen.findByRole('checkbox', { name: `Normalise main audio on Video 1 · ${TAPE}` })
+    const a1Norm = screen.getByRole('checkbox', { name: 'Normalise Audio · jingle.mp3' })
+    const speechNorm = await screen.findByRole('checkbox', { name: `Normalise Speech on Video 1 · ${TAPE}` })
+    expect(v1Norm).toBeChecked()
+    expect(a1Norm).not.toBeChecked()
+    expect(speechNorm).not.toBeChecked()
+
+    // Adjust per-video main audio volume (two rapid drags to cover stale-generation guard) & toggle its Normalise checkbox
+    const v1Vol = screen.getByRole('slider', { name: `Main audio volume on Video 1 · ${TAPE}` })
+    fireEvent.change(v1Vol, { target: { value: '-2' } })
+    fireEvent.change(v1Vol, { target: { value: '-4' } })
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.gain_db).toBe(-4))
+    await user.click(v1Norm)
+    await waitFor(() => expect((mock.timelines[1]?.at(-1)?.doc.shots[0] as Record<string, unknown>)?.normalize).toBe(false))
+
+    // Adjust per-stem volume & toggle its Normalise checkbox
+    fireEvent.change(screen.getByRole('slider', { name: `Speech volume on Video 1 · ${TAPE}` }), { target: { value: '6' } })
+    await waitFor(() =>
+      expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toContainEqual(expect.objectContaining({ stem: 'speech', gain_db: 6 })),
+    )
+    await user.click(speechNorm)
+    await waitFor(() =>
+      expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toContainEqual(expect.objectContaining({ stem: 'speech', normalize: true })),
+    )
+
+    // Adjust standalone audio lane volume & toggle its Normalise checkbox
+    fireEvent.change(screen.getByRole('slider', { name: 'Volume on Audio · jingle.mp3' }), { target: { value: '-6' } })
+    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[2]?.gain_db).toBe(-6))
+    await user.click(a1Norm)
+    await waitFor(() => expect((mock.timelines[1]?.at(-1)?.doc.shots[2] as Record<string, unknown>)?.normalize).toBe(true))
+  }, 15_000)
 })

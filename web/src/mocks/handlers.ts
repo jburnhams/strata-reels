@@ -234,6 +234,7 @@ export const paths = {
   timelineAlign: '/api/projects/:id/timeline/align',
   timelineEdit: '/api/projects/:id/timeline/edit',
   timelineSubtracted: '/api/projects/:id/timeline/subtracted/:shotId',
+  timelineLevels: '/api/projects/:id/timeline/levels',
   timelineSteps: '/api/projects/:id/timeline/revisions',
   timelineRender: '/api/projects/:id/timeline/render',
   timelineRenders: '/api/projects/:id/timeline/renders',
@@ -800,6 +801,27 @@ export const handlers = [
     at(paths.timelineSubtracted),
     () => new HttpResponse(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), { headers: { 'Content-Type': 'audio/flac' } }),
   ),
+  http.get(at(paths.timelineLevels), ({ params }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const steps = mock.timelines[p.id] ?? []
+    const head = steps.at(-1)
+    const levels: Record<string, number> = {}
+    const clean_levels: Record<string, number> = {}
+    for (const s of head?.doc.shots ?? []) {
+      levels[`${s.id}:main`] = s.domain === 'audio' ? -14.0 : -22.0
+      if (head?.doc.subtract_audio && s.id !== head.doc.subtract_audio.reference_shot_id) {
+        clean_levels[`${s.id}:main`] = -25.0
+      }
+      for (const st of s.stems ?? []) {
+        levels[`${s.id}:${st.stem}`] = -24.0
+        if (head?.doc.subtract_audio && s.id !== head.doc.subtract_audio.reference_shot_id) {
+          clean_levels[`${s.id}:${st.stem}`] = -27.0
+        }
+      }
+    }
+    return HttpResponse.json({ target_lufs: -16.0, levels, clean_levels })
+  }),
   // src/app/people.py project_people: each member tape's named people, added up by identity; a tape whose faces are not
   // stored yet (its people say they are waiting) is listed, not counted.
   // src/app/songs.py project_songs: each tape's songs, merged by title and artist; the tapes never asked, or with no music

@@ -7,15 +7,57 @@ import {
   activeAudioTracksOf,
   type Doc,
   type DocShot,
+  normGainDb,
+  postSubtractLufs,
   seconds,
   shotDomain,
   shotLane,
+  TARGET_LUFS,
   videoEnabled,
   visibleVideoAt,
 } from './timelineDoc'
 
-/** Convert decibels to an HTMLMediaElement volume in `[0, 1]`. */
-export const gainToVolume = (db: number): number => Math.min(1, Math.max(0, 10 ** (db / 20)))
+/** Convert decibels to a linear gain factor (supports boosts > 1.0 via Web Audio GainNode). */
+export const dbToLinear = (db: number): number => 10 ** (db / 20)
+
+/** Convert decibels to an HTMLMediaElement volume in `[0, 1]` (fallback when Web Audio is unavailable). */
+export const gainToVolume = (db: number): number => Math.min(1, Math.max(0, dbToLinear(db)))
+
+type AudioTrackRefs = { single?: HTMLAudioElement; clean?: HTMLAudioElement; bleed?: HTMLAudioElement }
+
+/** Route an HTMLAudioElement through a shared Web Audio `GainNode` so boosts above 0 dB work in real time. */
+export function applyLinearGain(
+  el: HTMLMediaElement | null | undefined,
+  linearGain: number,
+  ctxRef: React.MutableRefObject<AudioContext | null>,
+  nodes: WeakMap<HTMLMediaElement, GainNode>,
+): void {
+  if (!el) return
+  const safe = Math.max(0, linearGain)
+  const existing = nodes.get(el)
+  if (existing) {
+    existing.gain.value = safe
+    return
+  }
+  const AudioCtx = typeof AudioContext !== 'undefined' ? AudioContext : undefined
+  if (AudioCtx) {
+    try {
+      const ctx = ctxRef.current ?? new AudioCtx()
+      ctxRef.current = ctx
+      const src = ctx.createMediaElementSource(el)
+      const gain = ctx.createGain()
+      gain.gain.value = safe
+      src.connect(gain)
+      gain.connect(ctx.destination)
+      el.volume = 1
+      nodes.set(el, gain)
+      return
+    } catch {
+      // Fallback to native element volume if Web Audio cannot attach (e.g. jsdom or cross-origin restriction).
+    }
+  }
+  el.volume = Math.min(1, safe)
+}
 
 /** URL of one audio track or stem for synchronized `<audio>` playback. */
 export const trackAudioUrl = (t: ActiveAudioTrack, projectId?: number, part?: 'clean' | 'bleed'): string => {
@@ -28,12 +70,13 @@ export const trackAudioUrl = (t: ActiveAudioTrack, projectId?: number, part?: 'c
   return api.url(`/api/sources/${t.sourceId}/audio`)
 }
 
-/** Sync a single HTMLMediaElement to `targetTime`, `shouldPlay`, `volume`, and `rate` without thrashing seeks within 0.15 s. */
+/** Sync a single HTMLMediaElement to `targetTime`, `shouldPlay`, `volume`, and `rate` without thrashing seeks within 0.15 s during playback. */
 export function syncElement(el: HTMLMediaElement | null | undefined, targetTime: number, shouldPlay: boolean, volume?: number, rate = 1) {
   if (!el) return
   if (volume !== undefined) el.volume = volume
   if (el.playbackRate !== rate) el.playbackRate = rate
-  if (Math.abs(el.currentTime - targetTime) > 0.15) {
+  const threshold = shouldPlay ? 0.15 : 0.001
+  if (Math.abs(el.currentTime - targetTime) > threshold) {
     el.currentTime = Math.max(0, targetTime)
   }
   if (shouldPlay) {
@@ -58,6 +101,10 @@ export function TimelinePreview({
   projectId,
   subtractAmount,
   gainOverrides,
+  normalizeOverrides,
+  trackLevels,
+  cleanLevels,
+  targetLufs = TARGET_LUFS,
 }: {
   doc: Doc
   duration: number
@@ -70,13 +117,30 @@ export function TimelinePreview({
   projectId?: number
   subtractAmount?: number
   gainOverrides?: Record<string, number>
+  normalizeOverrides?: Record<string, boolean>
+  trackLevels?: Record<string, number>
+  cleanLevels?: Record<string, number>
+  targetLufs?: number
 }) {
   const [playing, setPlaying] = useState(false)
   const posRef = useRef(position)
   posRef.current = position
   const videoRef = useRef<HTMLVideoElement | null>(null)
-  const audioRefs = useRef(new Map<string, HTMLAudioElement>())
+  const audioRefs = useRef(new Map<string, AudioTrackRefs>())
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const gainNodesRef = useRef(new WeakMap<HTMLMediaElement, GainNode>())
   const subAmt = subtractAmount ?? doc.subtract_audio?.amount ?? 0
+
+  const setTrackRef = (trackId: string, slot: keyof AudioTrackRefs, el: HTMLAudioElement | null) => {
+    const rec = audioRefs.current.get(trackId) ?? {}
+    if (el) {
+      rec[slot] = el
+      audioRefs.current.set(trackId, rec)
+    } else {
+      delete rec[slot]
+      if (!rec.single && !rec.clean && !rec.bleed) audioRefs.current.delete(trackId)
+    }
+  }
 
   const videoLanes = useMemo(() => {
     const byLane = new Map<number, DocShot>()
@@ -92,6 +156,9 @@ export function TimelinePreview({
 
   const syncAll = useCallback(
     (t: number, isPlaying: boolean) => {
+      if (isPlaying && audioCtxRef.current?.state === 'suspended') {
+        void audioCtxRef.current.resume()
+      }
       const vid = visibleVideoAt(doc, t, activeVideoLane)
       if (vid) {
         const rate = vid.speed ?? 1
@@ -104,23 +171,30 @@ export function TimelinePreview({
         const inRange = t >= tr.at && t < tr.at + tr.length
         const rate = tr.speed ?? 1
         const localT = tr.srcStart + (t - tr.at) * rate
-        const gainDb = tr.kind === 'main' && gainOverrides?.[tr.shotId] !== undefined ? gainOverrides[tr.shotId]! : tr.gainDb
-        const vol = gainToVolume(gainDb)
+        const userGainDb = gainOverrides?.[tr.id] ?? tr.gainDb
+        const isNorm = normalizeOverrides?.[tr.id] ?? tr.normalize
+        const postLufs = postSubtractLufs(trackLevels?.[tr.id], tr.splitSig ? cleanLevels?.[tr.id] : undefined, subAmt)
+        const effGainDb = userGainDb + (isNorm ? normGainDb(postLufs, targetLufs) : 0)
+        const linear = dbToLinear(effGainDb)
+        const rec = audioRefs.current.get(tr.id)
         if (tr.splitSig && projectId !== undefined) {
-          const cleanEl = audioRefs.current.get(`${tr.id}:clean`)
-          const bleedEl = audioRefs.current.get(`${tr.id}:bleed`)
-          syncElement(cleanEl, inRange ? localT : tr.srcStart, isPlaying && inRange, vol, 1)
-          syncElement(bleedEl, inRange ? localT : tr.srcStart, isPlaying && inRange, vol * Math.max(0, 1 - subAmt), 1)
+          const cleanEl = rec?.clean
+          const bleedEl = rec?.bleed
+          applyLinearGain(cleanEl, linear, audioCtxRef, gainNodesRef.current)
+          applyLinearGain(bleedEl, linear * Math.max(0, 1 - subAmt), audioCtxRef, gainNodesRef.current)
+          syncElement(cleanEl, inRange ? localT : tr.srcStart, isPlaying && inRange, undefined, 1)
+          syncElement(bleedEl, inRange ? localT : tr.srcStart, isPlaying && inRange, undefined, 1)
           if (cleanEl && bleedEl && isPlaying && inRange && Math.abs(bleedEl.currentTime - cleanEl.currentTime) > 0.02) {
             bleedEl.currentTime = cleanEl.currentTime
           }
         } else {
-          const el = audioRefs.current.get(tr.id)
-          syncElement(el, inRange ? localT : tr.srcStart, isPlaying && inRange, vol, rate)
+          const el = rec?.single
+          applyLinearGain(el, linear, audioCtxRef, gainNodesRef.current)
+          syncElement(el, inRange ? localT : tr.srcStart, isPlaying && inRange, undefined, rate)
         }
       }
     },
-    [doc, activeVideoLane, audioTracks, projectId, subAmt, gainOverrides],
+    [doc, activeVideoLane, audioTracks, projectId, subAmt, gainOverrides, normalizeOverrides, trackLevels, cleanLevels, targetLufs],
   )
 
   useEffect(() => {
@@ -242,31 +316,22 @@ export function TimelinePreview({
       <div className="hidden" aria-hidden="true">
         {audioTracks.flatMap(tr =>
           tr.splitSig && projectId !== undefined
-            ? (['clean', 'bleed'] as const).map(part => {
-                const refKey = `${tr.id}:${part}`
-                return (
-                  <audio
-                    key={`${refKey}:${tr.splitSig}`}
-                    src={trackAudioUrl(tr, projectId, part)}
-                    preload="auto"
-                    ref={el => {
-                      if (el) audioRefs.current.set(refKey, el)
-                      else audioRefs.current.delete(refKey)
-                    }}
-                  >
-                    <track kind="captions" />
-                  </audio>
-                )
-              })
+            ? (['clean', 'bleed'] as const).map(part => (
+                <audio
+                  key={`split:${tr.id}:${part}:${tr.splitSig}`}
+                  src={trackAudioUrl(tr, projectId, part)}
+                  preload="auto"
+                  ref={el => setTrackRef(tr.id, part, el)}
+                >
+                  <track kind="captions" />
+                </audio>
+              ))
             : [
                 <audio
-                  key={tr.id}
+                  key={`single:${tr.id}`}
                   src={trackAudioUrl(tr, projectId)}
                   preload="auto"
-                  ref={el => {
-                    if (el) audioRefs.current.set(tr.id, el)
-                    else audioRefs.current.delete(tr.id)
-                  }}
+                  ref={el => setTrackRef(tr.id, 'single', el)}
                 >
                   <track kind="captions" />
                 </audio>,
