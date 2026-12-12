@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { HttpResponse, http } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
-import { isEditableTarget, TapeRatings } from '../../src/screens/TapeRatings'
+import { TapeRatings } from '../../src/screens/TapeRatings'
 import { mock, server } from '../utils/server'
 
 function renderRatings(props?: Partial<React.ComponentProps<typeof TapeRatings>>) {
@@ -28,17 +28,6 @@ function renderRatings(props?: Partial<React.ComponentProps<typeof TapeRatings>>
 }
 
 describe('TapeRatings', () => {
-  it('detects editable targets for keyboard shortcut guarding', () => {
-    expect(isEditableTarget(null)).toBe(false)
-    expect(isEditableTarget(document.createElement('div'))).toBe(false)
-    expect(isEditableTarget(document.createElement('input'))).toBe(true)
-    expect(isEditableTarget(document.createElement('textarea'))).toBe(true)
-    expect(isEditableTarget(document.createElement('select'))).toBe(true)
-    const editable = document.createElement('div')
-    Object.defineProperty(editable, 'isContentEditable', { value: true })
-    expect(isEditableTarget(editable)).toBe(true)
-  })
-
   it('records ratings via buttons and 1-5 keys, edits selected dot, deletes via X and Delete/Backspace, and seeks on graph click', async () => {
     const { onSeek } = renderRatings()
 

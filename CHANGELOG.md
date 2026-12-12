@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-12
 
+**Migrate stills, loudness, moment ratings, and download button onto shared libraries (branch `migrate-shared-stills-loudness-ratings`).** Jonathan: move reusable Python and React code into `strata-python` (`>=0.7.16`) and `strata-react` (`^2.6.0`) and migrate `strata-reels` onto them.
+- `pyproject.toml`, `src/app/stills.py`, `src/app/loudness.py`: delegate still frame-step/PNG rendering to `strata_python.render.frame_step` / `render_still`, and loudness normalization/post-subtraction math to `strata_python.loudness`.
+- `web/package.json`, `web/src/components/ExportStillButton.tsx`, `web/src/screens/TapeRatings.tsx`, `TapeScreen.tsx`, `ReelScreen.tsx`, `TimelinePanel.tsx`: migrate onto `strata-react`'s `<MomentRatingTrack>`, `cutsOf`, `<DownloadActionButton>`, and `currentTimeOf`; remove duplicated local `ratingCurve.ts`.
+
 **Per-source 1–5 moment ratings and cut-aware rating graph (branch `source-moment-ratings`).** Jonathan: add `1`–`5` rating buttons (and `1`–`5` keyboard shortcuts) under the source video player to record ratings (`1 = worst`, `5 = best`) at the playhead, with a line graph under the player that interpolates between nearest points within each cut without bleeding across cuts, and clickable dots to re-rate (`1`–`5`) or delete (`×` / `Delete` / `Backspace`).
 - `src/app/ratings.py` **new**, `src/app/server/app.py`: added `GET/POST /api/sources/{id}/ratings` and `PATCH/DELETE /api/sources/{id}/ratings/{rating_id}` backed by append-only `overrides` (`target_kind="tape"`, `kind="rating"`); regenerated `web/openapi.json` and `web/src/api.generated.ts`; added `tests/unit/test_ratings.py`.
 - `web/src/screens/ratingCurve.ts` **new**, `web/src/screens/TapeRatings.tsx` **new**, `web/src/screens/TapeScreen.tsx`: added the `1`–`5` rating controls, keyboard shortcuts, and cut-aware SVG line graph under the source video player; added `web/tests/unit/ratingCurve.test.ts` and `web/tests/integration/TapeRatings.test.tsx`.

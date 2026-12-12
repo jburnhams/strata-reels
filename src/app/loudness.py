@@ -19,13 +19,14 @@ from typing import Any, Literal
 
 from pydantic import Field
 from sqlalchemy.orm import Session
+from strata_python import loudness as sp_loudness
 from strata_python import media, mediatime
 from strata_python.contracts import ApiModel
 
 from app import results, settings, stems
 from app.models import Source
 
-TARGET_LUFS = -16.0
+TARGET_LUFS = sp_loudness.DEFAULT_TARGET_LUFS
 MAX_NORM_GAIN_DB = 24.0
 MEASURE_TIMEOUT_S = 60.0
 _INTEGRATED_RE = re.compile(r"\bI:\s*(-?\d+(?:\.\d+)?)\s*LUFS\b")
@@ -40,28 +41,17 @@ class TimelineLevelsOut(ApiModel):
     clean_levels: dict[str, float] = Field(default_factory=dict)
 
 
-def post_subtract_lufs(orig_lufs: float | None, clean_lufs: float | None, amount: float) -> float | None:
-    """Estimate post-subtraction integrated loudness (LUFS) of `clean + (1 - amount) * bleed`.
-
-    Exact at `amount = 0` (`orig_lufs`) and `amount = 1` (`clean_lufs`), interpolating bleed power by `(1 - amount)^2`.
-    """
-    a = max(0.0, min(1.0, float(amount)))
-    if a <= 0.0 or clean_lufs is None or not math.isfinite(clean_lufs):
-        return orig_lufs
-    if orig_lufs is None or not math.isfinite(orig_lufs) or a >= 1.0:
-        return clean_lufs
-    p_orig = 10.0 ** (orig_lufs / 10.0)
-    p_clean = 10.0 ** (clean_lufs / 10.0)
-    p_post = p_clean + ((1.0 - a) ** 2) * max(0.0, p_orig - p_clean)
-    return round(10.0 * math.log10(max(1e-10, p_post)), 2)
+post_subtract_lufs = sp_loudness.post_subtract_lufs
 
 
 def norm_gain_db(measured_lufs: float | None, *, target_lufs: float = TARGET_LUFS) -> float:
     """Gain offset in dB that brings `measured_lufs` to `target_lufs`, clamped to `±MAX_NORM_GAIN_DB`."""
-    if measured_lufs is None or not math.isfinite(measured_lufs):
-        return 0.0
-    delta = target_lufs - measured_lufs
-    return round(max(-MAX_NORM_GAIN_DB, min(MAX_NORM_GAIN_DB, delta)), 2)
+    return sp_loudness.normalize_gain_db(
+        measured_lufs,
+        target_lufs,
+        max_boost_db=MAX_NORM_GAIN_DB,
+        min_cut_db=-MAX_NORM_GAIN_DB,
+    )
 
 
 def _measure_with_status(

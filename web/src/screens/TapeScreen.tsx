@@ -76,6 +76,8 @@ import {
   Button,
   ButtonLink,
   cn,
+  currentTimeOf,
+  cutsOf,
   DataView,
   Disclosure,
   EmptyState,
@@ -125,8 +127,7 @@ import {
   type Transcript,
   type WorkflowRun,
 } from '../api'
-import { currentTimeOf, ExportStillButton } from '../components/ExportStillButton'
-import { cutsOf } from './ratingCurve'
+import { ExportStillButton } from '../components/ExportStillButton'
 import { framesPerSecond } from './SourcesScreen'
 import { TapePeople } from './TapePeople'
 import { TapeRatings } from './TapeRatings'
