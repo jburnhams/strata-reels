@@ -117,6 +117,24 @@ describe('timeline document', () => {
     expect(validateShotChange(audioShot, { start: 2, length: 4, lane: 'audio:1' })).toBeNull()
     expect(validateShotChange(audioShot, { start: 2, length: 4, lane: 'video' })).toMatch(/audio lane/)
     expect(editOfChange(shot, { start: 3, length: 4, lane: 'video:1' })).toEqual({ op: 'move', shots: ['s1'], at: '3', lane: 1 })
+    // Snapping to another shot's fractional start or end preserves exact mediatime text without rounding overlap
+    const fracShot = { ...shot, id: 'sf', at: '30', start: '0', end: '911267/25000' }
+    const decShot = { ...shot, id: 'sd', at: '1.25', start: '0', end: '2.75' }
+    expect(editOfChange(v2, { start: 30, length: 4, lane: 'video:1' }, [v2, fracShot])).toEqual({
+      op: 'move',
+      shots: ['s2'],
+      at: '30',
+    })
+    expect(editOfChange(v2, { start: 30 + 911267 / 25000, length: 4, lane: 'video:1' }, [v2, fracShot])).toEqual({
+      op: 'move',
+      shots: ['s2'],
+      at: '1661267/25000',
+    })
+    expect(editOfChange(v2, { start: 4, length: 4, lane: 'video:1' }, [v2, decShot])).toEqual({
+      op: 'move',
+      shots: ['s2'],
+      at: '4',
+    })
   })
 
   it('tracks video/audio/stem enable flags, toggles stems, collects active audio tracks, and picks visible video', () => {

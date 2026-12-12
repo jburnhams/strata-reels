@@ -174,6 +174,47 @@ def test_files_are_served_by_their_names_in_a_result_and_nothing_else(
     assert client.get(f"/api/sources/{sid}/keyframes/000049.jpg").status_code == 404  # no keyframes made yet
 
 
+def test_proxy_falls_back_to_browser_playable_mp4_until_proxy_is_ready(client: TestClient, engine, tmp_path):
+    mp4_probe = {
+        "format": {"duration": "7.0", "format_name": "mov,mp4,m4a,3gp,3g2,mj2"},
+        "streams": [
+            {
+                "index": 0,
+                "codec_type": "video",
+                "codec_name": "h264",
+                "width": 1920,
+                "height": 1080,
+                "r_frame_rate": "24/1",
+            },
+            {"index": 1, "codec_type": "audio", "codec_name": "aac", "sample_rate": "48000", "channels": 2},
+        ],
+    }
+    raw = tmp_path / "clip.mp4"
+    raw.write_bytes(b"raw-mp4-bytes")
+    with Session(engine, expire_on_commit=False) as s:
+        src, _ = sources.add(s, str(raw), probe=answer(mp4_probe))
+        src.sha256 = "cd" * 32
+        s.commit()
+        sid = src.id
+    # Before the proxy step runs, an H.264 MP4 streams directly on both /proxy and /audio.
+    got_proxy = client.get(f"/api/sources/{sid}/proxy")
+    assert (got_proxy.status_code, got_proxy.content) == (200, b"raw-mp4-bytes")
+    got_audio = client.get(f"/api/sources/{sid}/audio")
+    assert (got_audio.status_code, got_audio.content) == (200, b"raw-mp4-bytes")
+    # Once the proxy exists, it takes precedence over the raw file.
+    analysed(engine, sid, assets=("proxy",), steps=())
+    assert client.get(f"/api/sources/{sid}/proxy").content == b"mp4"
+    # If the raw file is missing and there is no proxy, 404 is returned.
+    raw2 = tmp_path / "gone.mp4"
+    raw2.write_bytes(b"gone")
+    with Session(engine, expire_on_commit=False) as s:
+        src2, _ = sources.add(s, str(raw2), probe=answer(mp4_probe))
+        s.commit()
+        sid2 = src2.id
+    raw2.unlink()
+    assert client.get(f"/api/sources/{sid2}/proxy").status_code == 404
+
+
 def test_the_shared_jobs_routes_list_the_queue(client: TestClient, engine, tmp_path):
     sid = added(engine, tmp_path, hashed=False)
     with Session(engine) as s:

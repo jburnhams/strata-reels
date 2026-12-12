@@ -21,7 +21,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 from sqlalchemy.orm import Session
-from strata_python import mediatime
+from strata_python import media, mediatime
 from strata_python.contracts import ApiModel
 
 from app import chapters, dates, derived, describe, people, results, scenes, shots, speech
@@ -477,16 +477,27 @@ def peaks_of(db: Session, source: Source, buckets: int = PEAK_BUCKETS) -> Peaks:
     return Peaks(seconds=len(p["min"]) / p["per_second"], min=lo, max=hi)
 
 
+def _browser_playable_mp4(source: Source) -> bool:
+    """True when the raw source is an existing H.264 MP4 that browsers can play directly before the proxy step runs."""
+    if not os.path.isfile(source.path):
+        return False
+    probe = media.Probe.from_json(source.path, source.probe)
+    parts = {p.strip().lower() for p in (probe.format or "").split(",")}
+    return "mp4" in parts and probe.video is not None and probe.video.codec.lower() in {"h264", "avc1"}
+
+
 def file_of(
     db: Session, source: Source, what: Literal["proxy", "thumbnails", "keyframes"], name: str | None = None
 ) -> str:
-    """The path of a file the browser shows: the proxy, or a thumbnail or keyframe named in its result's payload.
-    KeyError for anything else."""
+    """The path of a file the browser shows: the proxy (falling back to the source itself when it is already a
+    browser-playable H.264 MP4), or a thumbnail or keyframe named in its result's payload. KeyError for anything else."""
     if what == "proxy":
         found = _asset(db, source, "proxy")
-        if found is None:
-            raise KeyError(f"{source.name} has no browser copy yet: the proxy step makes it")
-        return derived.path_of(found)
+        if found is not None:
+            return derived.path_of(found)
+        if _browser_playable_mp4(source):
+            return source.path
+        raise KeyError(f"{source.name} has no browser copy yet: the proxy step makes it")
     r = _asset(db, source, "thumbnails") if what == "thumbnails" else _keyframes(db, source, shots.current(db, source))
     listed = (
         [] if r is None else [str(x["name"]) for x in r.payload["thumbnails" if what == "thumbnails" else "frames"]]

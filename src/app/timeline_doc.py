@@ -199,8 +199,11 @@ def add(
         raise ValueError(f"a shot's domain is video or audio, not {domain!r}")
     out = copy.deepcopy(doc)
     if at is None:
-        same_lane = [s for s in out["shots"] if shot_domain(s) == domain and shot_lane(s) == lane]
-        cursor = max((_t(s["at"]) + _t(s["end"]) - _t(s["start"]) for s in same_lane), default=Fraction(0))
+        if domain == "video":
+            cursor = duration(out)
+        else:
+            same_lane = [s for s in out["shots"] if shot_domain(s) == domain and shot_lane(s) == lane]
+            cursor = max((_t(s["at"]) + _t(s["end"]) - _t(s["start"]) for s in same_lane), default=Fraction(0))
     else:
         cursor = _t(at)
     made: list[str] = []

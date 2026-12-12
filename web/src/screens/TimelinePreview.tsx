@@ -73,11 +73,11 @@ export const trackAudioUrl = (t: ActiveAudioTrack, projectId?: number, part?: 'c
 
 /** Sync a single HTMLMediaElement to `targetTime`, `shouldPlay`, `volume`, and `rate` without thrashing seeks within 0.15 s during playback. */
 export function syncElement(el: HTMLMediaElement | null | undefined, targetTime: number, shouldPlay: boolean, volume?: number, rate = 1) {
-  if (!el) return
+  if (!el || el.error) return
   if (volume !== undefined) el.volume = volume
   if (el.playbackRate !== rate) el.playbackRate = rate
   const threshold = shouldPlay ? 0.15 : 0.001
-  if (Math.abs(el.currentTime - targetTime) > threshold) {
+  if (!(shouldPlay && el.seeking) && Math.abs(el.currentTime - targetTime) > threshold) {
     el.currentTime = Math.max(0, targetTime)
   }
   if (shouldPlay) {
@@ -130,6 +130,9 @@ export function TimelinePreview({
   visionMix?: VisionMixPlan
 }) {
   const [playing, setPlaying] = useState(false)
+  const [videoError, setVideoError] = useState(false)
+  const playingRef = useRef(playing)
+  playingRef.current = playing
   const posRef = useRef(position)
   posRef.current = position
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -231,6 +234,10 @@ export function TimelinePreview({
   )
 
   useEffect(() => {
+    setVideoError(false)
+  }, [activeSrc])
+
+  useEffect(() => {
     syncAll(position, playing)
   }, [position, playing, syncAll, activeSrc, visionSeg])
 
@@ -258,6 +265,7 @@ export function TimelinePreview({
     return () => cancelAnimationFrame(raf)
   }, [playing, duration, onPositionChange, syncAll])
 
+  const syncNow = () => syncAll(posRef.current, playingRef.current)
   const safeDuration = Math.max(duration, 0.1)
   return (
     <div className="grid w-full max-w-2xl gap-3">
@@ -294,6 +302,8 @@ export function TimelinePreview({
                       muted
                       playsInline
                       preload="auto"
+                      onLoadedMetadata={syncNow}
+                      onCanPlay={syncNow}
                       className="absolute max-w-none object-cover"
                       style={{
                         width: `${100 / tile.crop.w}%`,
@@ -311,7 +321,24 @@ export function TimelinePreview({
             </span>
           </>
         ) : activeSrc ? (
-          <video ref={videoRef} src={activeSrc} muted playsInline preload="auto" className="h-full w-full object-contain" />
+          <>
+            <video
+              ref={videoRef}
+              src={activeSrc}
+              muted
+              playsInline
+              preload="auto"
+              onLoadedMetadata={syncNow}
+              onCanPlay={syncNow}
+              onError={() => setVideoError(true)}
+              className="h-full w-full object-contain"
+            />
+            {videoError && activeShot && (
+              <p className="type-body-sm pointer-events-none absolute inset-x-4 text-center text-white/80">
+                Preview unavailable for {nameOf(activeShot.source_id)} (proxy not ready yet)
+              </p>
+            )}
+          </>
         ) : (
           <p className="type-body-sm text-muted-foreground">No video enabled at {format.runningTime(position)}</p>
         )}
@@ -327,9 +354,12 @@ export function TimelinePreview({
           size="sm"
           variant="outline"
           onPress={() => {
-            if (!playing && duration > 0 && posRef.current >= duration) {
-              posRef.current = 0
-              onPositionChange(0)
+            if (!playing) {
+              if (audioCtxRef.current?.state === 'suspended') void audioCtxRef.current.resume()
+              if (duration > 0 && posRef.current >= duration) {
+                posRef.current = 0
+                onPositionChange(0)
+              }
             }
             setPlaying(p => !p)
           }}
@@ -371,14 +401,17 @@ export function TimelinePreview({
             <Video className="size-3.5" aria-hidden="true" />
             Show video:
           </span>
+          <Button size="sm" variant={activeVideoLane === null ? 'default' : 'outline'} onPress={() => onActiveVideoLaneChange(null)}>
+            Auto
+          </Button>
           {videoLanes.map(([lane, shot]) => {
-            const isShown = activeShot !== null && shotLane(activeShot) === lane
+            const isSelected = activeVideoLane === lane
             const enabled = doc.shots.some(s => shotDomain(s) === 'video' && shotLane(s) === lane && videoEnabled(s))
             return (
               <Button
                 key={lane}
                 size="sm"
-                variant={isShown ? 'default' : 'outline'}
+                variant={isSelected ? 'default' : 'outline'}
                 disabled={!enabled}
                 onPress={() => onActiveVideoLaneChange(lane)}
               >
@@ -410,6 +443,8 @@ export function TimelinePreview({
                   key={`split:${tr.id}:${part}:${tr.splitSig}`}
                   src={trackAudioUrl(tr, projectId, part)}
                   preload="auto"
+                  onLoadedMetadata={syncNow}
+                  onCanPlay={syncNow}
                   ref={el => setTrackRef(tr.id, part, el)}
                 >
                   <track kind="captions" />
@@ -420,6 +455,8 @@ export function TimelinePreview({
                   key={`single:${tr.id}`}
                   src={trackAudioUrl(tr, projectId)}
                   preload="auto"
+                  onLoadedMetadata={syncNow}
+                  onCanPlay={syncNow}
                   ref={el => setTrackRef(tr.id, 'single', el)}
                 >
                   <track kind="captions" />

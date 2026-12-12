@@ -105,7 +105,7 @@ export function addTo(steps: TimelineSteps | undefined, b: AddBody, member?: Pla
   }
   if (!found.length) return { detail: `This tape has no ${b.kind} ${idx}.`, status: 404 }
   const sameLane = doc.shots.filter(s => (s.domain ?? 'video') === domain && (s.lane ?? 0) === lane)
-  let at = b.at ? num(b.at) : Math.max(0, ...sameLane.map(s => num(s.at) + num(s.end) - num(s.start)))
+  let at = b.at ? num(b.at) : domain === 'video' ? end(doc) : Math.max(0, ...sameLane.map(s => num(s.at) + num(s.end) - num(s.start)))
   const ids: string[] = []
   for (const r of found) {
     doc.seq += 1

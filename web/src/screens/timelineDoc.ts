@@ -252,18 +252,49 @@ export function validateShotChange(shot: DocShot, next: TimelineChange): string 
   return null
 }
 
+const gcd = (a: number, b: number): number => (b === 0 ? Math.abs(a) : gcd(b, a % b))
+const parseFrac = (t: string): [number, number] => {
+  const parts = t.split('/')
+  if (parts.length === 2) return [Number(parts[0]), Number(parts[1])]
+  const raw = parts[0] as string
+  const dot = raw.indexOf('.')
+  if (dot < 0) return [Number(raw), 1]
+  const scale = 10 ** (raw.length - dot - 1)
+  return [Math.round(Number(raw) * scale), scale]
+}
+const addFrac = (a: [number, number], b: [number, number]): [number, number] => {
+  const n = a[0] * b[1] + b[0] * a[1]
+  const d = a[1] * b[1]
+  const g = gcd(n, d)
+  return [n / g, d / g]
+}
+const shotEndText = (s: DocShot): string => {
+  const [en, ed] = parseFrac(s.end)
+  const [sn, sd] = parseFrac(s.start)
+  const [rn, rd] = addFrac(parseFrac(s.at), addFrac([en, ed], [-sn, sd]))
+  return rd === 1 ? String(rn) : `${rn}/${rd}`
+}
+
 /** A move keeps the length; a trim of the right edge keeps the start; a trim of the left edge keeps the end on the timeline
  *  (the server moves `at` with it). The Timeline reports only changes, so there is no "nothing changed" answer. */
-export function editOfChange(shot: DocShot, next: TimelineChange): ShotEdit {
+export function editOfChange(shot: DocShot, next: TimelineChange, otherShots?: readonly DocShot[]): ShotEdit {
   const at = seconds(shot.at)
   const length = lengthOf(shot)
   const EPS = 0.0005
   if (Math.abs(next.length - length) < EPS) {
     const parsed = parseShotLane(next.lane)
     const lane = parsed && parsed.lane !== shotLane(shot) ? parsed.lane : undefined
-    return lane === undefined
-      ? { op: 'move', shots: [shot.id], at: text(next.start) }
-      : { op: 'move', shots: [shot.id], at: text(next.start), lane }
+    let atText = text(next.start)
+    if (otherShots) {
+      const snappedStart = otherShots.find(s => s.id !== shot.id && Math.abs(next.start - seconds(s.at)) < 1e-4)
+      if (snappedStart) {
+        atText = snappedStart.at
+      } else {
+        const snappedEnd = otherShots.find(s => s.id !== shot.id && Math.abs(next.start - (seconds(s.at) + lengthOf(s))) < 1e-4)
+        if (snappedEnd) atText = shotEndText(snappedEnd)
+      }
+    }
+    return lane === undefined ? { op: 'move', shots: [shot.id], at: atText } : { op: 'move', shots: [shot.id], at: atText, lane }
   }
   if (Math.abs(next.start - at) < EPS) return { op: 'trim', shots: [shot.id], end: text(seconds(shot.start) + next.length) }
   return { op: 'trim', shots: [shot.id], start: text(seconds(shot.start) + (next.start - at)) }

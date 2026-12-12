@@ -181,6 +181,36 @@ describe('TimelinePreview', () => {
       ),
     ).toContain('/api/projects/7/timeline/subtracted/v0?part=bleed&sig=a0%3A0%3A0%3A5%3A1%3A0%3A5&stem=speech')
 
+    // Errored element is skipped without attempting play or seek
+    const brokenPlay = vi.fn()
+    const brokenEl = {
+      error: { code: 4 },
+      volume: 1,
+      playbackRate: 1,
+      currentTime: 0,
+      paused: true,
+      seeking: false,
+      play: brokenPlay,
+      pause: vi.fn(),
+    } as unknown as HTMLMediaElement
+    syncElement(brokenEl, 3.0, true)
+    expect(brokenEl.currentTime).toBe(0)
+    expect(brokenPlay).not.toHaveBeenCalled()
+
+    // In-progress seek during playback is not aborted by re-assigning currentTime
+    const seekingEl = {
+      error: null,
+      volume: 1,
+      playbackRate: 1,
+      currentTime: 0,
+      paused: false,
+      seeking: true,
+      play: vi.fn().mockResolvedValue(undefined),
+      pause: vi.fn(),
+    } as unknown as HTMLMediaElement
+    syncElement(seekingEl, 5.0, true)
+    expect(seekingEl.currentTime).toBe(0)
+
     // Null element is a no-op
     syncElement(null, 1, true, 0.5)
 
@@ -249,14 +279,27 @@ describe('TimelinePreview', () => {
       />,
     )
 
-    // Shows active video label, camera switcher buttons (with video_mute lane disabled), and audio mix summary
+    // Shows active video label, Auto + camera switcher buttons (with video_mute lane disabled), and audio mix summary
     expect(screen.getByText('Video 1: Cam 1')).toBeInTheDocument()
     expect(screen.getByText(/Audio mix \(3\): Cam 1, Cam 1 · Speech, Cam 4/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Auto' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cam 3' })).toBeDisabled()
 
-    // Switch camera to lane 1
+    // Switch camera to lane 1, then back to Auto (null)
     fireEvent.click(screen.getByRole('button', { name: 'Cam 2' }))
     expect(onActiveVideoLaneChange).toHaveBeenCalledWith(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Auto' }))
+    expect(onActiveVideoLaneChange).toHaveBeenCalledWith(null)
+
+    // Media load/error events sync and show unavailable message when video errors
+    const videoEl = document.querySelector('video')
+    expect(videoEl).toBeTruthy()
+    if (videoEl) {
+      fireEvent.loadedMetadata(videoEl)
+      fireEvent.canPlay(videoEl)
+      fireEvent.error(videoEl)
+    }
+    expect(screen.getByText('Preview unavailable for Cam 1 (proxy not ready yet)')).toBeInTheDocument()
 
     // Scrub timeline position and rerender at 3 s so playback starts from the scrubbed position
     fireEvent.change(screen.getByLabelText('Preview timeline position'), { target: { value: '3' } })
