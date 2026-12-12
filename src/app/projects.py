@@ -4,6 +4,7 @@ projects is analysed once and both see the same results. The "Library" is where 
 say a project, and where the migration put everything that existed before projects."""
 
 import datetime
+import math
 from typing import Any
 
 from pydantic import Field
@@ -29,6 +30,10 @@ class ProjectOut(ApiModel):
     look: str | None = Field(description="the id of the look applied to every render, None for none (`looks`)")
     look_strength: float = Field(description="how much of the look, 0 to 1")
     neutralise: bool = Field(description="whether renders get each shot's colour fix (`colour`)")
+    aspect_ratio: str | None = Field(
+        default=None,
+        description='target output aspect ratio as "W:H" (e.g. "16:9", "9:16"), or None to match source',
+    )
 
 
 class SourceLookOut(ApiModel):
@@ -93,6 +98,47 @@ def rename(db: Session, project: Project, name: str) -> Project:
     if other is not None:
         raise ValueError(f"there is already a project called {named}")
     project.name = named
+    db.flush()
+    return project
+
+
+def parse_aspect(value: str | None) -> float | None:
+    """Parse an aspect ratio string `"W:H"` into `W / H`, or `None` for match-source (`None`, `""`, `"source"`)."""
+    if value is None:
+        return None
+    text = value.strip()
+    if not text or text.lower() == "source":
+        return None
+    parts = text.split(":")
+    if len(parts) != 2:
+        raise ValueError(f"aspect_ratio must be 'W:H' (e.g. '16:9' or '9:16'), got {value!r}")
+    try:
+        w, h = float(parts[0].strip()), float(parts[1].strip())
+    except ValueError as exc:
+        raise ValueError(f"aspect_ratio must contain positive numbers, got {value!r}") from exc
+    if not (math.isfinite(w) and math.isfinite(h) and w > 0.0 and h > 0.0):
+        raise ValueError(f"aspect_ratio numbers must be positive and finite, got {value!r}")
+    ratio = w / h
+    if ratio < 0.2 or ratio > 5.0:
+        raise ValueError(f"aspect_ratio {value!r} is out of range (must be between 1:5 and 5:1)")
+    return ratio
+
+
+def normalize_aspect(value: str | None) -> str | None:
+    """Validate and canonicalise an aspect ratio string, returning `None` for match-source."""
+    if value is None or parse_aspect(value) is None:
+        return None
+    w_f, h_f = (float(p.strip()) for p in value.strip().split(":"))
+
+    def _fmt(n: float) -> str:
+        return str(int(n)) if n == int(n) else f"{n:g}"
+
+    return f"{_fmt(w_f)}:{_fmt(h_f)}"
+
+
+def set_aspect(db: Session, project: Project, aspect_ratio: str | None) -> Project:
+    """Set the project's target output aspect ratio (`None` for match source)."""
+    project.aspect_ratio = normalize_aspect(aspect_ratio)
     db.flush()
     return project
 
@@ -217,6 +263,7 @@ def out(db: Session, project: Project) -> ProjectOut:
         look=project.look,
         look_strength=project.look_strength,
         neutralise=project.neutralise,
+        aspect_ratio=project.aspect_ratio,
     )
 
 

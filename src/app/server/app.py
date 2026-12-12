@@ -205,6 +205,12 @@ class ProjectIn(BaseModel):
     name: str
 
 
+class ProjectAspectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a misspelt key must not read as match-source and clear the aspect ratio
+
+    aspect_ratio: str | None = None
+
+
 class LookIn(BaseModel):
     model_config = ConfigDict(extra="forbid")  # a misspelt key must not read as "no look" and clear the project's look
 
@@ -535,6 +541,12 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         s.commit()
         return projects.detail(s, project)
 
+    @app.put("/api/projects/{project_id}/aspect")
+    def put_project_aspect(project_id: int, b: ProjectAspectIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.set_aspect(s, projects.get(s, project_id), b.aspect_ratio)
+        s.commit()
+        return projects.detail(s, project)
+
     @app.get("/api/filter-kinds")
     def get_filter_kinds() -> filter_kinds.FilterKindsOut:
         return filter_kinds.listing()
@@ -614,13 +626,16 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
 
     @app.get("/api/projects/{project_id}/timeline/visionmixer")
     def get_timeline_visionmixer(project_id: int, s: DbSession) -> visionmixer.VisionMixPlanOut | None:
-        """Compute the active visionmixer filter's beat-synced multi-camera layout and per-tile audio boost plan."""
+        """Compute the active visionmixer filter's layout plan, or full-screen pan-and-scan when project aspect_ratio is set."""
         project = projects.get(s, project_id)
         doc = timelines.get(s, project).doc
+        target_aspect = projects.parse_aspect(project.aspect_ratio)
         vm = visionmixer.active_visionmixer_filter(doc)
-        if vm is None:
-            return None
-        return visionmixer.plan_vision_mix(s, doc, vm, compute_motion=False)
+        if vm is not None:
+            return visionmixer.plan_vision_mix(s, doc, vm, compute_motion=False, target_aspect=target_aspect)
+        if target_aspect is not None:
+            return visionmixer.plan_pan_and_scan(s, doc, target_aspect)
+        return None
 
     @app.get(
         "/api/projects/{project_id}/timeline/still",

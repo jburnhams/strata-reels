@@ -260,6 +260,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/aspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Project Aspect */
+        put: operations["put_project_aspect_api_projects__project_id__aspect_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/colour-studio": {
         parameters: {
             query?: never;
@@ -771,7 +788,7 @@ export interface paths {
         };
         /**
          * Get Timeline Visionmixer
-         * @description Compute the active visionmixer filter's beat-synced multi-camera layout and per-tile audio boost plan.
+         * @description Compute the active visionmixer filter's layout plan, or full-screen pan-and-scan when project aspect_ratio is set.
          */
         get: operations["get_timeline_visionmixer_api_projects__project_id__timeline_visionmixer_get"];
         put?: never;
@@ -3314,11 +3331,21 @@ export interface components {
             /** Total */
             total: number | null;
         };
+        /** ProjectAspectIn */
+        ProjectAspectIn: {
+            /** Aspect Ratio */
+            aspect_ratio?: string | null;
+        };
         /**
          * ProjectDetail
          * @description A project with its sources, in the order it plays them.
          */
         ProjectDetail: {
+            /**
+             * Aspect Ratio
+             * @description target output aspect ratio as "W:H" (e.g. "16:9", "9:16"), or None to match source
+             */
+            aspect_ratio: string | null;
             /**
              * Created
              * Format: date-time
@@ -3365,6 +3392,11 @@ export interface components {
          * @description A project in the list.
          */
         ProjectOut: {
+            /**
+             * Aspect Ratio
+             * @description target output aspect ratio as "W:H" (e.g. "16:9", "9:16"), or None to match source
+             */
+            aspect_ratio: string | null;
             /**
              * Created
              * Format: date-time
@@ -5279,6 +5311,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProjectIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_project_aspect_api_projects__project_id__aspect_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectAspectIn"];
             };
         };
         responses: {

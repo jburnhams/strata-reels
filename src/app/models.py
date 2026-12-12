@@ -96,6 +96,8 @@ class Project(Base):
     look_strength: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")
     # whether renders get each shot's colour fix (`colour.py`); on by default (Jonathan, 2026-12-08), off to see the footage as shot
     neutralise: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # Target output aspect ratio as "W:H" (e.g. "16:9", "9:16", "4:5"), or None to match the source video.
+    aspect_ratio: Mapped[str | None] = mapped_column(String(32), default=None)
 
 
 class ProjectSource(Base):

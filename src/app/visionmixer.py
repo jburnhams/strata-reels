@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -1049,6 +1050,7 @@ def plan_vision_mix(
     lo: Fraction | None = None,
     hi: Fraction | None = None,
     compute_motion: bool = True,
+    target_aspect: float | None = None,
 ) -> VisionMixPlanOut:
     """Optimise a beat-synced, speech-aware, face/motion-cropped multi-cam layout for `vm_filter`."""
     params = validate_params(vm_filter.get("params") or {})
@@ -1059,8 +1061,9 @@ def plan_vision_mix(
     f_end = f_start + mediatime.rational(vm_filter["length"])
     win_lo = float(max(f_start, lo) if lo is not None else f_start)
     win_hi = float(min(f_end, hi) if hi is not None else f_end)
+    default_ar = target_aspect if target_aspect is not None else 16.0 / 9.0
     if win_hi <= win_lo:
-        return VisionMixPlanOut(filter_id=str(vm_filter["id"]), bpm=120.0, beats=[], output_aspect=16.0 / 9.0)
+        return VisionMixPlanOut(filter_id=str(vm_filter["id"]), bpm=120.0, beats=[], output_aspect=round(default_ar, 4))
 
     # Gather all enabled video shots overlapping [win_lo, win_hi)
     video_shots: list[dict[str, Any]] = []
@@ -1079,7 +1082,7 @@ def plan_vision_mix(
             video_shots.append(s)
 
     if not video_shots:
-        return VisionMixPlanOut(filter_id=str(vm_filter["id"]), bpm=120.0, beats=[], output_aspect=16.0 / 9.0)
+        return VisionMixPlanOut(filter_id=str(vm_filter["id"]), bpm=120.0, beats=[], output_aspect=round(default_ar, 4))
 
     video_shots.sort(key=lambda s: (timeline_doc.shot_lane(s), float(mediatime.rational(s["at"])), s["id"]))
 
@@ -1093,7 +1096,11 @@ def plan_vision_mix(
                 sources_by_id[sid] = src
 
     first_src = sources_by_id.get(int(video_shots[0]["source_id"]))
-    out_aspect = _source_aspect(first_src) if first_src is not None else 16.0 / 9.0
+    out_aspect = (
+        target_aspect
+        if target_aspect is not None
+        else (_source_aspect(first_src) if first_src is not None else 16.0 / 9.0)
+    )
 
     # Detect BPM & beat grid from aligned reference audio (preferred) or first video shot
     beat_shot = audio_ref if audio_ref is not None else video_shots[0]
@@ -1446,6 +1453,133 @@ def plan_vision_mix(
         bpm=bpm,
         beats=beats,
         output_aspect=round(out_aspect, 4),
+        segments=segments,
+    )
+
+
+PAN_SCAN_FILTER_ID = "aspect-pan-scan"
+
+
+def plan_pan_and_scan(
+    db: Session,
+    doc: dict[str, Any],
+    target_aspect: float,
+    *,
+    lo: Fraction | None = None,
+    hi: Fraction | None = None,
+    step_s: float = 4.0,
+) -> VisionMixPlanOut:
+    """Build a full-screen face-protective pan-and-scan plan fitting enabled video shots to `target_aspect`.
+
+    Each visible shot slice is subdivided every `step_s` seconds so the crop smoothly tracks faces across the shot,
+    using the same face-protective `compute_crop` logic as `visionmixer` (never partially slicing a face; allowing
+    blank space if all faces cannot fit at `target_aspect`).
+    """
+    win_lo = float(lo) if lo is not None else 0.0
+    win_hi = float(hi) if hi is not None else float(timeline_doc.end_of(doc))
+    if win_hi <= win_lo:
+        return VisionMixPlanOut(filter_id=PAN_SCAN_FILTER_ID, bpm=0.0, beats=[], output_aspect=round(target_aspect, 4))
+
+    video_shots = [
+        s for s in (doc.get("shots") or ()) if timeline_doc.shot_domain(s) == "video" and not s.get("video_mute")
+    ]
+    if not video_shots:
+        return VisionMixPlanOut(filter_id=PAN_SCAN_FILTER_ID, bpm=0.0, beats=[], output_aspect=round(target_aspect, 4))
+
+    # Build non-overlapping visible intervals (lowest lane index wins on overlap, matching TimelinePreview)
+    video_shots.sort(key=lambda s: (timeline_doc.shot_lane(s), float(mediatime.rational(s["at"])), s["id"]))
+    edges: set[float] = {win_lo, win_hi}
+    spans: list[tuple[dict[str, Any], float, float, float]] = []
+    for s in video_shots:
+        sa = float(mediatime.rational(s["at"]))
+        ss = float(mediatime.rational(s["start"]))
+        se = float(mediatime.rational(s["end"]))
+        raw_spd = s.get("speed")
+        spd = float(raw_spd) if isinstance(raw_spd, (int, float)) and raw_spd > 0.0 else 1.0
+        sb = sa + (se - ss) / spd
+        if sb <= win_lo or sa >= win_hi:
+            continue
+        ca, cb = max(win_lo, sa), min(win_hi, sb)
+        edges.add(ca)
+        edges.add(cb)
+        spans.append((s, sa, sb, ss))
+
+    sorted_edges = sorted(edges)
+    sources_by_id: dict[int, Source] = {}
+    face_samples: dict[int, list[_FaceSample]] = {}
+    src_aspects: dict[int, float] = {}
+    checked_sids: set[int] = set()
+    for s, _, _, _ in spans:
+        sid = int(s["source_id"])
+        if sid not in checked_sids:
+            checked_sids.add(sid)
+            src = db.get(Source, sid)
+            if src is not None:
+                sources_by_id[sid] = src
+                face_samples[sid] = _face_samples_for_source(db, src)
+                src_aspects[sid] = _source_aspect(src)
+
+    segments: list[VisionSegmentOut] = []
+    for a, b in itertools.pairwise(sorted_edges):
+        if b - a <= 1e-3:
+            continue
+        mid = 0.5 * (a + b)
+        active = next(((s, sa, ss) for s, sa, sb, ss in spans if sa <= mid <= sb), None)
+        if active is None:
+            continue
+        s, sa, ss = active
+        sid = int(s["source_id"])
+        if sid not in sources_by_id:
+            continue
+        s_aspect = src_aspects[sid]
+        raw_spd = s.get("speed")
+        spd = float(raw_spd) if isinstance(raw_spd, (int, float)) and raw_spd > 0.0 else 1.0
+        # Subdivide long shots so pan-and-scan tracks moving faces
+        cur = a
+        while cur < b - 1e-3:
+            nxt = min(b, cur + max(1.0, step_s))
+            st0 = ss + (cur - sa) * spd
+            st1 = ss + (nxt - sa) * spd
+            f_tracks, _, _, _ = _face_tracks_in(face_samples.get(sid, ()), st0, st1)
+            f_boxes = [(box, wt) for box, wt, _ in f_tracks]
+            crop = compute_crop(
+                src_aspect=s_aspect,
+                tile_aspect=target_aspect,
+                area_share=1.0,
+                focus_box=None,
+                face_zoom=0.0,
+                face_boxes=f_boxes,
+            )
+            segments.append(
+                VisionSegmentOut(
+                    start=round(cur, 4),
+                    end=round(nxt, 4),
+                    layout="single",
+                    tiles=[
+                        VisionTileOut(
+                            shot_id=str(s["id"]),
+                            source_id=sid,
+                            lane=timeline_doc.shot_lane(s),
+                            src_start=round(st0, 4),
+                            src_end=round(st1, 4),
+                            rect=RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                            crop=crop,
+                            src_aspect=round(s_aspect, 4),
+                            speed=round(spd, 6),
+                            area_share=1.0,
+                            boost_db=0.0,
+                            score=1.0,
+                        )
+                    ],
+                )
+            )
+            cur = nxt
+
+    return VisionMixPlanOut(
+        filter_id=PAN_SCAN_FILTER_ID,
+        bpm=0.0,
+        beats=[],
+        output_aspect=round(target_aspect, 4),
         segments=segments,
     )
 

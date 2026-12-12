@@ -6,6 +6,7 @@
 import { useParams } from 'react-router'
 import { DataView, EmptyState, PageHeader, Tabs, TextLink, useLoad } from 'strata-react'
 import { api, keys } from '../api'
+import { ProjectAspectSelect } from '../components/ProjectAspectSelect'
 import { ColourStudio } from './ColourStudio'
 import { ProjectPeople } from './ProjectPeople'
 import { ProjectSongs } from './ProjectSongs'
@@ -27,6 +28,7 @@ export function ProjectScreen() {
             ? { text: describeSources(load.data.members, runs.status === 'ready' ? runs.data : undefined) }
             : undefined
         }
+        actions={load.status === 'ready' ? <ProjectAspectSelect key={load.data.id} project={load.data} /> : undefined}
       />
       <DataView
         state={load}
