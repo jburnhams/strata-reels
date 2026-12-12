@@ -571,7 +571,9 @@ describe('TimelinePreview', () => {
     )
     expect(screen.getByText('Vision mixer · 128 BPM · 2 cams')).toBeInTheDocument()
     expect(screen.getByTestId('vm-tile-v0')).toHaveStyle({ left: '0%', width: '50%' })
+    expect(screen.getByTestId('vm-tile-v0').firstElementChild).toHaveStyle({ width: '100%', height: '40%' })
     expect(screen.getByTestId('vm-tile-v1')).toHaveStyle({ left: '50%', width: '50%' })
+    expect(screen.getByTestId('vm-tile-v1').firstElementChild).toHaveStyle({ width: '60%', height: '100%' })
     expect(gains[0]?.value).toBeCloseTo(10 ** (3 / 20), 2)
 
     unmount()
