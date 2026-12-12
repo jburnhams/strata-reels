@@ -3201,6 +3201,7 @@
     "type": "object"
    },
    "ProjectAspectIn": {
+    "additionalProperties": false,
     "properties": {
      "aspect_ratio": {
       "anyOf": [

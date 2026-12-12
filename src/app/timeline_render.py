@@ -465,11 +465,11 @@ def plan(
             if cand.segments:
                 vm_plan = cand
                 custom_audio = True
-    if vm_plan is None and target_aspect is not None:
-        ps = visionmixer.plan_pan_and_scan(db, doc, target_aspect, lo=origin, hi=origin + total)
-        if ps.segments:
-            vm_plan = ps
-            custom_audio = True
+        if vm_plan is None and target_aspect is not None:
+            ps = visionmixer.plan_pan_and_scan(db, doc, target_aspect, lo=origin, hi=origin + total)
+            if ps.segments:
+                vm_plan = ps
+                custom_audio = True
     mix_audio = _plan_mix_audio(db, doc, prof, origin, total) if custom_audio else ()
     return Plan(placed, rest, origin, total, custom_audio=custom_audio, mix_audio=mix_audio, vision_mix=vm_plan)
 

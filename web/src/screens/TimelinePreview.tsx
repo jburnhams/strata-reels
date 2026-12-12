@@ -366,7 +366,7 @@ export function TimelinePreview({
         )}
       </div>
 
-      {videoLanes.length > 1 && (
+      {videoLanes.length > 1 && !visionSeg && (
         <fieldset className="flex flex-wrap items-center gap-1.5 border-0 p-0">
           <legend className="sr-only">Show video</legend>
           <span className="type-caption mr-1 flex items-center gap-1 text-muted-foreground">

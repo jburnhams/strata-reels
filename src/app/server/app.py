@@ -206,6 +206,8 @@ class ProjectIn(BaseModel):
 
 
 class ProjectAspectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a misspelt key must not read as match-source and clear the aspect ratio
+
     aspect_ratio: str | None = None
 
 

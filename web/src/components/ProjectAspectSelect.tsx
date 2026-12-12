@@ -81,7 +81,12 @@ export function ProjectAspectSelect({ project }: { project: ProjectDetail }) {
             placeholder="W:H"
             className="h-8 w-20 rounded-control border border-border bg-background px-2 text-sm"
           />
-          <Button size="sm" variant="outline" disabled={save.phase === 'pending'} onPress={() => void save.run(customDraft.trim() || null)}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={save.phase === 'pending' || customDraft.trim() === ''}
+            onPress={() => void save.run(customDraft.trim())}
+          >
             Apply
           </Button>
         </div>

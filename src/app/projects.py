@@ -125,11 +125,15 @@ def parse_aspect(value: str | None) -> float | None:
 
 
 def normalize_aspect(value: str | None) -> str | None:
-    """Validate and normalise an aspect ratio string, returning `None` for match-source."""
+    """Validate and canonicalise an aspect ratio string, returning `None` for match-source."""
     if value is None or parse_aspect(value) is None:
         return None
-    w_s, h_s = (p.strip() for p in value.strip().split(":"))
-    return f"{w_s}:{h_s}"
+    w_f, h_f = (float(p.strip()) for p in value.strip().split(":"))
+
+    def _fmt(n: float) -> str:
+        return str(int(n)) if n == int(n) else f"{n:g}"
+
+    return f"{_fmt(w_f)}:{_fmt(h_f)}"
 
 
 def set_aspect(db: Session, project: Project, aspect_ratio: str | None) -> Project:

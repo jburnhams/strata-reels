@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,9 @@ def test_parse_and_normalize_aspect() -> None:
     assert projects.parse_aspect("9:16") == pytest.approx(9 / 16)
     assert projects.parse_aspect(" 1.85 : 1 ") == pytest.approx(1.85)
     assert projects.normalize_aspect(" 5 : 4 ") == "5:4"
+    assert projects.normalize_aspect("016:09") == "16:9"
+    assert projects.normalize_aspect("16.0:9.0") == "16:9"
+    assert projects.normalize_aspect(" 1.85 : 1 ") == "1.85:1"
     assert projects.normalize_aspect("source") is None
     assert projects.normalize_aspect(None) is None
 
@@ -46,7 +50,7 @@ def test_project_aspect_api_pan_and_scan_and_visionmixer(
         f = tmp_path / "wide.mp4"
         f.write_bytes(b"wide" * 300)
         src, _ = sources.add(db, str(f), probe=answer(TAPE))
-        src.sha256 = (b"wide".hex() * 16)[:64]
+        src.sha256 = hashlib.sha256(f.read_bytes()).hexdigest()
         projects.add_source(db, project, src)
         db.flush()
         r_sh, _ = results.record(
@@ -95,8 +99,9 @@ def test_project_aspect_api_pan_and_scan_and_visionmixer(
     assert proj_json["aspect_ratio"] is None
     assert client.get(f"/api/projects/{pid}/timeline/visionmixer").json() is None
 
-    # Invalid aspect -> 400
+    # Invalid aspect -> 400; misspelt extra key -> 422 (must not clear aspect_ratio)
     assert client.put(f"/api/projects/{pid}/aspect", json={"aspect_ratio": "bad"}).status_code == 400
+    assert client.put(f"/api/projects/{pid}/aspect", json={"aspect": "9:16"}).status_code == 422
 
     # Set project aspect to 9:16 vertical -> pan-and-scan plan returned with face-centred crop
     r_set = client.put(f"/api/projects/{pid}/aspect", json={"aspect_ratio": "9:16"})
@@ -109,13 +114,25 @@ def test_project_aspect_api_pan_and_scan_and_visionmixer(
     assert len(ps["segments"]) >= 1
     tile0 = ps["segments"][0]["tiles"][0]
     assert tile0["boost_db"] == 0.0
-    # Face is on the right side (~0.77) so pan-and-scan crop shifts right to keep the face inside!
+    # Face is on the right side (~0.77) so pan-and-scan crop shifts right of centre at exact aspect-matched width!
+    expected_w = (9 / 16) / tile0["src_aspect"]
+    assert tile0["crop"]["w"] == pytest.approx(expected_w, abs=0.01)
+    assert tile0["crop"]["x"] > 0.45
     assert tile0["crop"]["x"] <= 0.77 <= tile0["crop"]["x"] + tile0["crop"]["w"]
 
-    # timeline_render.plan picks up pan-and-scan and changes render cache key with aspect_ratio
+    # timeline_render.plan picks up pan-and-scan, honours skip=("effects",), and changes cache key with aspect_ratio
     with Session(engine, expire_on_commit=False) as db:
         proj = projects.get(db, pid)
         doc = timelines.get(db, proj).doc
+        no_fx = timeline_render.profile_of("preview", skip=("effects",))
+        assert timeline_render.plan(db, proj, doc, no_fx).vision_mix is None
+        # Missing/deleted source is skipped cleanly rather than fabricating a 16:9 crop
+        stale_doc = {
+            "shots": [
+                {"id": "gone", "source_id": 999999, "domain": "video", "lane": 0, "at": "0", "start": "0", "end": "5"}
+            ]
+        }
+        assert visionmixer.plan_pan_and_scan(db, stale_doc, 9 / 16).segments == []
         p_vert = timeline_render.plan(db, proj, doc, timeline_render.PREVIEW)
         assert p_vert.vision_mix is not None
         assert p_vert.vision_mix.filter_id == visionmixer.PAN_SCAN_FILTER_ID

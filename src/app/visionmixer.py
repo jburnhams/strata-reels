@@ -1494,7 +1494,9 @@ def plan_pan_and_scan(
         sa = float(mediatime.rational(s["at"]))
         ss = float(mediatime.rational(s["start"]))
         se = float(mediatime.rational(s["end"]))
-        sb = sa + (se - ss)
+        raw_spd = s.get("speed")
+        spd = float(raw_spd) if isinstance(raw_spd, (int, float)) and raw_spd > 0.0 else 1.0
+        sb = sa + (se - ss) / spd
         if sb <= win_lo or sa >= win_hi:
             continue
         ca, cb = max(win_lo, sa), min(win_hi, sb)
@@ -1506,9 +1508,11 @@ def plan_pan_and_scan(
     sources_by_id: dict[int, Source] = {}
     face_samples: dict[int, list[_FaceSample]] = {}
     src_aspects: dict[int, float] = {}
+    checked_sids: set[int] = set()
     for s, _, _, _ in spans:
         sid = int(s["source_id"])
-        if sid not in sources_by_id:
+        if sid not in checked_sids:
+            checked_sids.add(sid)
             src = db.get(Source, sid)
             if src is not None:
                 sources_by_id[sid] = src
@@ -1525,14 +1529,19 @@ def plan_pan_and_scan(
             continue
         s, sa, ss = active
         sid = int(s["source_id"])
-        s_aspect = src_aspects.get(sid, 16.0 / 9.0)
+        if sid not in sources_by_id:
+            continue
+        s_aspect = src_aspects[sid]
+        raw_spd = s.get("speed")
+        spd = float(raw_spd) if isinstance(raw_spd, (int, float)) and raw_spd > 0.0 else 1.0
         # Subdivide long shots so pan-and-scan tracks moving faces
         cur = a
         while cur < b - 1e-3:
             nxt = min(b, cur + max(1.0, step_s))
-            st0 = ss + (cur - sa)
-            st1 = ss + (nxt - sa)
-            f_boxes, _, _ = _face_focus_in(face_samples.get(sid, ()), st0, st1)
+            st0 = ss + (cur - sa) * spd
+            st1 = ss + (nxt - sa) * spd
+            f_tracks, _, _, _ = _face_tracks_in(face_samples.get(sid, ()), st0, st1)
+            f_boxes = [(box, wt) for box, wt, _ in f_tracks]
             crop = compute_crop(
                 src_aspect=s_aspect,
                 tile_aspect=target_aspect,
@@ -1556,6 +1565,7 @@ def plan_pan_and_scan(
                             rect=RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
                             crop=crop,
                             src_aspect=round(s_aspect, 4),
+                            speed=round(spd, 6),
                             area_share=1.0,
                             boost_db=0.0,
                             score=1.0,

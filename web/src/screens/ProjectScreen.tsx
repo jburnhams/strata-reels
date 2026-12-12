@@ -28,7 +28,7 @@ export function ProjectScreen() {
             ? { text: describeSources(load.data.members, runs.status === 'ready' ? runs.data : undefined) }
             : undefined
         }
-        actions={load.status === 'ready' ? <ProjectAspectSelect project={load.data} /> : undefined}
+        actions={load.status === 'ready' ? <ProjectAspectSelect key={load.data.id} project={load.data} /> : undefined}
       />
       <DataView
         state={load}
