@@ -176,6 +176,7 @@ type EditBody = FilterBody & {
   stems?: Stem[] | null
   mute?: boolean | null
   video_mute?: boolean | null
+  normalize?: boolean | null
   reference_shot_id?: string | null
   amount?: number | null
 }
@@ -266,6 +267,7 @@ export function editTo(steps: TimelineSteps | undefined, b: EditBody): TimelineS
       if (b.gain_db != null) s.gain_db = b.gain_db
       if (b.stems != null) s.stems = b.stems
       if (b.mute != null) s.mute = b.mute
+      if (b.normalize != null) (s as Record<string, unknown>).normalize = b.normalize
       if (b.video_mute != null) {
         if (b.video_mute) s.video_mute = true
         else delete s.video_mute

@@ -617,6 +617,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/timeline/levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Timeline Levels
+         * @description Per-track perceived loudness (integrated LUFS) for every audio track and stem on the timeline.
+         */
+        get: operations["get_timeline_levels_api_projects__project_id__timeline_levels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/timeline/render": {
         parameters: {
             query?: never;
@@ -4259,6 +4279,8 @@ export interface components {
              * @default Group
              */
             name: string;
+            /** Normalize */
+            normalize?: boolean | null;
             /**
              * Op
              * @enum {string}
@@ -4291,6 +4313,21 @@ export interface components {
             }[] | null;
             /** Video Mute */
             video_mute?: boolean | null;
+        };
+        /**
+         * TimelineLevelsOut
+         * @description Per-track perceived loudness (integrated LUFS) for every audio track and stem on the timeline.
+         */
+        TimelineLevelsOut: {
+            /** Levels */
+            levels: {
+                [key: string]: number;
+            };
+            /**
+             * Target Lufs
+             * @default -16
+             */
+            target_lufs: number;
         };
         /**
          * TimelineOut
@@ -5728,6 +5765,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TimelineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_levels_api_projects__project_id__timeline_levels_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineLevelsOut"];
                 };
             };
             /** @description Validation Error */

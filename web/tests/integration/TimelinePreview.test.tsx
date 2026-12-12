@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { gainToVolume, syncElement, TimelinePreview, trackAudioUrl } from '../../src/screens/TimelinePreview'
+import { applyLinearGain, dbToLinear, gainToVolume, syncElement, TimelinePreview, trackAudioUrl } from '../../src/screens/TimelinePreview'
 import { type Doc, readDoc } from '../../src/screens/timelineDoc'
 
 const baseDoc: Doc = readDoc({
@@ -77,6 +77,40 @@ describe('TimelinePreview', () => {
     expect(gainToVolume(0)).toBe(1)
     expect(gainToVolume(-6)).toBeCloseTo(0.501, 2)
     expect(gainToVolume(12)).toBe(1)
+    expect(dbToLinear(6)).toBeGreaterThan(1.9)
+
+    // Web Audio GainNode routing (allows boosts > 1.0), reuse, and fallback when createMediaElementSource throws
+    const gainNode = { gain: { value: 1 }, connect: vi.fn() }
+    const srcNode = { connect: vi.fn() }
+    const fakeCtx = {
+      state: 'suspended',
+      destination: {},
+      resume: vi.fn().mockResolvedValue(undefined),
+      createMediaElementSource: vi.fn().mockReturnValue(srcNode),
+      createGain: vi.fn().mockReturnValue(gainNode),
+    }
+    class FakeAudioContext {
+      constructor() {
+        Object.assign(this, fakeCtx)
+      }
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    const ctxRef = { current: null as AudioContext | null }
+    const nodes = new WeakMap<HTMLMediaElement, GainNode>()
+    const fakeAudio = { volume: 0.5 } as unknown as HTMLMediaElement
+    applyLinearGain(null, 2, ctxRef, nodes)
+    applyLinearGain(fakeAudio, 2.0, ctxRef, nodes)
+    expect(gainNode.gain.value).toBe(2.0)
+    expect(fakeAudio.volume).toBe(1)
+    applyLinearGain(fakeAudio, 0.5, ctxRef, nodes)
+    expect(gainNode.gain.value).toBe(0.5)
+    fakeCtx.createMediaElementSource.mockImplementationOnce(() => {
+      throw new Error('cors')
+    })
+    const fallbackAudio = { volume: 1 } as unknown as HTMLMediaElement
+    applyLinearGain(fallbackAudio, 0.25, ctxRef, nodes)
+    expect(fallbackAudio.volume).toBe(0.25)
+    vi.unstubAllGlobals()
 
     expect(
       trackAudioUrl({
@@ -89,6 +123,7 @@ describe('TimelinePreview', () => {
         srcStart: 0,
         length: 5,
         gainDb: 0,
+        normalize: false,
       }),
     ).toContain('/api/sources/1/audio')
     expect(
@@ -103,6 +138,7 @@ describe('TimelinePreview', () => {
         srcStart: 0,
         length: 5,
         gainDb: 0,
+        normalize: false,
       }),
     ).toContain('/api/sources/1/stems/file/speaker%3AS1')
     expect(
@@ -117,6 +153,7 @@ describe('TimelinePreview', () => {
           srcStart: 0,
           length: 5,
           gainDb: 0,
+          normalize: false,
           splitSig: 'a0:0:0:5:1:0:5',
         },
         7,
@@ -136,6 +173,7 @@ describe('TimelinePreview', () => {
           srcStart: 0,
           length: 5,
           gainDb: 0,
+          normalize: false,
           splitSig: 'a0:0:0:5:1:0:5',
         },
         7,
@@ -290,7 +328,9 @@ describe('TimelinePreview', () => {
         activeVideoLane={null}
         onActiveVideoLaneChange={onActiveVideoLaneChange}
         projectId={2}
-        gainOverrides={{ a0: -6 }}
+        gainOverrides={{ 'a0:main': -6 }}
+        normalizeOverrides={{ 'v0:main': true }}
+        trackLevels={{ 'v0:main': -16, 'a0:main': -16 }}
       />,
     )
     expect(screen.getByText(/-75% backing/)).toBeInTheDocument()
@@ -305,9 +345,40 @@ describe('TimelinePreview', () => {
       cleanEl.currentTime = 0
       bleedEl.currentTime = 0.05
     }
+    const resumeSpy = vi.fn().mockResolvedValue(undefined)
+    class SuspendedAudioCtx {
+      state = 'suspended'
+      destination = {}
+      resume = resumeSpy
+      createMediaElementSource = () => ({ connect: vi.fn() })
+      createGain = () => ({ gain: { value: 1 }, connect: vi.fn() })
+    }
+    vi.stubGlobal('AudioContext', SuspendedAudioCtx)
+    // Trigger suspended AudioContext creation + resume on Play
+    rerender(
+      <TimelinePreview
+        doc={subDoc}
+        duration={5}
+        nameOf={names}
+        position={0}
+        onPositionChange={onPositionChange}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onActiveVideoLaneChange}
+        projectId={2}
+        gainOverrides={{ 'a0:main': -3 }}
+        normalizeOverrides={{ 'v0:main': true }}
+        trackLevels={{ 'v0:main': -16, 'a0:main': -16 }}
+      />,
+    )
+    if (cleanEl && bleedEl) {
+      cleanEl.currentTime = 0
+      bleedEl.currentTime = 0.05
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Play preview' }))
+    expect(resumeSpy).toHaveBeenCalled()
     expect(bleedEl?.currentTime).toBe(0)
     fireEvent.click(screen.getByRole('button', { name: 'Pause preview' }))
+    vi.unstubAllGlobals()
     rerender(
       <TimelinePreview
         doc={subDoc}

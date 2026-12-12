@@ -188,6 +188,7 @@ def _plan_mix_audio(
     total: Fraction,
 ) -> tuple[MixTrack, ...]:
     """Collect every enabled main audio track and stem across all shots overlapping `[origin, origin + total)`."""
+    from app import loudness as loudness_mod
     from app import stems as stems_mod
     from app import subtract as subtract_mod
 
@@ -257,6 +258,8 @@ def _plan_mix_audio(
                 )
 
         if timeline_doc.main_audio_enabled(s) and has_audio:
+            main_norm_db = loudness_mod.track_norm_db(s, source) if timeline_doc.shot_normalize(s) else 0.0
+            main_gain_db = float(s.get("gain_db", 0.0)) + main_norm_db
             sub_res = (
                 subtract_mod.ensure_split(db, doc, s["id"], sub_ref)
                 if sub_ref is not None and sub_amt > 0.0 and s["id"] != sub_ref
@@ -273,7 +276,7 @@ def _plan_mix_audio(
                     split_end=cb - a,
                     at_tl=tl_at,
                     label="main",
-                    gain_db=float(s.get("gain_db", 0.0)),
+                    gain_db=main_gain_db,
                     prefix="sub:",
                 )
             else:
@@ -286,19 +289,26 @@ def _plan_mix_audio(
                         src_start=src_start + clip_off,
                         src_end=src_end + clip_off,
                         timeline_at=tl_at,
-                        gain_db=float(s.get("gain_db", 0.0)),
+                        gain_db=main_gain_db,
                         stem_key="",
                         speed=s_speed,
                     )
                 )
         enabled_stems = [st for st in (s.get("stems") or ()) if not st.get("mute")]
         if enabled_stems and "stems" not in prof.skip:
-            enabled_names = {str(st["stem"]) for st in enabled_stems}
+            enabled_by_name = {str(st["stem"]): st for st in enabled_stems}
             mix = {st["stem"]: {"gain_db": st.get("gain_db", 0.0), "mute": False} for st in enabled_stems}
             stem_key, found = stems_mod.resolve_clip_stems(db, source, mix)
             for st in found:
                 st_name = str(st["name"])
-                if st_name in enabled_names and not st["mute"]:
+                if st_name in enabled_by_name and not st["mute"]:
+                    st_cfg = enabled_by_name[st_name]
+                    st_norm_db = (
+                        loudness_mod.track_norm_db(s, source, stem_path=str(st["path"]))
+                        if timeline_doc.stem_normalize(st_cfg)
+                        else 0.0
+                    )
+                    st_gain_db = float(st["gain_db"]) + st_norm_db
                     st_split = (
                         subtract_mod.ensure_split(db, doc, s["id"], sub_ref, stem=st_name)
                         if sub_ref is not None and sub_amt > 0.0 and s["id"] != sub_ref
@@ -315,7 +325,7 @@ def _plan_mix_audio(
                             split_end=cb - a,
                             at_tl=tl_at,
                             label=st_name,
-                            gain_db=float(st["gain_db"]),
+                            gain_db=st_gain_db,
                             prefix=f"sub:{stem_key}:",
                         )
                     else:
@@ -328,7 +338,7 @@ def _plan_mix_audio(
                                 src_start=src_start,
                                 src_end=src_end,
                                 timeline_at=tl_at,
-                                gain_db=float(st["gain_db"]),
+                                gain_db=st_gain_db,
                                 stem_key=stem_key,
                                 speed=s_speed,
                             )

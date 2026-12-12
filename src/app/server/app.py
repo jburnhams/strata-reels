@@ -149,6 +149,7 @@ from app import (
     filter_kinds,
     jobs,
     looks,
+    loudness,
     motion,
     people,
     planner,
@@ -401,6 +402,7 @@ class TimelineEditIn(BaseModel):
     stems: list[dict[str, Any]] | None = None
     mute: bool | None = None
     video_mute: bool | None = None
+    normalize: bool | None = None
     reference_shot_id: str | None = None  # subtract: master audio shot to subtract from overlapping clips
     amount: float | None = None  # subtract: 0.0..1.0 subtraction strength
     revision: int | None = None  # restore: the saved state to go back to
@@ -599,6 +601,13 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             raise KeyError(f"shot {shot_id} has no subtracted audio overlap")
         path = res[0] if part == "clean" else res[1]
         return FileResponse(path, media_type="audio/flac", headers={"Cache-Control": REVALIDATE})
+
+    @app.get("/api/projects/{project_id}/timeline/levels")
+    def get_timeline_levels(project_id: int, s: DbSession) -> loudness.TimelineLevelsOut:
+        """Per-track perceived loudness (integrated LUFS) for every audio track and stem on the timeline."""
+        project = projects.get(s, project_id)
+        doc = timelines.get(s, project).doc
+        return loudness.timeline_levels(s, doc)
 
     @app.get("/api/projects/{project_id}/songs")
     def get_project_songs(project_id: int, s: DbSession) -> songs.ProjectSongsOut:
