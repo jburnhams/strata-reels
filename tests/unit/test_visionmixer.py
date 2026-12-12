@@ -733,12 +733,12 @@ def test_face_samples_and_focus_boxes_and_stills(engine: Engine, tmp_path: Path)
         db.commit()
         samples = visionmixer._face_samples_for_source(db, src)  # pyright: ignore[reportPrivateUsage]
         assert len(samples) == 2
-        boxes, prom, pids, embs = visionmixer._face_focus_in(samples, 1.5, 4.5)  # pyright: ignore[reportPrivateUsage]
+        boxes, prom, pids, embs = visionmixer._face_tracks_in(samples, 1.5, 4.5)  # pyright: ignore[reportPrivateUsage]
         assert len(boxes) == 1
         assert prom > 0.0
         assert pids == frozenset()
         assert embs == []
-        assert visionmixer._face_focus_in([], 0.0, 2.0) == ([], 0.0, frozenset(), [])  # pyright: ignore[reportPrivateUsage]
+        assert visionmixer._face_tracks_in([], 0.0, 2.0) == ([], 0.0, frozenset(), [])  # pyright: ignore[reportPrivateUsage]
 
         # Supersede with stills-only track
         stills_dir = "derived/test-ft-stills"
@@ -1188,3 +1188,219 @@ def test_visionmixer_edge_cases_and_store_fallback(engine: Engine, tmp_path: Pat
         fp_plan = visionmixer.plan_vision_mix(db, doc, doc["filters"][0])
         assert len(fp_plan.segments) >= 1
         assert all(len(seg.tiles) == 1 for seg in fp_plan.segments)
+
+
+def test_person_keys_crop_visibility_and_per_person_fairness(engine: Engine, tmp_path: Path, monkeypatch: Any) -> None:
+    """Person-level fairness balances screentime per person across multiple clips, raises min participation via group
+    shots, and credits screentime only to faces actually visible inside the computed crop."""
+    # 1. _assign_person_keys matches an unnamed embedding to a named person's key and clusters unnamed embeddings
+    emb_alice = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    emb_bob = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+    samples_map = {
+        1: [
+            visionmixer._FaceSample(1.0, (0.2, 0.2, 0.4, 0.5), 0.9, 1, 10, emb_alice),  # pyright: ignore[reportPrivateUsage]
+            visionmixer._FaceSample(1.0, (0.6, 0.2, 0.8, 0.5), 0.9, 2, None, emb_bob),  # pyright: ignore[reportPrivateUsage]
+        ],
+        2: [
+            visionmixer._FaceSample(1.0, (0.2, 0.2, 0.4, 0.5), 0.9, 3, None, emb_alice),  # pyright: ignore[reportPrivateUsage]
+            visionmixer._FaceSample(1.0, (0.5, 0.2, 0.7, 0.5), 0.9, 4, None, emb_bob),  # pyright: ignore[reportPrivateUsage]
+            visionmixer._FaceSample(1.0, (0.8, 0.2, 0.9, 0.5), 0.9, 5, None, None),  # pyright: ignore[reportPrivateUsage]
+        ],
+    }
+    pkeys = visionmixer._assign_person_keys(samples_map)  # pyright: ignore[reportPrivateUsage]
+    assert pkeys[(1, 1)] == "p:10"
+    assert pkeys[(2, 3)] == "p:10"  # unnamed embedding matched named Alice
+    assert pkeys[(1, 2)] == pkeys[(2, 4)]  # unnamed Bob clustered across clips
+    assert pkeys[(2, 5)] == "t:2:5"  # no embedding falls back to track key
+
+    # 2. _visible_people_in_crop excludes cropped-out faces
+    crop = visionmixer.RectOut(x=0.0, y=0.0, w=0.5, h=1.0)
+    vis = visionmixer._visible_people_in_crop(  # pyright: ignore[reportPrivateUsage]
+        crop,
+        [
+            ((0.1, 0.2, 0.3, 0.5), 1.0, "p:10"),  # inside crop
+            ((0.7, 0.2, 0.9, 0.5), 1.0, "p:20"),  # cropped out
+        ],
+    )
+    assert vis == {"p:10"}
+
+    # 3. Per-person fairness across multiple clips + group shot raising min participation
+    monkeypatch.setattr(
+        visionmixer,
+        "detect_beats",
+        lambda path, *, start=0.0, duration=0.0: (120.0, [i * 0.5 for i in range(49)]),
+    )
+    monkeypatch.setattr(visionmixer, "_motion_grid_for_source", lambda *a, **kw: [])
+
+    with Session(engine, expire_on_commit=False) as db:
+        proj = projects.create(db, "Fairness")
+        srcs: list[Any] = []
+        for idx in range(3):
+            p = tmp_path / f"clip{idx}.mp4"
+            p.write_bytes(f"clip{idx}".encode() * 64)
+            s, _ = sources.add(db, str(p), probe=answer(TAPE))
+            s.sha256 = (f"{idx:02x}" * 32)[:64]
+            s.duration = 24.0
+            projects.add_source(db, proj, s)
+            srcs.append(s)
+        db.commit()
+
+        # Clip 0: Alice alone; Clip 1: Alice alone; Clip 2: Bob alone -> Alice & Bob should get ~equal screentime
+        # even though Alice has 2 clips and Bob has 1!
+        face_by_src = {
+            srcs[0].id: [
+                visionmixer._FaceSample(float(t), (0.35, 0.2, 0.55, 0.6), 0.95, 1, 100)  # pyright: ignore[reportPrivateUsage]
+                for t in range(25)
+            ],
+            srcs[1].id: [
+                visionmixer._FaceSample(float(t), (0.35, 0.2, 0.55, 0.6), 0.95, 2, 100)  # pyright: ignore[reportPrivateUsage]
+                for t in range(25)
+            ],
+            srcs[2].id: [
+                visionmixer._FaceSample(float(t), (0.35, 0.2, 0.55, 0.6), 0.95, 3, 200)  # pyright: ignore[reportPrivateUsage]
+                for t in range(25)
+            ],
+        }
+        monkeypatch.setattr(visionmixer, "_face_samples_for_source", lambda _db, src: face_by_src.get(src.id, []))
+
+        vm_f = {
+            "id": "vm_fair",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "24",
+            "seed": 1,
+            "params": {"layout_mode": "single", "max_simultaneous": 1, "cut_rate": 2.0, "normalize_scores": True},
+        }
+        doc = {
+            "shots": [
+                {
+                    "id": "s0",
+                    "source_id": srcs[0].id,
+                    "domain": "video",
+                    "lane": 0,
+                    "at": "0",
+                    "start": "0",
+                    "end": "24",
+                    "speed": 0.995,
+                },
+                {
+                    "id": "s1",
+                    "source_id": srcs[1].id,
+                    "domain": "video",
+                    "lane": 1,
+                    "at": "0",
+                    "start": "0",
+                    "end": "24",
+                },
+                {
+                    "id": "s2",
+                    "source_id": srcs[2].id,
+                    "domain": "video",
+                    "lane": 2,
+                    "at": "0",
+                    "start": "0",
+                    "end": "24",
+                },
+            ],
+            "filters": [vm_f],
+        }
+        plan = visionmixer.plan_vision_mix(db, doc, vm_f, compute_motion=False)
+        alice_s = sum(seg.end - seg.start for seg in plan.segments if seg.tiles[0].shot_id in ("s0", "s1"))
+        bob_s = sum(seg.end - seg.start for seg in plan.segments if seg.tiles[0].shot_id == "s2")
+        # Bob (1 clip) should get close to 50% of screen time rather than 33%
+        assert bob_s >= 9.0
+        assert alice_s >= 9.0
+        # Speed on s0 is propagated onto VisionTileOut
+        s0_tiles = [t for seg in plan.segments for t in seg.tiles if t.shot_id == "s0"]
+        assert s0_tiles
+        assert all(abs(t.speed - 0.995) < 1e-6 for t in s0_tiles)
+
+        # Group shot case: Clip 0 = Alice alone, Clip 1 = Alice + Bob -> Clip 1 must be shown substantially
+        # so Bob achieves a healthy participation rate even though Alice appears in both clips.
+        face_by_src[srcs[1].id] = [
+            visionmixer._FaceSample(float(t), (0.2, 0.2, 0.4, 0.6), 0.95, 2, 100)  # pyright: ignore[reportPrivateUsage]
+            for t in range(25)
+        ] + [
+            visionmixer._FaceSample(float(t), (0.6, 0.2, 0.8, 0.6), 0.95, 4, 200)  # pyright: ignore[reportPrivateUsage]
+            for t in range(25)
+        ]
+        doc_grp = {
+            "shots": [
+                {
+                    "id": "s0",
+                    "source_id": srcs[0].id,
+                    "domain": "video",
+                    "lane": 0,
+                    "at": "0",
+                    "start": "0",
+                    "end": "24",
+                },
+                {
+                    "id": "s1",
+                    "source_id": srcs[1].id,
+                    "domain": "video",
+                    "lane": 1,
+                    "at": "0",
+                    "start": "0",
+                    "end": "24",
+                },
+            ],
+            "filters": [vm_f],
+        }
+        plan_grp = visionmixer.plan_vision_mix(db, doc_grp, vm_f, compute_motion=False)
+        group_s = sum(seg.end - seg.start for seg in plan_grp.segments if seg.tiles[0].shot_id == "s1")
+        assert group_s >= 14.0
+
+
+def test_render_vision_mix_exact_frame_counts_and_speed(engine: Engine, tmp_path: Path, monkeypatch: Any) -> None:
+    """`render_vision_mix` encodes exact integer frame counts (`-frames:v`), uses `eof_action=repeat`, and applies
+    `setpts` when `tile.speed != 1.0` so video never drifts out of sync with audio across fractional cuts."""
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"clip" * 64)
+    with Session(engine, expire_on_commit=False) as db:
+        src, _ = sources.add(db, str(clip), probe=answer(TAPE))
+        db.commit()
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[bytes]:
+        calls.append(list(cmd))
+        Path(cmd[-1]).write_bytes(b"mp4")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(media, "tool", lambda name: f"/usr/bin/{name}")
+
+    # 10 fractional segments of 0.37s each = 3.70s total -> 92.5 frames -> round(3.70 * 25) = 92 frames total
+    segs = [
+        visionmixer.VisionSegmentOut(
+            start=round(i * 0.37, 4),
+            end=round((i + 1) * 0.37, 4),
+            layout="single",
+            tiles=[
+                visionmixer.VisionTileOut(
+                    shot_id="s1",
+                    source_id=src.id,
+                    lane=0,
+                    src_start=round(i * 0.37 * 0.997, 4),
+                    src_end=round((i + 1) * 0.37 * 0.997, 4),
+                    rect=visionmixer.RectOut(x=0, y=0, w=1, h=1),
+                    crop=visionmixer.RectOut(x=0, y=0, w=1, h=1),
+                    speed=0.997,
+                    area_share=1.0,
+                    boost_db=0.0,
+                    score=1.0,
+                )
+            ],
+        )
+        for i in range(10)
+    ]
+    out_mp4 = tmp_path / "synced.mp4"
+    visionmixer.render_vision_mix(segs, {src.id: src}, str(out_mp4), width=320, height=180, fps=25.0, total_s=3.70)
+    assert out_mp4.is_file()
+    seg_cmds = [c for c in calls if "-frames:v" in c]
+    assert len(seg_cmds) == 10
+    total_frames = sum(int(c[c.index("-frames:v") + 1]) for c in seg_cmds)
+    assert total_frames == round(3.70 * 25.0)
+    assert all("eof_action=repeat" in " ".join(c) for c in seg_cmds)
+    assert all("shortest=1" not in " ".join(c) for c in seg_cmds)
+    assert all("setpts=(PTS-STARTPTS)/0.997000" in " ".join(c) for c in seg_cmds)

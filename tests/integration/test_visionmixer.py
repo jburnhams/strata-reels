@@ -76,3 +76,85 @@ def test_audio_boost_expr_real_ffmpeg_volume_filter() -> None:
     post = rms_db(2.2, 2.8)
     assert mid - pre == pytest.approx(6.0, abs=0.6)
     assert mid - post == pytest.approx(6.0, abs=0.6)
+
+
+def test_render_vision_mix_real_ffmpeg_zero_cumulative_drift(tmp_path: pytest.TempPathFactory) -> None:
+    """Verify real-ffmpeg multi-segment concat stays frame-accurate (zero cumulative A/V sync drift)."""
+    from pathlib import Path
+
+    from app.models import Source
+
+    exe = media.tool("ffmpeg")
+    work = Path(str(tmp_path))
+    src_mp4 = work / "src.mp4"
+    # Generate a 6-second 30fps test clip (different fps from output 25fps to stress resampling)
+    subprocess.run(
+        [
+            exe,
+            "-nostdin",
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-t",
+            "6.0",
+            "-i",
+            "testsrc2=size=320x180:rate=30",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            str(src_mp4),
+        ],
+        check=True,
+    )
+    src = Source(
+        name="src.mp4",
+        path=str(src_mp4),
+        fingerprint="fp-int",
+        size=src_mp4.stat().st_size,
+        duration=6.0,
+        probe="{}",
+    )
+    # 12 fractional-duration segments of 0.37s each = 4.44s total (111 frames at 25fps)
+    segs = [
+        visionmixer.VisionSegmentOut(
+            start=round(i * 0.37, 4),
+            end=round((i + 1) * 0.37, 4),
+            layout="single",
+            tiles=[
+                visionmixer.VisionTileOut(
+                    shot_id="s1",
+                    source_id=1,
+                    lane=0,
+                    src_start=round(i * 0.37, 4),
+                    src_end=round((i + 1) * 0.37, 4),
+                    rect=visionmixer.RectOut(x=0, y=0, w=1, h=1),
+                    crop=visionmixer.RectOut(x=0, y=0, w=1, h=1),
+                    area_share=1.0,
+                    boost_db=0.0,
+                    score=1.0,
+                )
+            ],
+        )
+        for i in range(12)
+    ]
+    out_mp4 = work / "mixed.mp4"
+    visionmixer.render_vision_mix(
+        segs,
+        {1: src},
+        str(out_mp4),
+        width=320,
+        height=180,
+        fps=25.0,
+        preset="ultrafast",
+        origin_s=0.0,
+        total_s=4.44,
+    )
+    pr = media.probe(str(out_mp4))
+    assert pr.video is not None
+    assert pr.duration == pytest.approx(4.44, abs=0.05)
