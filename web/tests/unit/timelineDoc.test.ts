@@ -161,18 +161,31 @@ describe('timeline document', () => {
     const mutedDoc = readDoc({ shots: [{ ...v0, video_mute: true }, a0], groups: [] })
     expect(visibleVideoAt(mutedDoc, 2)).toBeNull()
 
-    // Backing-track subtraction marks overlapping non-reference shots as subtracted (0-based srcStart)
-    const lateShot = { ...shot, id: 'v_late', source_id: 4, lane: 0, at: '20', start: '5', end: '10', mute: false, speed: 0.998, stems: [] }
+    // Backing-track split marks overlapping non-reference main audio AND stems with splitSig (0-based srcStart)
+    const lateShot = {
+      ...shot,
+      id: 'v_late',
+      source_id: 4,
+      lane: 0,
+      at: '20',
+      start: '5',
+      end: '10',
+      mute: false,
+      speed: 0.998,
+      stems: [{ stem: 'speech', gain_db: 0, mute: false }],
+    }
     const subDoc = readDoc({
-      shots: [{ ...v0, start: '3', end: '13', stems: [] }, a0, lateShot],
+      shots: [{ ...v0, start: '3', end: '13', mute: false, stems: [{ stem: 'speech', gain_db: 0, mute: false }] }, a0, lateShot],
       groups: [],
       subtract_audio: { reference_shot_id: 'a0', amount: 0.75 },
     })
     expect(subDoc.subtract_audio).toEqual({ reference_shot_id: 'a0', amount: 0.75 })
     const subTracks = activeAudioTracksOf(subDoc, names)
-    expect(subTracks.find(t => t.shotId === 'v0')).toMatchObject({ subtracted: true, srcStart: 0 })
-    expect(subTracks.find(t => t.shotId === 'a0')?.subtracted).toBeUndefined()
-    expect(subTracks.find(t => t.shotId === 'v_late')).toMatchObject({ srcStart: 5, speed: 0.998 })
-    expect(subTracks.find(t => t.shotId === 'v_late')?.subtracted).toBeUndefined()
+    expect(subTracks.find(t => t.id === 'v0:main')).toMatchObject({ srcStart: 0, splitSig: expect.any(String) })
+    expect(subTracks.find(t => t.id === 'v0:speech')).toMatchObject({ srcStart: 0, splitSig: expect.any(String) })
+    expect(subTracks.find(t => t.shotId === 'a0')?.splitSig).toBeUndefined()
+    expect(subTracks.find(t => t.id === 'v_late:main')).toMatchObject({ srcStart: 5, speed: 0.998 })
+    expect(subTracks.find(t => t.id === 'v_late:speech')).toMatchObject({ srcStart: 5, speed: 0.998 })
+    expect(subTracks.find(t => t.id === 'v_late:main')?.splitSig).toBeUndefined()
   })
 })

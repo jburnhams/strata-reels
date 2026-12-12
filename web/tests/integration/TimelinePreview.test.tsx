@@ -117,29 +117,31 @@ describe('TimelinePreview', () => {
           srcStart: 0,
           length: 5,
           gainDb: 0,
-          subtracted: true,
+          splitSig: 'a0:0:0:5:1:0:5',
         },
         7,
-        3,
+        'clean',
       ),
-    ).toContain('/api/projects/7/timeline/subtracted/v0?rev=3')
+    ).toContain('/api/projects/7/timeline/subtracted/v0?part=clean&sig=a0%3A0%3A0%3A5%3A1%3A0%3A5')
     expect(
       trackAudioUrl(
         {
-          id: 'v0:main',
+          id: 'v0:speech',
           shotId: 'v0',
           sourceId: 1,
-          label: 'Cam 1',
-          kind: 'main',
+          label: 'Cam 1 · Speech',
+          kind: 'stem',
+          stem: 'speech',
           at: 0,
           srcStart: 0,
           length: 5,
           gainDb: 0,
-          subtracted: true,
+          splitSig: 'a0:0:0:5:1:0:5',
         },
         7,
+        'bleed',
       ),
-    ).toContain('/api/projects/7/timeline/subtracted/v0?rev=0')
+    ).toContain('/api/projects/7/timeline/subtracted/v0?part=bleed&sig=a0%3A0%3A0%3A5%3A1%3A0%3A5&stem=speech')
 
     // Null element is a no-op
     syncElement(null, 1, true, 0.5)
@@ -288,9 +290,36 @@ describe('TimelinePreview', () => {
         activeVideoLane={null}
         onActiveVideoLaneChange={onActiveVideoLaneChange}
         projectId={2}
+        gainOverrides={{ a0: -6 }}
       />,
     )
     expect(screen.getByText(/-75% backing/)).toBeInTheDocument()
+    // Split track renders both clean and bleed <audio> elements; bleed snaps to clean if drifted while playing
+    const audios = Array.from(document.querySelectorAll('audio'))
+    const cleanEl = audios.find(a => a.src.includes('part=clean'))
+    const bleedEl = audios.find(a => a.src.includes('part=bleed'))
+    expect(cleanEl).toBeTruthy()
+    expect(bleedEl).toBeTruthy()
+    expect(bleedEl?.volume).toBeCloseTo(0.25, 2)
+    if (cleanEl && bleedEl) {
+      cleanEl.currentTime = 0
+      bleedEl.currentTime = 0.05
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Play preview' }))
+    expect(bleedEl?.currentTime).toBe(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Pause preview' }))
+    rerender(
+      <TimelinePreview
+        doc={subDoc}
+        duration={5}
+        nameOf={names}
+        position={6}
+        onPositionChange={onPositionChange}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onActiveVideoLaneChange}
+        projectId={2}
+      />,
+    )
 
     const emptyAudioDoc = readDoc({
       shots: [{ id: 'only', source_id: 1, lane: 0, at: '0', start: '0', end: '2', gain_db: 0, mute: true, stems: [] }],

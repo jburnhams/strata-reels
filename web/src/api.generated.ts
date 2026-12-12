@@ -711,7 +711,7 @@ export interface paths {
         };
         /**
          * Get Timeline Subtracted
-         * @description Stream a shot's main audio with the timeline's reference backing track subtracted (cached FLAC).
+         * @description Stream one half (`clean` or `bleed`) of a shot's main audio or stem split against the timeline's reference backing track.
          */
         get: operations["get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get"];
         put?: never;
@@ -5903,7 +5903,10 @@ export interface operations {
     get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get: {
         parameters: {
             query?: {
+                part?: "clean" | "bleed";
+                stem?: string | null;
                 rev?: number | null;
+                sig?: string | null;
             };
             header?: never;
             path: {

@@ -51,13 +51,13 @@ export type ActiveAudioTrack = {
   length: number
   gainDb: number
   speed?: number
-  subtracted?: boolean
+  splitSig?: string
 }
 
 /** Every enabled audio track and stem across all video & audio shots on the timeline. */
 export function activeAudioTracksOf(doc: Doc, nameOf: (sourceId: number) => string): ActiveAudioTrack[] {
   const out: ActiveAudioTrack[] = []
-  const sub = doc.subtract_audio && doc.subtract_audio.amount > 0 ? doc.subtract_audio : null
+  const sub = doc.subtract_audio ?? null
   const refShot = sub ? doc.shots.find(x => x.id === sub.reference_shot_id) : undefined
   const refAt = refShot ? seconds(refShot.at) : 0
   const refEnd = refShot ? refAt + lengthOf(refShot) : 0
@@ -65,8 +65,9 @@ export function activeAudioTracksOf(doc: Doc, nameOf: (sourceId: number) => stri
     const at = seconds(s.at)
     const srcStart = seconds(s.start)
     const length = lengthOf(s)
+    const overlapsRef = Boolean(refShot && s.id !== refShot.id && Math.min(at + length, refEnd) - Math.max(at, refAt) >= 0.1)
+    const splitSig = overlapsRef && refShot ? `${refShot.id}:${at}:${srcStart}:${length}:${s.speed ?? 1}:${refAt}:${refEnd}` : undefined
     if (mainAudioEnabled(s)) {
-      const overlapsRef = Boolean(refShot && s.id !== refShot.id && Math.min(at + length, refEnd) - Math.max(at, refAt) >= 0.1)
       out.push({
         id: `${s.id}:main`,
         shotId: s.id,
@@ -74,10 +75,10 @@ export function activeAudioTracksOf(doc: Doc, nameOf: (sourceId: number) => stri
         label: nameOf(s.source_id),
         kind: 'main',
         at,
-        srcStart: overlapsRef ? 0 : srcStart,
+        srcStart: splitSig ? 0 : srcStart,
         length,
         gainDb: s.gain_db,
-        ...(overlapsRef ? { subtracted: true } : s.speed && s.speed !== 1 ? { speed: s.speed } : {}),
+        ...(splitSig ? { splitSig } : s.speed && s.speed !== 1 ? { speed: s.speed } : {}),
       })
     }
     for (const st of s.stems) {
@@ -90,9 +91,10 @@ export function activeAudioTracksOf(doc: Doc, nameOf: (sourceId: number) => stri
           kind: 'stem',
           stem: st.stem,
           at,
-          srcStart,
+          srcStart: splitSig ? 0 : srcStart,
           length,
           gainDb: st.gain_db,
+          ...(splitSig ? { splitSig } : s.speed && s.speed !== 1 ? { speed: s.speed } : {}),
         })
       }
     }

@@ -51,10 +51,11 @@ def test_subtract_reference_reduces_backing_bleed_and_handles_stereo_and_lags():
     assert bs == 0.0
     assert subtract._stft(tiny, 512, 128).shape == (0, 257)  # pyright: ignore[reportPrivateUsage]
 
-    # Full subtraction reduces bleed band energy substantially
-    cleaned, bleed_frac = subtract.subtract_reference(mic, ref, strength=1.0, sr=sr, n_fft=512, hop=128)
+    # Full subtraction reduces bleed band energy substantially and split_reference is an exact additive decomposition
+    cleaned, bleed_part, bleed_frac = subtract.split_reference(mic, ref, sr=sr, n_fft=512, hop=128)
     assert bleed_frac > 0.15
     assert float(np.sqrt(np.mean(cleaned**2))) < float(np.sqrt(np.mean(mic**2))) * 0.85
+    assert np.allclose(cleaned + bleed_part, mic, atol=1e-5)
 
     # Stereo (2, N) input and negative fine-lag (-32 ms), plus piecewise sync_points
     bleed_neg = np.zeros_like(ref)
@@ -127,7 +128,7 @@ def test_subtract_edit_route_streaming_and_render_plan(client: TestClient, engin
         doc, a_ids = timeline_doc.add(doc, a1.id, [("0", "1")], how="source", name="song", at="0.5", domain="audio")
         rev = timelines.save(s, p, None, doc, label="seed", author="test")
         s.commit()
-        pid, rev_id, v_shot, a_shot = p.id, rev.id, v_ids[0], a_ids[0]
+        pid, rev_id, v1_id, v_shot, a_shot = p.id, rev.id, v1.id, v_ids[0], a_ids[0]
 
     base = f"/api/projects/{pid}/timeline"
     # Before subtraction is enabled, streaming returns 404
@@ -140,16 +141,7 @@ def test_subtract_edit_route_streaming_and_render_plan(client: TestClient, engin
     )
     assert bad.status_code == 400
 
-    # Enable 75% subtraction
-    r1 = client.post(
-        f"{base}/edit",
-        json={"base": rev_id, "op": "subtract", "reference_shot_id": a_shot, "amount": 0.75},
-    )
-    assert r1.status_code == 200, r1.text
-    assert r1.json()["doc"]["subtract_audio"] == {"reference_shot_id": a_shot, "amount": 0.75}
-    assert "75%" in r1.json()["label"]
-
-    # Mock ffmpeg decode/encode for deterministic fast streaming + render planning
+    # Mock ffmpeg decode/encode for deterministic fast precompute + streaming + render planning
     calls = {"encode": 0}
 
     def fake_decode(
@@ -166,26 +158,46 @@ def test_subtract_edit_route_streaming_and_render_plan(client: TestClient, engin
 
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "wb") as f:
-            f.write(b"fLaC-subtracted")
+            f.write(b"fLaC-bleed" if dest.endswith(".bleed.flac") else b"fLaC-clean")
 
     monkeypatch.setattr(subtract, "decode_stereo", fake_decode)
     monkeypatch.setattr(subtract, "encode_flac", fake_encode)
 
-    # First GET computes and caches FLAC; second GET serves from cache without re-encoding
-    resp1 = client.get(f"{base}/subtracted/{v_shot}")
-    assert resp1.status_code == 200
-    assert resp1.headers["content-type"] == "audio/flac"
-    assert resp1.content == b"fLaC-subtracted"
-    assert calls["encode"] == 1
+    # Enable 75% subtraction (pre-splits clean + bleed FLAC pair once)
+    r1 = client.post(
+        f"{base}/edit",
+        json={"base": rev_id, "op": "subtract", "reference_shot_id": a_shot, "amount": 0.75},
+    )
+    assert r1.status_code == 200, r1.text
+    assert r1.json()["doc"]["subtract_audio"] == {"reference_shot_id": a_shot, "amount": 0.75}
+    assert "75%" in r1.json()["label"]
+    assert calls["encode"] == 2  # clean + bleed
 
-    resp2 = client.get(f"{base}/subtracted/{v_shot}?rev={r1.json()['revision']}")
-    assert resp2.status_code == 200
-    assert calls["encode"] == 1
+    # GET streams both clean and bleed directly from the warm cache without re-encoding
+    resp_clean = client.get(f"{base}/subtracted/{v_shot}?part=clean")
+    assert resp_clean.status_code == 200
+    assert resp_clean.headers["content-type"] == "audio/flac"
+    assert resp_clean.content == b"fLaC-clean"
 
-    # Reference shot itself has no subtracted audio -> 404
+    resp_bleed = client.get(f"{base}/subtracted/{v_shot}?part=bleed&sig=test")
+    assert resp_bleed.status_code == 200
+    assert resp_bleed.content == b"fLaC-bleed"
+    assert calls["encode"] == 2
+
+    # Changing subtraction amount to 0.25 or 0.0 reuses the exact same cached split (zero re-encoding!)
+    r_mid = client.post(
+        f"{base}/edit",
+        json={"base": r1.json()["revision"], "op": "subtract", "reference_shot_id": a_shot, "amount": 0.25},
+    )
+    assert r_mid.status_code == 200
+    assert r_mid.json()["doc"]["subtract_audio"] == {"reference_shot_id": a_shot, "amount": 0.25}
+    assert calls["encode"] == 2
+
+    # Missing stem returns 404; reference shot itself returns 404
+    assert client.get(f"{base}/subtracted/{v_shot}?part=clean&stem=nonexistent").status_code == 404
     assert client.get(f"{base}/subtracted/{a_shot}").status_code == 404
 
-    # Non-overlapping shot, silent video shot, and empty decode return None from ensure_subtracted
+    # Non-overlapping shot, silent video shot, and empty decode return None from ensure_split
     with Session(engine) as s:
         proj = projects.get(s, pid)
         silent_f = tmp_path / "silent_sub.mp4"
@@ -201,33 +213,48 @@ def test_subtract_edit_route_streaming_and_render_plan(client: TestClient, engin
         d_extra, far_ids = timeline_doc.add(
             d_extra, silent_src.id, [("0", "2")], how="source", name="far", at="20", lane=1
         )
-        assert subtract.ensure_subtracted(s, d_extra, far_ids[0], a_shot, 0.75) is None
-        assert subtract.ensure_subtracted(s, d_extra, late_ids[0], a_shot, 0.75) is None
+        assert subtract.ensure_split(s, d_extra, far_ids[0], a_shot) is None
+        assert subtract.ensure_split(s, d_extra, late_ids[0], a_shot) is None
+        # Empty decode on a fresh shot returns None
+        d_extra, empty_ids = timeline_doc.add(
+            d_extra, v1_id, [("0", "2")], how="source", name="empty", at="0.1", lane=2
+        )
         monkeypatch.setattr(subtract, "decode_stereo", lambda *_a, **_k: np.zeros((2, 0), dtype=np.float32))
-        assert subtract.ensure_subtracted(s, r1.json()["doc"], v_shot, a_shot, 0.5) is None
+        assert subtract.ensure_split(s, d_extra, empty_ids[0], a_shot) is None
         monkeypatch.setattr(subtract, "decode_stereo", fake_decode)
 
-    # Render plan uses the subtracted FLAC for v_shot and original audio for a_shot
+    # Render plan mixes clean + attenuated bleed for v_shot (amount=0.75) and original audio for a_shot
     with Session(engine) as s:
         proj = projects.get(s, pid)
         plan = timeline_render.plan(s, proj, r1.json()["doc"], timeline_render.PREVIEW)
         assert plan.custom_audio is True
-        by_shot = {t.shot: t for t in plan.mix_audio}
-        assert by_shot[v_shot].stem_key.startswith("sub:")
-        assert by_shot[a_shot].stem_key == ""
+        v_tracks = [t for t in plan.mix_audio if t.shot == v_shot]
+        a_tracks = [t for t in plan.mix_audio if t.shot == a_shot]
+        assert len(v_tracks) == 2
+        assert any(t.stem_key.startswith("sub:clean:") for t in v_tracks)
+        assert any(t.stem_key.startswith("sub:bleed:") and t.gain_db < -10.0 for t in v_tracks)
+        assert len(a_tracks) == 1
+        assert a_tracks[0].stem_key == ""
 
-    # Clearing subtraction (amount=0) removes subtract_audio
+    # Setting amount=0.0 keeps subtract_audio active (so browser doesn't reload audio); reference_shot_id=None clears it
     r2 = client.post(
         f"{base}/edit",
-        json={"base": r1.json()["revision"], "op": "subtract", "reference_shot_id": a_shot, "amount": 0.0},
+        json={"base": r_mid.json()["revision"], "op": "subtract", "reference_shot_id": a_shot, "amount": 0.0},
     )
     assert r2.status_code == 200
-    assert "subtract_audio" not in r2.json()["doc"]
+    assert r2.json()["doc"]["subtract_audio"] == {"reference_shot_id": a_shot, "amount": 0.0}
+
+    r2_clear = client.post(
+        f"{base}/edit",
+        json={"base": r2.json()["revision"], "op": "subtract", "reference_shot_id": None, "amount": 0.0},
+    )
+    assert r2_clear.status_code == 200
+    assert "subtract_audio" not in r2_clear.json()["doc"]
 
     # Re-enabling then deleting the reference shot clears subtract_audio automatically
     r3 = client.post(
         f"{base}/edit",
-        json={"base": r2.json()["revision"], "op": "subtract", "reference_shot_id": a_shot, "amount": 0.5},
+        json={"base": r2_clear.json()["revision"], "op": "subtract", "reference_shot_id": a_shot, "amount": 0.5},
     )
     assert r3.status_code == 200
     r4 = client.post(
@@ -236,3 +263,88 @@ def test_subtract_edit_route_streaming_and_render_plan(client: TestClient, engin
     )
     assert r4.status_code == 200
     assert "subtract_audio" not in r4.json()["doc"]
+
+
+def test_subtract_splits_stems_and_renders_stem_halves(client: TestClient, engine, tmp_path, monkeypatch):
+    import os
+
+    from app import results as results_mod
+    from app import settings as settings_mod
+    from app import stems as stems_mod
+
+    audio_probe = {**TAPE, "streams": [st for st in TAPE["streams"] if st["codec_type"] == "audio"]}
+    with Session(engine) as s:
+        v1_f = tmp_path / "cam1.mp4"
+        v1_f.write_bytes(b"v1" * 200)
+        v1, _ = sources.add(s, str(v1_f), probe=answer(TAPE))
+        a1_f = tmp_path / "song.mp3"
+        a1_f.write_bytes(b"a1" * 200)
+        a1, _ = sources.add(s, str(a1_f), probe=answer(audio_probe))
+        # Seed a separated speech stem for v1
+        rel = os.path.join("stems", f"src-{v1.id}")
+        folder = os.path.join(settings_mod.SETTINGS.home(), rel)
+        os.makedirs(folder, exist_ok=True)
+        for name in stems_mod.ALL_STEMS:
+            with open(os.path.join(folder, f"{name}.flac"), "wb") as f:
+                f.write(b"fLaC-stem")
+        results_mod.record(
+            s,
+            v1,
+            stems_mod.KIND,
+            results_mod.Provenance(role=stems_mod.ROLE, model="m", settings_hash="h"),
+            inputs=[v1.sha256 or ""],
+            parameters=stems_mod.PARAMETERS,
+            payload={"stems": {n: f"{n}.flac" for n in stems_mod.ALL_STEMS}},
+            file=rel,
+        )
+        p = projects.create(s, "Stem Subtract")
+        projects.add_source(s, p, v1)
+        projects.add_source(s, p, a1)
+        doc = timeline_doc.empty()
+        doc, v_ids = timeline_doc.add(doc, v1.id, [("0", "2")], how="source", name="cam1", at="0")
+        doc, a_ids = timeline_doc.add(doc, a1.id, [("0", "1")], how="source", name="song", at="0.5", domain="audio")
+        doc = timeline_doc.set_audio(
+            doc, v_ids[0], mute=True, stems=[{"stem": "speech", "gain_db": 0.0, "mute": False}]
+        )
+        rev = timelines.save(s, p, None, doc, label="seed", author="test")
+        s.commit()
+        pid, rev_id, v_shot, a_shot = p.id, rev.id, v_ids[0], a_ids[0]
+
+    def fake_decode(_path: str, *, start: float, duration: float, sr: int = subtract.SR, speed: float = 1.0):
+        n = max(1, round(duration * sr))
+        t = np.arange(n, dtype=np.float32) / sr
+        w = np.sin(2 * np.pi * 440.0 * t + start).astype(np.float32)
+        return np.stack([w, w], axis=0)
+
+    def fake_encode(_audio: np.ndarray, dest: str, *, sr: int = subtract.SR) -> None:
+        import os
+
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as f:
+            f.write(b"fLaC-stem-bleed" if dest.endswith(".bleed.flac") else b"fLaC-stem-clean")
+
+    monkeypatch.setattr(subtract, "decode_stereo", fake_decode)
+    monkeypatch.setattr(subtract, "encode_flac", fake_encode)
+
+    base = f"/api/projects/{pid}/timeline"
+    r1 = client.post(
+        f"{base}/edit",
+        json={"base": rev_id, "op": "subtract", "reference_shot_id": a_shot, "amount": 0.5},
+    )
+    assert r1.status_code == 200, r1.text
+
+    # Stream both clean and bleed halves of the speech stem
+    rc = client.get(f"{base}/subtracted/{v_shot}?part=clean&stem=speech")
+    rb = client.get(f"{base}/subtracted/{v_shot}?part=bleed&stem=speech")
+    assert rc.status_code == 200
+    assert rc.content == b"fLaC-stem-clean"
+    assert rb.status_code == 200
+    assert rb.content == b"fLaC-stem-bleed"
+
+    # Render plan splits the enabled speech stem into clean + attenuated bleed tracks
+    with Session(engine) as s:
+        proj = projects.get(s, pid)
+        plan = timeline_render.plan(s, proj, r1.json()["doc"], timeline_render.FULL)
+        v_tracks = [t for t in plan.mix_audio if t.shot == v_shot]
+        assert any(t.label == "speech" and "clean:" in t.stem_key for t in v_tracks)
+        assert any(t.label == "speech:bleed" and "bleed:" in t.stem_key for t in v_tracks)

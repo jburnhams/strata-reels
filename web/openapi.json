@@ -8953,7 +8953,7 @@
   },
   "/api/projects/{project_id}/timeline/subtracted/{shot_id}": {
    "get": {
-    "description": "Stream a shot's main audio with the timeline's reference backing track subtracted (cached FLAC).",
+    "description": "Stream one half (`clean` or `bleed`) of a shot's main audio or stem split against the timeline's reference backing track.",
     "operationId": "get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get",
     "parameters": [
      {
@@ -8976,6 +8976,36 @@
      },
      {
       "in": "query",
+      "name": "part",
+      "required": false,
+      "schema": {
+       "default": "clean",
+       "enum": [
+        "clean",
+        "bleed"
+       ],
+       "title": "Part",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "stem",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Stem"
+      }
+     },
+     {
+      "in": "query",
       "name": "rev",
       "required": false,
       "schema": {
@@ -8988,6 +9018,22 @@
         }
        ],
        "title": "Rev"
+      }
+     },
+     {
+      "in": "query",
+      "name": "sig",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Sig"
       }
      }
     ],

@@ -32,6 +32,7 @@ import datetime
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
 import subprocess
@@ -211,25 +212,69 @@ def _plan_mix_audio(
         tl_at = ca - origin
         s_speed = float(s.get("speed") or 1.0)
         has_audio = media.Probe.from_json(source.path, source.probe).audio is not None
+
+        def _add_split(
+            clean_path: str,
+            bleed_path: str,
+            split_key: str,
+            *,
+            shot_id: str,
+            source_id: int,
+            split_start: Fraction,
+            split_end: Fraction,
+            at_tl: Fraction,
+            label: str,
+            gain_db: float,
+            prefix: str,
+        ) -> None:
+            tracks.append(
+                MixTrack(
+                    shot=shot_id,
+                    source_id=source_id,
+                    path=clean_path,
+                    label=label,
+                    src_start=split_start,
+                    src_end=split_end,
+                    timeline_at=at_tl,
+                    gain_db=gain_db,
+                    stem_key=f"{prefix}clean:{split_key}",
+                )
+            )
+            if sub_amt < 1.0:
+                bleed_db = gain_db + 20.0 * math.log10(max(1e-6, 1.0 - sub_amt))
+                tracks.append(
+                    MixTrack(
+                        shot=shot_id,
+                        source_id=source_id,
+                        path=bleed_path,
+                        label=f"{label}:bleed",
+                        src_start=split_start,
+                        src_end=split_end,
+                        timeline_at=at_tl,
+                        gain_db=bleed_db,
+                        stem_key=f"{prefix}bleed:{split_key}:{round(sub_amt, 3)}",
+                    )
+                )
+
         if timeline_doc.main_audio_enabled(s) and has_audio:
             sub_res = (
-                subtract_mod.ensure_subtracted(db, doc, s["id"], sub_ref, sub_amt)
+                subtract_mod.ensure_split(db, doc, s["id"], sub_ref)
                 if sub_ref is not None and sub_amt > 0.0 and s["id"] != sub_ref
                 else None
             )
             if sub_res is not None:
-                tracks.append(
-                    MixTrack(
-                        shot=s["id"],
-                        source_id=source.id,
-                        path=sub_res[0],
-                        label="main",
-                        src_start=ca - a,
-                        src_end=cb - a,
-                        timeline_at=tl_at,
-                        gain_db=float(s.get("gain_db", 0.0)),
-                        stem_key=f"sub:{sub_res[1]}",
-                    )
+                _add_split(
+                    sub_res[0],
+                    sub_res[1],
+                    sub_res[2],
+                    shot_id=s["id"],
+                    source_id=source.id,
+                    split_start=ca - a,
+                    split_end=cb - a,
+                    at_tl=tl_at,
+                    label="main",
+                    gain_db=float(s.get("gain_db", 0.0)),
+                    prefix="sub:",
                 )
             else:
                 tracks.append(
@@ -252,21 +297,42 @@ def _plan_mix_audio(
             mix = {st["stem"]: {"gain_db": st.get("gain_db", 0.0), "mute": False} for st in enabled_stems}
             stem_key, found = stems_mod.resolve_clip_stems(db, source, mix)
             for st in found:
-                if str(st["name"]) in enabled_names and not st["mute"]:
-                    tracks.append(
-                        MixTrack(
-                            shot=s["id"],
-                            source_id=source.id,
-                            path=str(st["path"]),
-                            label=str(st["name"]),
-                            src_start=src_start,
-                            src_end=src_end,
-                            timeline_at=tl_at,
-                            gain_db=float(st["gain_db"]),
-                            stem_key=stem_key,
-                            speed=s_speed,
-                        )
+                st_name = str(st["name"])
+                if st_name in enabled_names and not st["mute"]:
+                    st_split = (
+                        subtract_mod.ensure_split(db, doc, s["id"], sub_ref, stem=st_name)
+                        if sub_ref is not None and sub_amt > 0.0 and s["id"] != sub_ref
+                        else None
                     )
+                    if st_split is not None:
+                        _add_split(
+                            st_split[0],
+                            st_split[1],
+                            st_split[2],
+                            shot_id=s["id"],
+                            source_id=source.id,
+                            split_start=ca - a,
+                            split_end=cb - a,
+                            at_tl=tl_at,
+                            label=st_name,
+                            gain_db=float(st["gain_db"]),
+                            prefix=f"sub:{stem_key}:",
+                        )
+                    else:
+                        tracks.append(
+                            MixTrack(
+                                shot=s["id"],
+                                source_id=source.id,
+                                path=str(st["path"]),
+                                label=st_name,
+                                src_start=src_start,
+                                src_end=src_end,
+                                timeline_at=tl_at,
+                                gain_db=float(st["gain_db"]),
+                                stem_key=stem_key,
+                                speed=s_speed,
+                            )
+                        )
     return tuple(tracks)
 
 

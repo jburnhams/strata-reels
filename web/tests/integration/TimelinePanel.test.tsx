@@ -503,7 +503,7 @@ describe('Timeline tab', () => {
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[2]?.mute).toBe(false))
   })
 
-  it('adjusts backing-track subtraction and master audio volume independently', async () => {
+  it('mixes backing-track subtraction and master audio volume in real time', async () => {
     const { fireEvent } = await import('@testing-library/react')
     setupMultiCam()
     openApp('/projects/1?tab=timeline')

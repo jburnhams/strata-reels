@@ -18,11 +18,13 @@ import {
 export const gainToVolume = (db: number): number => Math.min(1, Math.max(0, 10 ** (db / 20)))
 
 /** URL of one audio track or stem for synchronized `<audio>` playback. */
-export const trackAudioUrl = (t: ActiveAudioTrack, projectId?: number, revision?: number | null): string => {
-  if (t.kind === 'stem' && t.stem) return api.url(`/api/sources/${t.sourceId}/stems/file/${encodeURIComponent(t.stem)}`)
-  if (t.subtracted && projectId !== undefined) {
-    return api.url(`/api/projects/${projectId}/timeline/subtracted/${encodeURIComponent(t.shotId)}?rev=${revision ?? 0}`)
+export const trackAudioUrl = (t: ActiveAudioTrack, projectId?: number, part?: 'clean' | 'bleed'): string => {
+  if (t.splitSig && part && projectId !== undefined) {
+    const q = new URLSearchParams({ part, sig: t.splitSig })
+    if (t.stem) q.set('stem', t.stem)
+    return api.url(`/api/projects/${projectId}/timeline/subtracted/${encodeURIComponent(t.shotId)}?${q.toString()}`)
   }
+  if (t.kind === 'stem' && t.stem) return api.url(`/api/sources/${t.sourceId}/stems/file/${encodeURIComponent(t.stem)}`)
   return api.url(`/api/sources/${t.sourceId}/audio`)
 }
 
@@ -54,7 +56,8 @@ export function TimelinePreview({
   onActiveVideoLaneChange,
   aspect,
   projectId,
-  revision,
+  subtractAmount,
+  gainOverrides,
 }: {
   doc: Doc
   duration: number
@@ -65,13 +68,15 @@ export function TimelinePreview({
   onActiveVideoLaneChange: (lane: number | null) => void
   aspect?: number
   projectId?: number
-  revision?: number | null
+  subtractAmount?: number
+  gainOverrides?: Record<string, number>
 }) {
   const [playing, setPlaying] = useState(false)
   const posRef = useRef(position)
   posRef.current = position
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const audioRefs = useRef(new Map<string, HTMLAudioElement>())
+  const subAmt = subtractAmount ?? doc.subtract_audio?.amount ?? 0
 
   const videoLanes = useMemo(() => {
     const byLane = new Map<number, DocShot>()
@@ -96,14 +101,26 @@ export function TimelinePreview({
         videoRef.current?.pause()
       }
       for (const tr of audioTracks) {
-        const el = audioRefs.current.get(tr.id)
         const inRange = t >= tr.at && t < tr.at + tr.length
         const rate = tr.speed ?? 1
         const localT = tr.srcStart + (t - tr.at) * rate
-        syncElement(el, inRange ? localT : tr.srcStart, isPlaying && inRange, gainToVolume(tr.gainDb), rate)
+        const gainDb = tr.kind === 'main' && gainOverrides?.[tr.shotId] !== undefined ? gainOverrides[tr.shotId]! : tr.gainDb
+        const vol = gainToVolume(gainDb)
+        if (tr.splitSig && projectId !== undefined) {
+          const cleanEl = audioRefs.current.get(`${tr.id}:clean`)
+          const bleedEl = audioRefs.current.get(`${tr.id}:bleed`)
+          syncElement(cleanEl, inRange ? localT : tr.srcStart, isPlaying && inRange, vol, 1)
+          syncElement(bleedEl, inRange ? localT : tr.srcStart, isPlaying && inRange, vol * Math.max(0, 1 - subAmt), 1)
+          if (cleanEl && bleedEl && isPlaying && inRange && Math.abs(bleedEl.currentTime - cleanEl.currentTime) > 0.02) {
+            bleedEl.currentTime = cleanEl.currentTime
+          }
+        } else {
+          const el = audioRefs.current.get(tr.id)
+          syncElement(el, inRange ? localT : tr.srcStart, isPlaying && inRange, vol, rate)
+        }
       }
     },
-    [doc, activeVideoLane, audioTracks],
+    [doc, activeVideoLane, audioTracks, projectId, subAmt, gainOverrides],
   )
 
   useEffect(() => {
@@ -212,7 +229,7 @@ export function TimelinePreview({
       <p className="type-caption text-muted-foreground">
         {(() => {
           const labels = [...new Set(audioTracks.map(t => t.label))]
-          const subPct = doc.subtract_audio && doc.subtract_audio.amount > 0 ? Math.round(doc.subtract_audio.amount * 100) : 0
+          const subPct = subAmt > 0 ? Math.round(subAmt * 100) : 0
           return (
             <>
               Audio mix ({labels.length}): {labels.length > 0 ? labels.join(', ') : 'Muted (enable an audio track or stem below)'}
@@ -223,19 +240,38 @@ export function TimelinePreview({
       </p>
 
       <div className="hidden" aria-hidden="true">
-        {audioTracks.map(tr => (
-          <audio
-            key={`${tr.id}:${tr.subtracted ? (revision ?? 0) : 0}`}
-            src={trackAudioUrl(tr, projectId, revision)}
-            preload="auto"
-            ref={el => {
-              if (el) audioRefs.current.set(tr.id, el)
-              else audioRefs.current.delete(tr.id)
-            }}
-          >
-            <track kind="captions" />
-          </audio>
-        ))}
+        {audioTracks.flatMap(tr =>
+          tr.splitSig && projectId !== undefined
+            ? (['clean', 'bleed'] as const).map(part => {
+                const refKey = `${tr.id}:${part}`
+                return (
+                  <audio
+                    key={`${refKey}:${tr.splitSig}`}
+                    src={trackAudioUrl(tr, projectId, part)}
+                    preload="auto"
+                    ref={el => {
+                      if (el) audioRefs.current.set(refKey, el)
+                      else audioRefs.current.delete(refKey)
+                    }}
+                  >
+                    <track kind="captions" />
+                  </audio>
+                )
+              })
+            : [
+                <audio
+                  key={tr.id}
+                  src={trackAudioUrl(tr, projectId)}
+                  preload="auto"
+                  ref={el => {
+                    if (el) audioRefs.current.set(tr.id, el)
+                    else audioRefs.current.delete(tr.id)
+                  }}
+                >
+                  <track kind="captions" />
+                </audio>,
+              ],
+        )}
       </div>
     </div>
   )

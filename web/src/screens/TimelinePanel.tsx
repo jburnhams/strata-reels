@@ -117,6 +117,8 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   const [position, setPosition] = useState(0)
   const [activeVideoLane, setActiveVideoLane] = useState<number | null>(null)
   const [alignReport, setAlignReport] = useState<AlignTimeline | null>(null)
+  const [liveSubPct, setLiveSubPct] = useState<number | null>(null)
+  const [liveRefGain, setLiveRefGain] = useState<number | null>(null)
   const zoom = useTimelineZoom({ initial: 1, min: 0.02, max: 120 })
   const player = useRef<EditListState | null>(null)
 
@@ -222,7 +224,10 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   // deleted twice: the server refuses an id it no longer has.
   const onDelete = (ids: string[]) => void remove.run(ids.filter(i => !isFilterItem(i) || filterById.has(filterOfItem(i))))
   const error = send.error ?? add.error ?? addAll.error ?? alignAudio.error ?? remove.error
-  const refAudio = useMemo(() => doc.shots.find(s => shotDomain(s) === 'audio'), [doc.shots])
+  const refAudio = useMemo(() => {
+    const refId = doc.subtract_audio?.reference_shot_id
+    return (refId ? doc.shots.find(s => s.id === refId) : undefined) ?? doc.shots.find(s => shotDomain(s) === 'audio')
+  }, [doc.shots, doc.subtract_audio?.reference_shot_id])
   // A filter's bar is chosen on its own: the shots chosen, the filter chosen, and what the Timeline shows chosen are three views of one set.
   const shotsChosen = [...selected].filter(i => !isFilterItem(i))
   const filterChosen = [...selected].filter(isFilterItem).map(filterOfItem)
@@ -428,6 +433,14 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   // Room past the last shot, or nothing could be moved later: the axis is always a little longer than the edit.
   const end = Math.max(tl.duration_seconds + 30, 60)
 
+  const savedSubPct = Math.round((refAudio && doc.subtract_audio?.reference_shot_id === refAudio.id ? doc.subtract_audio.amount : 0) * 100)
+  const displaySubPct = liveSubPct ?? savedSubPct
+  const displayRefGain = liveRefGain ?? Math.round(refAudio?.gain_db ?? 0)
+  const gainOverrides = useMemo(
+    () => (refAudio && liveRefGain !== null ? { [refAudio.id]: liveRefGain } : undefined),
+    [refAudio, liveRefGain],
+  )
+
   return (
     <div className="grid gap-6">
       {error && (
@@ -457,7 +470,8 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
               onActiveVideoLaneChange={setActiveVideoLane}
               aspect={aspectNumber(first)}
               projectId={project.id}
-              revision={tl.revision}
+              subtractAmount={displaySubPct / 100}
+              gainOverrides={gainOverrides}
             />
           ) : (
             <EditListPlayer
@@ -514,13 +528,15 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                   min={0}
                   max={100}
                   step={5}
-                  value={Math.round((doc.subtract_audio?.reference_shot_id === refAudio.id ? doc.subtract_audio.amount : 0) * 100)}
-                  onChange={e => void send.run({ op: 'subtract', reference_shot_id: refAudio.id, amount: Number(e.target.value) / 100 })}
+                  value={displaySubPct}
+                  onChange={e => {
+                    const pct = Number(e.target.value)
+                    setLiveSubPct(pct)
+                    void send.run({ op: 'subtract', reference_shot_id: refAudio.id, amount: pct / 100 }).finally(() => setLiveSubPct(null))
+                  }}
                   className="w-32 accent-accent"
                 />
-                <span className="type-caption w-9 tabular-nums text-muted-foreground">
-                  {Math.round((doc.subtract_audio?.reference_shot_id === refAudio.id ? doc.subtract_audio.amount : 0) * 100)}%
-                </span>
+                <span className="type-caption w-9 tabular-nums text-muted-foreground">{displaySubPct}%</span>
               </label>
             )}
             <label className="flex items-center gap-2 text-sm">
@@ -531,12 +547,16 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                 min={-24}
                 max={6}
                 step={1}
-                value={Math.round(refAudio.gain_db)}
-                onChange={e => void send.run({ op: 'audio', shots: [refAudio.id], gain_db: Number(e.target.value) })}
+                value={displayRefGain}
+                onChange={e => {
+                  const db = Number(e.target.value)
+                  setLiveRefGain(db)
+                  void send.run({ op: 'audio', shots: [refAudio.id], gain_db: db }).finally(() => setLiveRefGain(null))
+                }}
                 className="w-32 accent-accent"
               />
               <span className="type-caption w-12 tabular-nums text-muted-foreground">
-                {Math.round(refAudio.gain_db) > 0 ? `+${Math.round(refAudio.gain_db)}` : Math.round(refAudio.gain_db)} dB
+                {displayRefGain > 0 ? `+${displayRefGain}` : displayRefGain} dB
               </span>
             </label>
           </div>
