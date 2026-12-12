@@ -3619,6 +3619,35 @@
     "title": "RatingUpdateIn",
     "type": "object"
    },
+   "RectOut": {
+    "description": "Normalised `[0, 1]` rectangle `(x, y, w, h)`.",
+    "properties": {
+     "h": {
+      "title": "H",
+      "type": "number"
+     },
+     "w": {
+      "title": "W",
+      "type": "number"
+     },
+     "x": {
+      "title": "X",
+      "type": "number"
+     },
+     "y": {
+      "title": "Y",
+      "type": "number"
+     }
+    },
+    "required": [
+     "x",
+     "y",
+     "w",
+     "h"
+    ],
+    "title": "RectOut",
+    "type": "object"
+   },
    "ReelDetail": {
     "properties": {
      "clips": {
@@ -6795,6 +6824,135 @@
     "title": "Video",
     "type": "object"
    },
+   "VisionMixPlanOut": {
+    "description": "Complete beat-synced vision-mix plan for a timeline.",
+    "properties": {
+     "beats": {
+      "items": {
+       "type": "number"
+      },
+      "title": "Beats",
+      "type": "array"
+     },
+     "bpm": {
+      "title": "Bpm",
+      "type": "number"
+     },
+     "filter_id": {
+      "title": "Filter Id",
+      "type": "string"
+     },
+     "output_aspect": {
+      "title": "Output Aspect",
+      "type": "number"
+     },
+     "segments": {
+      "items": {
+       "$ref": "#/components/schemas/VisionSegmentOut"
+      },
+      "title": "Segments",
+      "type": "array"
+     }
+    },
+    "required": [
+     "filter_id",
+     "bpm",
+     "beats",
+     "output_aspect",
+     "segments"
+    ],
+    "title": "VisionMixPlanOut",
+    "type": "object"
+   },
+   "VisionSegmentOut": {
+    "description": "One layout interval `[start, end)` on the timeline.",
+    "properties": {
+     "end": {
+      "title": "End",
+      "type": "number"
+     },
+     "layout": {
+      "title": "Layout",
+      "type": "string"
+     },
+     "start": {
+      "title": "Start",
+      "type": "number"
+     },
+     "tiles": {
+      "items": {
+       "$ref": "#/components/schemas/VisionTileOut"
+      },
+      "title": "Tiles",
+      "type": "array"
+     }
+    },
+    "required": [
+     "start",
+     "end",
+     "layout",
+     "tiles"
+    ],
+    "title": "VisionSegmentOut",
+    "type": "object"
+   },
+   "VisionTileOut": {
+    "description": "One camera tile shown during a vision-mix segment.",
+    "properties": {
+     "area_share": {
+      "title": "Area Share",
+      "type": "number"
+     },
+     "boost_db": {
+      "title": "Boost Db",
+      "type": "number"
+     },
+     "crop": {
+      "$ref": "#/components/schemas/RectOut"
+     },
+     "lane": {
+      "title": "Lane",
+      "type": "integer"
+     },
+     "rect": {
+      "$ref": "#/components/schemas/RectOut"
+     },
+     "score": {
+      "title": "Score",
+      "type": "number"
+     },
+     "shot_id": {
+      "title": "Shot Id",
+      "type": "string"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     },
+     "src_end": {
+      "title": "Src End",
+      "type": "number"
+     },
+     "src_start": {
+      "title": "Src Start",
+      "type": "number"
+     }
+    },
+    "required": [
+     "shot_id",
+     "source_id",
+     "lane",
+     "src_start",
+     "src_end",
+     "rect",
+     "crop",
+     "area_share",
+     "boost_db",
+     "score"
+    ],
+    "title": "VisionTileOut",
+    "type": "object"
+   },
    "VoiceSuggestionOut": {
     "description": "One candidate identity match returned by `strata-models`' `/api/voices/identify`.",
     "properties": {
@@ -9276,6 +9434,54 @@
      }
     },
     "summary": "Get Timeline Subtracted"
+   }
+  },
+  "/api/projects/{project_id}/timeline/visionmixer": {
+   "get": {
+    "description": "Compute the active visionmixer filter's beat-synced multi-camera layout and per-tile audio boost plan.",
+    "operationId": "get_timeline_visionmixer_api_projects__project_id__timeline_visionmixer_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/VisionMixPlanOut"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "title": "Response Get Timeline Visionmixer Api Projects  Project Id  Timeline Visionmixer Get"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Timeline Visionmixer"
    }
   },
   "/api/projects/{project_id}/uploads": {

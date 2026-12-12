@@ -50,7 +50,7 @@ from strata_python.grade import Grade, Look
 from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
-from app import colour, derived, looks, projects, renders, results, settings, timeline_doc, timelines
+from app import colour, derived, looks, projects, renders, results, settings, timeline_doc, timelines, visionmixer
 from app.models import Project, Source, TimelineRender, TimelineRevision
 
 KIND = "timeline-render"
@@ -138,6 +138,7 @@ class Plan:
     length: Fraction
     custom_audio: bool = False
     mix_audio: tuple[MixTrack, ...] = ()
+    vision_mix: visionmixer.VisionMixPlanOut | None = None
 
 
 def _visible_video_slices(
@@ -455,8 +456,16 @@ def plan(
     # Focus halves first, on whole shots (a half is laid out against its cut); a camera then divides a shot, carrying them.
     paired, rest = _focus_pairs(items, _effects(doc, prof, origin, total))
     placed, rest = _cameras(paired, rest)
+    vm_plan: visionmixer.VisionMixPlanOut | None = None
+    if "effects" not in prof.skip:
+        vm_f = visionmixer.active_visionmixer_filter(doc)
+        if vm_f is not None:
+            cand = visionmixer.plan_vision_mix(db, doc, vm_f, lo=origin, hi=origin + total)
+            if cand.segments:
+                vm_plan = cand
+                custom_audio = True
     mix_audio = _plan_mix_audio(db, doc, prof, origin, total) if custom_audio else ()
-    return Plan(placed, rest, origin, total, custom_audio=custom_audio, mix_audio=mix_audio)
+    return Plan(placed, rest, origin, total, custom_audio=custom_audio, mix_audio=mix_audio, vision_mix=vm_plan)
 
 
 def _effects(doc: dict[str, Any], prof: Profile, origin: Fraction, total: Fraction) -> tuple[effects.Applied, ...]:
@@ -467,6 +476,8 @@ def _effects(doc: dict[str, Any], prof: Profile, origin: Fraction, total: Fracti
     for f in sorted(
         doc.get("filters") or (), key=lambda f: (int(f.get("lane") or 0), mediatime.rational(f["at"]), f["id"])
     ):
+        if f.get("kind") == visionmixer.NAME:
+            continue
         a = mediatime.rational(f["at"]) - origin
         b = a + mediatime.rational(f["length"])
         a0 = a
@@ -672,6 +683,8 @@ def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render
             ]
             for tr in p.mix_audio
         ]
+    if p.vision_mix is not None:
+        data["vision_mix"] = p.vision_mix.model_dump(mode="json")
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
@@ -855,7 +868,14 @@ def hide_cut_looks(arg: str) -> str:
     return re.sub(r"lut3d=file='(?!look:)[^']*'", "lut3d=file='look:cut'", arg)
 
 
-def _mix_audio_onto(target: str, tracks: Sequence[MixTrack], total_s: float) -> None:
+def _mix_audio_onto(
+    target: str,
+    tracks: Sequence[MixTrack],
+    total_s: float,
+    *,
+    vision_segments: Sequence[visionmixer.VisionSegmentOut] = (),
+    origin_s: float = 0.0,
+) -> None:
     """Replace `target`'s audio stream with the ffmpeg mix of every enabled `MixTrack` (or silence when none)."""
     tmp = f"{target}.mix.mp4"
     cmd: list[str] = [media.tool("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", target]
@@ -892,7 +912,13 @@ def _mix_audio_onto(target: str, tracks: Sequence[MixTrack], total_s: float) -> 
             dur = max(0.01, float(tr.src_end - tr.src_start))
             delay_ms = max(0, round(float(tr.timeline_at) * 1000))
             cmd += ["-ss", f"{st:.6f}", "-t", f"{dur:.6f}", "-i", tr.path]
-            chain = f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={tr.gain_db:.2f}dB"
+            vol_expr = (
+                visionmixer.audio_boost_expr(tr.shot, tr.gain_db, vision_segments, origin_s)
+                if vision_segments
+                else f"{tr.gain_db:.2f}dB"
+            )
+            vol_filter = f"volume='{vol_expr}':eval=frame" if "between(" in vol_expr else f"volume={vol_expr}"
+            chain = f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,{vol_filter}"
             if abs(tr.speed - 1.0) >= 1e-5:
                 chain += f",atempo={tr.speed:.6f}"
             if delay_ms > 0:
@@ -993,21 +1019,67 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
                     raise KeyError(f"source {tr.source_id} is gone")
                 jobs.same_footage(s.path, s.fingerprint)
                 sources[tr.source_id] = s
+    if p.vision_mix is not None:
+        for seg in p.vision_mix.segments:
+            for tile in seg.tiles:
+                if tile.source_id not in sources:
+                    s = db.get(Source, tile.source_id)
+                    if s is None:
+                        raise KeyError(f"source {tile.source_id} is gone")
+                    jobs.same_footage(s.path, s.fingerprint)
+                    sources[tile.source_id] = s
     total = float(p.length)
     rel = os.path.join(folder(r.key), "timeline.mp4")
     home = settings.SETTINGS.home()
     target = os.path.join(home, rel)
     os.makedirs(os.path.dirname(target), exist_ok=True)
     results.release(db)  # the render takes as long as the timeline and more: nothing in it reads the database
-    made = render.render(
-        cuts,
-        target,
-        output=output,
-        progress=lambda s: report_progress(int(s), int(total) or None, f"render: {int(s)} s of {int(total)} s"),
-    )
-    if p.custom_audio:
-        _mix_audio_onto(target, p.mix_audio, total)
-        made = dataclasses.replace(made, sha256=files.sha256_hex(target), bytes=os.path.getsize(target))
+    if p.vision_mix is not None and p.vision_mix.segments:
+        out_h = int(output.height or 720)
+        out_w = max(2, round(out_h * p.vision_mix.output_aspect) & ~1)
+        visionmixer.render_vision_mix(
+            p.vision_mix.segments,
+            sources,
+            target,
+            width=out_w,
+            height=out_h,
+            crf=output.crf,
+            preset=output.preset,
+        )
+        _mix_audio_onto(
+            target,
+            p.mix_audio,
+            total,
+            vision_segments=p.vision_mix.segments,
+            origin_s=float(p.origin),
+        )
+        pr = media.probe(target)
+        vid = pr.video
+        rate = mediatime.Rate(Fraction(25, 1))
+        made = render.Rendered(
+            probe=pr,
+            frames=round(float(p.length) * float(rate.fps)),
+            duration=p.length,
+            rate=rate,
+            width=(vid.width if vid and vid.width else out_w),
+            height=(vid.height if vid and vid.height else out_h),
+            command=["ffmpeg", "visionmixer", target],
+            ffmpeg="ffmpeg",
+            sha256=files.sha256_hex(target),
+            bytes=os.path.getsize(target),
+            cuts=[],
+            output=output.to_json(),
+        )
+    else:
+        made = render.render(
+            cuts,
+            target,
+            output=output,
+            progress=lambda s: report_progress(int(s), int(total) or None, f"render: {int(s)} s of {int(total)} s"),
+        )
+        if p.custom_audio:
+            _mix_audio_onto(target, p.mix_audio, total)
+            made = dataclasses.replace(made, sha256=files.sha256_hex(target), bytes=os.path.getsize(target))
     manifest: dict[str, Any] = {
         "app": {
             "project": r.project_id,

@@ -90,6 +90,10 @@ export type TimelineEdit = Omit<Schema<'TimelineEditIn'>, 'base' | 'name' | 'sho
 
 /** What a timeline can hold as filters: each kind with its domain and settings, and the presets (GET /api/filter-kinds). */
 export type FilterKinds = Schema<'FilterKindsOut'>
+/** Computed multi-cam vision-mix plan (GET /api/projects/{project_id}/timeline/visionmixer). */
+export type VisionMixPlan = Schema<'VisionMixPlanOut'>
+export type VisionSegment = Schema<'VisionSegmentOut'>
+export type VisionTile = Schema<'VisionTileOut'>
 
 export const api = createTypedApi<paths>()
 

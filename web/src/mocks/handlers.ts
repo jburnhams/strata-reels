@@ -240,6 +240,7 @@ export const paths = {
   timelineEdit: '/api/projects/:id/timeline/edit',
   timelineSubtracted: '/api/projects/:id/timeline/subtracted/:shotId',
   timelineLevels: '/api/projects/:id/timeline/levels',
+  timelineVisionMixer: '/api/projects/:id/timeline/visionmixer',
   timelineStill: '/api/projects/:id/timeline/still',
   sourceStill: '/api/sources/:id/still',
   sourceRatings: '/api/sources/:id/ratings',
@@ -831,6 +832,33 @@ export const handlers = [
       }
     }
     return HttpResponse.json({ target_lufs: -16.0, levels, clean_levels })
+  }),
+  http.get(at(paths.timelineVisionMixer), ({ params }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const head = (mock.timelines[p.id] ?? []).at(-1)
+    const vm = (head?.doc.filters ?? []).find(f => f.kind === 'visionmixer')
+    if (!vm) return HttpResponse.json(null)
+    const vids = (head?.doc.shots ?? []).filter(s => (s.domain ?? 'video') === 'video')
+    const tiles = vids.slice(0, 2).map((s, i, arr) => ({
+      shot_id: s.id,
+      source_id: s.source_id,
+      lane: s.lane ?? i,
+      src_start: 0,
+      src_end: 4,
+      rect: arr.length === 1 ? { x: 0, y: 0, w: 1, h: 1 } : { x: i * 0.5, y: 0, w: 0.5, h: 1 },
+      crop: { x: 0.1, y: 0.05, w: 0.8, h: 0.9 },
+      area_share: 1 / arr.length,
+      boost_db: 4.5 / arr.length,
+      score: 0.8,
+    }))
+    return HttpResponse.json({
+      filter_id: vm.id,
+      bpm: 120,
+      beats: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4],
+      output_aspect: 16 / 9,
+      segments: tiles.length > 0 ? [{ start: 0, end: 4, layout: tiles.length === 1 ? 'single' : 'split', tiles }] : [],
+    })
   }),
   http.get(
     at(paths.timelineStill),

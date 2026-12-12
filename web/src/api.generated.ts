@@ -762,6 +762,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/timeline/visionmixer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Timeline Visionmixer
+         * @description Compute the active visionmixer filter's beat-synced multi-camera layout and per-tile audio boost plan.
+         */
+        get: operations["get_timeline_visionmixer_api_projects__project_id__timeline_visionmixer_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/uploads": {
         parameters: {
             query?: never;
@@ -3488,6 +3508,20 @@ export interface components {
             /** Rating */
             rating: number;
         };
+        /**
+         * RectOut
+         * @description Normalised `[0, 1]` rectangle `(x, y, w, h)`.
+         */
+        RectOut: {
+            /** H */
+            h: number;
+            /** W */
+            w: number;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
         /** ReelDetail */
         ReelDetail: {
             /** Clips */
@@ -4633,6 +4667,60 @@ export interface components {
             rate: string | null;
             /** Width */
             width: number | null;
+        };
+        /**
+         * VisionMixPlanOut
+         * @description Complete beat-synced vision-mix plan for a timeline.
+         */
+        VisionMixPlanOut: {
+            /** Beats */
+            beats: number[];
+            /** Bpm */
+            bpm: number;
+            /** Filter Id */
+            filter_id: string;
+            /** Output Aspect */
+            output_aspect: number;
+            /** Segments */
+            segments: components["schemas"]["VisionSegmentOut"][];
+        };
+        /**
+         * VisionSegmentOut
+         * @description One layout interval `[start, end)` on the timeline.
+         */
+        VisionSegmentOut: {
+            /** End */
+            end: number;
+            /** Layout */
+            layout: string;
+            /** Start */
+            start: number;
+            /** Tiles */
+            tiles: components["schemas"]["VisionTileOut"][];
+        };
+        /**
+         * VisionTileOut
+         * @description One camera tile shown during a vision-mix segment.
+         */
+        VisionTileOut: {
+            /** Area Share */
+            area_share: number;
+            /** Boost Db */
+            boost_db: number;
+            crop: components["schemas"]["RectOut"];
+            /** Lane */
+            lane: number;
+            rect: components["schemas"]["RectOut"];
+            /** Score */
+            score: number;
+            /** Shot Id */
+            shot_id: string;
+            /** Source Id */
+            source_id: number;
+            /** Src End */
+            src_end: number;
+            /** Src Start */
+            src_start: number;
         };
         /**
          * VoiceSuggestionOut
@@ -6164,6 +6252,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_visionmixer_api_projects__project_id__timeline_visionmixer_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisionMixPlanOut"] | null;
+                };
             };
             /** @description Validation Error */
             422: {
