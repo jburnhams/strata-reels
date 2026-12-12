@@ -223,3 +223,34 @@ def test_stills_edge_cases(client: TestClient, engine: Engine, monkeypatch, tmp_
     assert client.get(f"/api/reels/{r_multi_id}/still?at=3.0").status_code == 200
     # Empty reel -> 400
     assert client.get(f"/api/reels/{r_empty_id}/still?at=0").status_code == 400
+
+
+def test_source_still_applies_both_source_and_project_looks(engine: Engine, monkeypatch, tmp_path) -> None:
+    """When both a source look and a project look exist, Cut.look gets the source look and Output.look gets the project look."""
+    captured: list[tuple[list[render.Cut | render.Gap], render.Output]] = []
+
+    def fake_render(cuts, dest, *, output, **_k):
+        captured.append((list(cuts), output))
+        with open(dest, "wb") as f:
+            f.write(b"fake-mp4")
+
+    monkeypatch.setattr(render, "render", fake_render)
+    monkeypatch.setattr(media, "ffmpeg", lambda *_a, **_k: b"\x89PNG-both")
+
+    with Session(engine) as s:
+        f = tmp_path / "tape.mp4"
+        f.write_bytes(b"v" * 200)
+        src, _ = sources.add(s, str(f), probe=answer(TAPE))
+        proj = projects.create(s, "BothLooks")
+        proj.look = "builtin:family-film-cinema"
+        proj.look_strength = 0.7
+        projects.add_source(s, proj, src)
+        projects.set_source_look(s, proj, src, "builtin:modern-documentary", 0.4)
+        s.commit()
+
+        png, _ = stills.source_still(s, src, 1.0, project_id=proj.id)
+        assert png == b"\x89PNG-both"
+        cut0 = captured[-1][0][0]
+        assert isinstance(cut0, render.Cut)
+        assert cut0.look is not None
+        assert captured[-1][1].look is not None

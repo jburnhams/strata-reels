@@ -82,6 +82,7 @@ import {
   stemLabel,
   stemNormalize,
   text,
+  timelineTimeOf,
   toggleStemOnShot,
   updateStemOnShot,
   validateShotChange,
@@ -639,7 +640,9 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
               {clips.length > 0 && (
                 <div className="flex justify-end">
                   <ExportStillButton
-                    getUrl={() => `/api/projects/${project.id}/timeline/still?at=${currentTimeOf(player).toFixed(3)}`}
+                    getUrl={() =>
+                      `/api/projects/${project.id}/timeline/still?at=${timelineTimeOf(primaryShots, currentTimeOf(player)).toFixed(3)}`
+                    }
                     fallbackName={`${project.name}-still.png`}
                   />
                 </div>

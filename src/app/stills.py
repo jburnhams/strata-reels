@@ -87,21 +87,22 @@ def source_still(db: Session, source: Source, at: float, *, project_id: int | No
 
     proj = _project_for_source(db, source, project_id)
     fix = proj.neutralise if proj is not None else True
-    look: Look | None = None
+    cut_look: Look | None = None
+    out_look: Look | None = None
     if proj is not None:
         own = projects.source_looks(db, proj)
         if source.id in own:
-            look = looks.resolve(*own[source.id])
-        elif proj.look is not None:
-            look = looks.resolve(proj.look, proj.look_strength)
+            cut_look = looks.resolve(*own[source.id])
+        if proj.look is not None:
+            out_look = looks.resolve(proj.look, proj.look_strength)
 
     spans = colour.spans(db, source, t0, t1, fix=fix)
     grade = spans[0].grade if spans else None
     clip_off = mediatime.rational(f"{source.clip_start:.6f}") if source.clip_start else Fraction(0)
     cuts: list[render.Cut | render.Gap] = [
-        render.Cut(source.path, mediatime.Span(t0 + clip_off, t1 + clip_off), grade=grade, look=look)
+        render.Cut(source.path, mediatime.Span(t0 + clip_off, t1 + clip_off), grade=grade, look=cut_look)
     ]
-    out = render.Output(height=None, crf=0, preset="ultrafast")
+    out = render.Output(height=None, crf=0, preset="ultrafast", look=out_look)
     name = _filename(source.name, clamped)
     results.release(db)
     return _render_frame_png(cuts, out), name
@@ -157,7 +158,7 @@ def timeline_still(db: Session, project: Project, at: float, *, lane: int | None
         span = mediatime.Span(mediatime.rational(it.start) + clip_off, mediatime.rational(it.end) + clip_off)
         cuts.append(render.Cut(src.path, span, grade=it.grade, look=it.look, effects=it.fx))
 
-    offset_s = max(0.0, float(at_f - p.origin))
+    offset_s = max(0.0, min(float(at_f - p.origin), float(p.length) - float(step)))
     name = _filename(project.name, float(at_f))
     results.release(db)
     return _render_frame_png(cuts, output, offset_s=offset_s), name

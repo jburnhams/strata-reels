@@ -6,7 +6,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 **Full-pipeline lossless PNG still export next to every preview player (branch `export-still-full-pipeline`).** Jonathan: add an "Export still" button beside every source, timeline, and reel preview player that renders and downloads a full-resolution, full-pipeline PNG frame at the exact current playhead position.
 - `src/app/stills.py` **new**, `src/app/server/app.py`: added `GET /api/sources/{id}/still`, `GET /api/projects/{id}/timeline/still` (honouring active camera `lane`), and `GET /api/reels/{id}/still` running through `strata_python.render.render` at full source resolution (`height=None`, `crf=0`) with deinterlacing, colour neutralisation, per-source/project look LUTs, and timeline effects, extracting a lossless PNG attachment; regenerated `web/openapi.json` and `web/src/api.generated.ts`.
-- `web/src/components/ExportStillButton.tsx` **new**, `TapeScreen.tsx`, `TimelinePreview.tsx`, `TimelinePanel.tsx`, `ReelScreen.tsx`: added the `Export still` button beside every video preview player; added `tests/unit/test_stills.py` and `web/tests/unit/ExportStillButton.test.tsx`.
+- `web/src/components/ExportStillButton.tsx` **new**, `TapeScreen.tsx`, `TimelinePreview.tsx`, `TimelinePanel.tsx`, `ReelScreen.tsx`: added the `Export still` button beside every video preview player; added `tests/unit/test_stills.py` and `web/tests/integration/ExportStillButton.test.tsx`.
 
 ## 2026-12-11
 

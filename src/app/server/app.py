@@ -610,7 +610,11 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         doc = timelines.get(s, project).doc
         return loudness.timeline_levels(s, doc)
 
-    @app.get("/api/projects/{project_id}/timeline/still")
+    @app.get(
+        "/api/projects/{project_id}/timeline/still",
+        response_class=Response,
+        responses={200: {"content": {"image/png": {}}}},
+    )
     def get_timeline_still(project_id: int, s: DbSession, at: float = 0.0, lane: int | None = None) -> Response:
         """Export a full-resolution, full-pipeline PNG still of the project's timeline at `at` seconds."""
         project = projects.get(s, project_id)
@@ -1138,7 +1142,11 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             browse.file_of(s, one(s, source_id), "proxy"), media_type="video/mp4", headers={"Cache-Control": REVALIDATE}
         )
 
-    @app.get("/api/sources/{source_id}/still")
+    @app.get(
+        "/api/sources/{source_id}/still",
+        response_class=Response,
+        responses={200: {"content": {"image/png": {}}}},
+    )
     def get_source_still(source_id: int, s: DbSession, at: float = 0.0, project_id: int | None = None) -> Response:
         """Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds."""
         png, name = stills.source_still(s, one(s, source_id), at, project_id=project_id)
@@ -1234,7 +1242,11 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     def get_reel(reel_id: int, s: DbSession) -> reels.ReelDetail:
         return reels.detail(s, reels.get(s, reel_id))
 
-    @app.get("/api/reels/{reel_id}/still")
+    @app.get(
+        "/api/reels/{reel_id}/still",
+        response_class=Response,
+        responses={200: {"content": {"image/png": {}}}},
+    )
     def get_reel_still(reel_id: int, s: DbSession, at: float = 0.0, revision: int | None = None) -> Response:
         """Export a full-resolution, full-pipeline PNG still of a reel at `at` seconds."""
         png, name = stills.reel_still(s, reels.get(s, reel_id), at, revision_id=revision)

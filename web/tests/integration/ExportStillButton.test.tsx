@@ -27,12 +27,16 @@ describe('ExportStillButton', () => {
     vi.stubGlobal('fetch', fetchMock)
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:still-1')
     const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    let downloadedName = ''
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloadedName = this.download
+    })
 
     render(<ExportStillButton getUrl={() => '/api/sources/1/still?at=1.000'} fallbackName="cam.png" />)
     fireEvent.click(screen.getByRole('button', { name: 'Export still' }))
 
     await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1))
+    expect(downloadedName).toBe('shot-00m01s000.png')
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/sources/1/still?at=1.000'))
     expect(createUrl).toHaveBeenCalledTimes(1)
     expect(revokeUrl).toHaveBeenCalledWith('blob:still-1')

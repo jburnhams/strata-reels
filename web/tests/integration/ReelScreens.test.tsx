@@ -1,3 +1,4 @@
+import { HttpResponse, http } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { acceptConflict, reelError, reelStale, reelsEmpty, renderFailed, renderQueued, renderRefused } from '../../src/mocks/handlers'
 import { renderOf } from '../../src/mocks/reels'
@@ -176,12 +177,22 @@ describe('A reel', () => {
   })
 
   it('exports a full-pipeline still from the reel preview player', async () => {
+    const urls: string[] = []
+    server.use(
+      http.get('*/api/reels/:id/still', ({ request }) => {
+        urls.push(request.url)
+        return new HttpResponse(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          headers: { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="reel.png"' },
+        })
+      }),
+    )
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:reel-still')
     const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     const { user } = openApp('/reels/1')
     await user.click(await screen.findByRole('button', { name: 'Export still' }))
     await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1))
+    expect(urls).toEqual([expect.stringMatching(/\/api\/reels\/1\/still\?at=0\.000&revision=2$/)])
     createUrl.mockRestore()
     revokeUrl.mockRestore()
     clickSpy.mockRestore()

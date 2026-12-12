@@ -550,11 +550,21 @@ describe('a tape', () => {
       expect(link).toHaveAttribute('href', expect.stringMatching(/^\/sources\/\d+$/))
 
       // Export a full-pipeline still from the tape preview player
+      const urls: string[] = []
+      server.use(
+        http.get('*/api/sources/:id/still', ({ request }) => {
+          urls.push(request.url)
+          return new HttpResponse(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+            headers: { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="tape.png"' },
+          })
+        }),
+      )
       const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:tape-still')
       const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
       const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
       await user.click(screen.getByRole('button', { name: 'Export still' }))
       await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1))
+      expect(urls).toEqual([expect.stringMatching(/\/api\/sources\/5\/still\?at=0\.000$/)])
       createUrl.mockRestore()
       revokeUrl.mockRestore()
       clickSpy.mockRestore()
