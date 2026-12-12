@@ -32,4 +32,11 @@ describe('ExportStillButton', () => {
     expect(createUrl).toHaveBeenCalledTimes(1)
     expect(revokeUrl).toHaveBeenCalledWith('blob:still-1')
   })
+
+  it('surfaces server error detail when still export fails', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: 'No video stream' }), { status: 400 })))
+    render(<ExportStillButton getUrl={() => '/api/sources/1/still?at=0'} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Export still' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/No video stream/))
+  })
 })

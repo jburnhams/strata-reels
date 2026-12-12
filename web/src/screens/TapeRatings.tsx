@@ -36,7 +36,7 @@ export function TapeRatings({
         json: { at: op.at, rating: op.rating },
       })
       queryClient.setQueryData(keys.ratings(sourceId), res.ratings)
-      return res.rating
+      return
     }
     if (op.kind === 'update') {
       const res = await api.patch('/api/sources/{source_id}/ratings/{rating_id}', {
