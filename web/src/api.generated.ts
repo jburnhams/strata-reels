@@ -4717,6 +4717,11 @@ export interface components {
             shot_id: string;
             /** Source Id */
             source_id: number;
+            /**
+             * Src Aspect
+             * @default 1.7777777777777777
+             */
+            src_aspect: number;
             /** Src End */
             src_end: number;
             /** Src Start */

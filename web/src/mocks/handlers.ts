@@ -848,6 +848,7 @@ export const handlers = [
       src_end: 4,
       rect: arr.length === 1 ? { x: 0, y: 0, w: 1, h: 1 } : { x: i * 0.5, y: 0, w: 0.5, h: 1 },
       crop: { x: 0.1, y: 0.05, w: 0.8, h: 0.9 },
+      src_aspect: 16 / 9,
       area_share: 1 / arr.length,
       boost_db: 4.5 / arr.length,
       score: 0.8,

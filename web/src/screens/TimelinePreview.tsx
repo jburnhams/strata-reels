@@ -267,37 +267,45 @@ export function TimelinePreview({
       >
         {visionSeg && visionMix ? (
           <>
-            {visionSeg.tiles.map(tile => (
-              <div
-                key={tile.shot_id}
-                data-testid={`vm-tile-${tile.shot_id}`}
-                className="absolute overflow-hidden bg-black"
-                style={{
-                  left: `${tile.rect.x * 100}%`,
-                  top: `${tile.rect.y * 100}%`,
-                  width: `${tile.rect.w * 100}%`,
-                  height: `${tile.rect.h * 100}%`,
-                }}
-              >
-                <video
-                  ref={el => {
-                    if (el) tileVideoRefs.current.set(tile.shot_id, el)
-                    else tileVideoRefs.current.delete(tile.shot_id)
-                  }}
-                  src={api.url(`/api/sources/${tile.source_id}/proxy`)}
-                  muted
-                  playsInline
-                  preload="auto"
-                  className="absolute max-w-none object-cover"
+            {visionSeg.tiles.map(tile => {
+              const tileAr = (tile.rect.w * visionMix.output_aspect) / tile.rect.h
+              const cropAr = (tile.crop.w * tile.src_aspect) / tile.crop.h
+              const innerW = cropAr >= tileAr ? 100 : (cropAr / tileAr) * 100
+              const innerH = cropAr >= tileAr ? (tileAr / cropAr) * 100 : 100
+              return (
+                <div
+                  key={tile.shot_id}
+                  data-testid={`vm-tile-${tile.shot_id}`}
+                  className="absolute flex items-center justify-center overflow-hidden bg-black"
                   style={{
-                    width: `${100 / tile.crop.w}%`,
-                    height: `${100 / tile.crop.h}%`,
-                    left: `${-(tile.crop.x / tile.crop.w) * 100}%`,
-                    top: `${-(tile.crop.y / tile.crop.h) * 100}%`,
+                    left: `${tile.rect.x * 100}%`,
+                    top: `${tile.rect.y * 100}%`,
+                    width: `${tile.rect.w * 100}%`,
+                    height: `${tile.rect.h * 100}%`,
                   }}
-                />
-              </div>
-            ))}
+                >
+                  <div className="relative overflow-hidden" style={{ width: `${innerW}%`, height: `${innerH}%` }}>
+                    <video
+                      ref={el => {
+                        if (el) tileVideoRefs.current.set(tile.shot_id, el)
+                        else tileVideoRefs.current.delete(tile.shot_id)
+                      }}
+                      src={api.url(`/api/sources/${tile.source_id}/proxy`)}
+                      muted
+                      playsInline
+                      preload="auto"
+                      className="absolute max-w-none object-cover"
+                      style={{
+                        width: `${100 / tile.crop.w}%`,
+                        height: `${100 / tile.crop.h}%`,
+                        left: `${-(tile.crop.x / tile.crop.w) * 100}%`,
+                        top: `${-(tile.crop.y / tile.crop.h) * 100}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
             <span className="pointer-events-none absolute top-2 left-2 rounded-control bg-black/70 px-2 py-0.5 text-xs text-white">
               Vision mixer · {Math.round(visionMix.bpm)} BPM · {visionSeg.tiles.length} {visionSeg.tiles.length === 1 ? 'cam' : 'cams'}
             </span>
