@@ -125,6 +125,7 @@ import {
   type Transcript,
   type WorkflowRun,
 } from '../api'
+import { currentTimeOf, ExportStillButton } from '../components/ExportStillButton'
 import { framesPerSecond } from './SourcesScreen'
 import { TapePeople } from './TapePeople'
 import { TapeSpeakers } from './TapeSpeakers'
@@ -564,21 +565,31 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
     <div className="grid gap-8 xl:grid-cols-2 xl:items-start">
       <section ref={column} aria-label="Player" className="grid min-w-0 gap-3 xl:sticky xl:top-0 xl:max-h-dvh xl:overflow-y-auto xl:py-2">
         {analysis.proxy ? (
-          <MediaPlayer
-            label={`Play ${source.name}`}
-            kind="video"
-            src={api.url(`/api/sources/${source.id}/proxy`)}
-            poster={scenes[0]?.frames[0] ? api.url(scenes[0].frames[0].url) : undefined}
-            aspect={aspectOf(source)}
-            spans={spans}
-            spanKinds={spanKinds}
-            marks={barMarks}
-            fps={frameRate(source)}
-            float
-            mediaRef={player}
-            onTimeUpdate={onTime}
-            className="w-full max-w-2xl"
-          />
+          <div className="grid w-full max-w-2xl gap-2">
+            <MediaPlayer
+              label={`Play ${source.name}`}
+              kind="video"
+              src={api.url(`/api/sources/${source.id}/proxy`)}
+              poster={scenes[0]?.frames[0] ? api.url(scenes[0].frames[0].url) : undefined}
+              aspect={aspectOf(source)}
+              spans={spans}
+              spanKinds={spanKinds}
+              marks={barMarks}
+              fps={frameRate(source)}
+              float
+              mediaRef={player}
+              onTimeUpdate={onTime}
+              className="w-full"
+            />
+            {source.kind === 'video' && (
+              <div className="flex justify-end">
+                <ExportStillButton
+                  getUrl={() => `/api/sources/${source.id}/still?at=${currentTimeOf(player, time).toFixed(3)}`}
+                  fallbackName={`${source.name}-still.png`}
+                />
+              </div>
+            )}
+          </div>
         ) : (
           <EmptyState title="The browser copy is still being made">
             The tape plays here once the proxy step has made a copy the browser can seek in. The scenes below are ready to read.

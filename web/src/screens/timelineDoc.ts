@@ -275,3 +275,18 @@ export function groupStart(doc: Doc, groupId: string): number {
   const starts = doc.shots.filter(s => members.has(s.id)).map(s => seconds(s.at))
   return starts.length ? Math.min(...starts) : 0
 }
+
+/** Map a gap-skipped concatenated EditListPlayer time back to timeline position (including gaps). */
+export function timelineTimeOf(shots: readonly DocShot[], concatenatedTime: number): number {
+  let acc = 0
+  const t = Math.max(0, concatenatedTime)
+  for (let i = 0; i < shots.length; i++) {
+    const s = shots[i]!
+    const len = Math.max(0, lengthOf(s))
+    if (t < acc + len || i === shots.length - 1) {
+      return seconds(s.at) + Math.min(t - acc, len)
+    }
+    acc += len
+  }
+  return t
+}

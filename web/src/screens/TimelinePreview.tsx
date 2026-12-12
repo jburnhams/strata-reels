@@ -2,6 +2,7 @@ import { Pause, Play, Video } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, format } from 'strata-react'
 import { api } from '../api'
+import { ExportStillButton } from '../components/ExportStillButton'
 import {
   type ActiveAudioTrack,
   activeAudioTracksOf,
@@ -273,6 +274,17 @@ export function TimelinePreview({
         <span className="type-caption tabular-nums text-muted-foreground">
           {format.runningTime(position)} / {format.runningTime(duration)}
         </span>
+        {projectId !== undefined && (
+          <ExportStillButton
+            disabled={!activeShot}
+            getUrl={() => {
+              const q = new URLSearchParams({ at: position.toFixed(3) })
+              if (activeVideoLane !== null) q.set('lane', String(activeVideoLane))
+              return `/api/projects/${projectId}/timeline/still?${q.toString()}`
+            }}
+            fallbackName="timeline-still.png"
+          />
+        )}
       </div>
 
       {videoLanes.length > 1 && (

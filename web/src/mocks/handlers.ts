@@ -235,6 +235,9 @@ export const paths = {
   timelineEdit: '/api/projects/:id/timeline/edit',
   timelineSubtracted: '/api/projects/:id/timeline/subtracted/:shotId',
   timelineLevels: '/api/projects/:id/timeline/levels',
+  timelineStill: '/api/projects/:id/timeline/still',
+  sourceStill: '/api/sources/:id/still',
+  reelStill: '/api/reels/:id/still',
   timelineSteps: '/api/projects/:id/timeline/revisions',
   timelineRender: '/api/projects/:id/timeline/render',
   timelineRenders: '/api/projects/:id/timeline/renders',
@@ -822,6 +825,27 @@ export const handlers = [
     }
     return HttpResponse.json({ target_lufs: -16.0, levels, clean_levels })
   }),
+  http.get(
+    at(paths.timelineStill),
+    () =>
+      new HttpResponse(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        headers: { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="timeline-00m00s000.png"' },
+      }),
+  ),
+  http.get(
+    at(paths.sourceStill),
+    () =>
+      new HttpResponse(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        headers: { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="source-00m00s000.png"' },
+      }),
+  ),
+  http.get(
+    at(paths.reelStill),
+    () =>
+      new HttpResponse(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        headers: { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="reel-00m00s000.png"' },
+      }),
+  ),
   // src/app/people.py project_people: each member tape's named people, added up by identity; a tape whose faces are not
   // stored yet (its people say they are waiting) is listed, not counted.
   // src/app/songs.py project_songs: each tape's songs, merged by title and artist; the tapes never asked, or with no music

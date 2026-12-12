@@ -1,5 +1,5 @@
 import { HttpResponse, http } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { openApp, screen, waitFor, within } from '../utils/render'
 import { mock, server } from '../utils/server'
 
@@ -27,6 +27,24 @@ describe('Timeline tab', () => {
     expect(mock.timelines[1]?.[0]?.doc.groups[0]?.name).toBe('Scene 1')
     const history = await screen.findByRole('grid', { name: /saved states/ })
     expect(await within(history).findByText('Added scene 1')).toBeInTheDocument()
+    const urls: string[] = []
+    server.use(
+      http.get('*/api/projects/:id/timeline/still', ({ request }) => {
+        urls.push(request.url)
+        return new HttpResponse(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          headers: { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="tl.png"' },
+        })
+      }),
+    )
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:tl-still')
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    await user.click(screen.getByRole('button', { name: 'Export still' }))
+    await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1))
+    expect(urls).toEqual([expect.stringMatching(/\/api\/projects\/1\/timeline\/still\?at=0\.000$/)])
+    createUrl.mockRestore()
+    revokeUrl.mockRestore()
+    clickSpy.mockRestore()
   })
 
   it('ungroups the selection and goes back to an earlier state', async () => {

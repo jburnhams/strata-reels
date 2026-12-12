@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { applyLinearGain, dbToLinear, gainToVolume, syncElement, TimelinePreview, trackAudioUrl } from '../../src/screens/TimelinePreview'
 import { type Doc, readDoc } from '../../src/screens/timelineDoc'
@@ -220,7 +220,7 @@ describe('TimelinePreview', () => {
     expect(pause).toHaveBeenCalledTimes(1)
   })
 
-  it('switches cameras, scrubs, plays through RAF ticks to end of timeline, and renders empty/muted states', () => {
+  it('switches cameras, scrubs, plays through RAF ticks to end of timeline, and renders empty/muted states', async () => {
     const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
 
@@ -411,5 +411,52 @@ describe('TimelinePreview', () => {
     expect(screen.getByText(/No video enabled at 0:04/)).toBeInTheDocument()
     expect(screen.getByText(/Audio mix \(0\): Muted/)).toBeInTheDocument()
     expect(pauseSpy).toHaveBeenCalled()
+
+    // Export still button builds full-pipeline timeline URL with and without activeVideoLane
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="tl.png"' },
+        }),
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:tl')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    rerender(
+      <TimelinePreview
+        doc={subDoc}
+        duration={5}
+        nameOf={names}
+        position={1.5}
+        onPositionChange={onPositionChange}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onActiveVideoLaneChange}
+        projectId={2}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Export still' }))
+    await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1))
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining('/api/projects/2/timeline/still?at=1.500'))
+
+    rerender(
+      <TimelinePreview
+        doc={subDoc}
+        duration={5}
+        nameOf={names}
+        position={1.5}
+        onPositionChange={onPositionChange}
+        activeVideoLane={0}
+        onActiveVideoLaneChange={onActiveVideoLaneChange}
+        projectId={2}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Export/ }))
+    await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(2))
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining('/api/projects/2/timeline/still?at=1.500&lane=0'))
+    vi.unstubAllGlobals()
   })
 })

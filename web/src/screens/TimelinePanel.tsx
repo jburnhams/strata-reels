@@ -47,6 +47,7 @@ import {
   useTimelineZoom,
 } from 'strata-react'
 import { type AlignTimeline, api, keys, type ProjectDetail, type Scenes, type Step, type TimelineEdit, type TimelineState } from '../api'
+import { currentTimeOf, ExportStillButton } from '../components/ExportStillButton'
 import { FilterPanel } from './FilterPanel'
 import {
   filterEditOfChange,
@@ -81,6 +82,7 @@ import {
   stemLabel,
   stemNormalize,
   text,
+  timelineTimeOf,
   toggleStemOnShot,
   updateStemOnShot,
   validateShotChange,
@@ -625,15 +627,27 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
               targetLufs={levelsQuery.data?.target_lufs}
             />
           ) : (
-            <EditListPlayer
-              label="Preview of the timeline"
-              clips={clips}
-              aspect={aspectNumber(first)}
-              fps={first ? frameRate(first) : undefined}
-              playerRef={player}
-              empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape on the left.</EmptyState>}
-              className="w-full max-w-2xl"
-            />
+            <div className="grid w-full max-w-2xl gap-2">
+              <EditListPlayer
+                label="Preview of the timeline"
+                clips={clips}
+                aspect={aspectNumber(first)}
+                fps={first ? frameRate(first) : undefined}
+                playerRef={player}
+                empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape on the left.</EmptyState>}
+                className="w-full"
+              />
+              {clips.length > 0 && (
+                <div className="flex justify-end">
+                  <ExportStillButton
+                    getUrl={() =>
+                      `/api/projects/${project.id}/timeline/still?at=${timelineTimeOf(primaryShots, currentTimeOf(player)).toFixed(3)}`
+                    }
+                    fallbackName={`${project.name}-still.png`}
+                  />
+                </div>
+              )}
+            </div>
           )}
         </section>
       </div>

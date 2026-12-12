@@ -9033,6 +9033,68 @@
     "summary": "Get Timeline Revisions"
    }
   },
+  "/api/projects/{project_id}/timeline/still": {
+   "get": {
+    "description": "Export a full-resolution, full-pipeline PNG still of the project's timeline at `at` seconds.",
+    "operationId": "get_timeline_still_api_projects__project_id__timeline_still_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "at",
+      "required": false,
+      "schema": {
+       "default": 0.0,
+       "title": "At",
+       "type": "number"
+      }
+     },
+     {
+      "in": "query",
+      "name": "lane",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Lane"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "image/png": {}
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Timeline Still"
+   }
+  },
   "/api/projects/{project_id}/timeline/subtracted/{shot_id}": {
    "get": {
     "description": "Stream one half (`clean` or `bleed`) of a shot's main audio or stem split against the timeline's reference backing track.",
@@ -9806,6 +9868,68 @@
      }
     },
     "summary": "Post Render"
+   }
+  },
+  "/api/reels/{reel_id}/still": {
+   "get": {
+    "description": "Export a full-resolution, full-pipeline PNG still of a reel at `at` seconds.",
+    "operationId": "get_reel_still_api_reels__reel_id__still_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "reel_id",
+      "required": true,
+      "schema": {
+       "title": "Reel Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "at",
+      "required": false,
+      "schema": {
+       "default": 0.0,
+       "title": "At",
+       "type": "number"
+      }
+     },
+     {
+      "in": "query",
+      "name": "revision",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Revision"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "image/png": {}
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Reel Still"
    }
   },
   "/api/settings": {
@@ -11923,6 +12047,68 @@
      }
     },
     "summary": "Post Stems Speakers"
+   }
+  },
+  "/api/sources/{source_id}/still": {
+   "get": {
+    "description": "Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds.",
+    "operationId": "get_source_still_api_sources__source_id__still_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "at",
+      "required": false,
+      "schema": {
+       "default": 0.0,
+       "title": "At",
+       "type": "number"
+      }
+     },
+     {
+      "in": "query",
+      "name": "project_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "image/png": {}
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Source Still"
    }
   },
   "/api/sources/{source_id}/thumbnails/{name}": {

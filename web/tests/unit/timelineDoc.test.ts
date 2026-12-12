@@ -20,6 +20,7 @@ import {
   stemLabel,
   stemNormalize,
   text,
+  timelineTimeOf,
   toggleStemOnShot,
   updateStemOnShot,
   validateShotChange,
@@ -224,5 +225,19 @@ describe('timeline document', () => {
       { stem: 'music', gain_db: -2, mute: false },
       { stem: 'speech', gain_db: -4, mute: true, normalize: true },
     ])
+  })
+
+  it('maps gap-skipped EditListPlayer time back to timeline time including gaps', () => {
+    const shots = readDoc({
+      shots: [
+        { id: 's1', source_id: 1, at: '10', start: '0', end: '5' },
+        { id: 's2', source_id: 1, at: '60', start: '0', end: '10' },
+      ],
+    }).shots
+    expect(timelineTimeOf([], 3)).toBe(3)
+    expect(timelineTimeOf(shots, 0)).toBe(10)
+    expect(timelineTimeOf(shots, 2.5)).toBe(12.5)
+    expect(timelineTimeOf(shots, 7)).toBe(62)
+    expect(timelineTimeOf(shots, 99)).toBe(70)
   })
 })
