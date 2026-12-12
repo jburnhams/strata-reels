@@ -6929,6 +6929,11 @@
       "title": "Source Id",
       "type": "integer"
      },
+     "src_aspect": {
+      "default": 1.7777777777777777,
+      "title": "Src Aspect",
+      "type": "number"
+     },
      "src_end": {
       "title": "Src End",
       "type": "number"
@@ -6946,6 +6951,7 @@
      "src_end",
      "rect",
      "crop",
+     "src_aspect",
      "area_share",
      "boost_db",
      "score"

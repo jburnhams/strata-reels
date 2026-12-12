@@ -55,7 +55,7 @@ def test_validate_params_defaults_and_errors() -> None:
     assert defaults["normalize_scores"] is True
     assert defaults["layout_mode"] == "auto"
     assert defaults["cut_rate"] == 1.0
-    assert defaults["max_simultaneous"] == 4
+    assert defaults["max_simultaneous"] == 16
 
     custom = visionmixer.validate_params(
         {
@@ -81,7 +81,7 @@ def test_validate_params_defaults_and_errors() -> None:
     with pytest.raises(ValueError, match="integer"):
         visionmixer.validate_params({"max_simultaneous": 2.5})
     with pytest.raises(ValueError, match="between"):
-        visionmixer.validate_params({"max_simultaneous": 9})
+        visionmixer.validate_params({"max_simultaneous": 99})
     with pytest.raises(ValueError, match="finite number"):
         visionmixer.validate_params({"cut_rate": math.nan})
     with pytest.raises(ValueError, match="between"):
@@ -149,28 +149,32 @@ def test_is_mid_word() -> None:
 
 def test_layout_rects_and_compute_crop() -> None:
     for mode in ("single", "split", "weighted"):
-        for n in (1, 2, 3, 4):
+        for n in (1, 2, 3, 4, 5, 6, 8, 12):
             rects = visionmixer.layout_rects(n, mode)
             assert len(rects) == (1 if mode == "single" else n)
             area = sum(r[2] * r[3] for r in rects)
             assert area == pytest.approx(1.0, abs=1e-3)
-    w3 = visionmixer.layout_rects(3, "weighted")
-    assert w3[0][2] * w3[0][3] > w3[1][2] * w3[1][3]
+    for n in (3, 6, 9):
+        wn = visionmixer.layout_rects(n, "weighted")
+        assert wn[0][2] * wn[0][3] > wn[1][2] * wn[1][3]
 
     # Face focus on right half, small tile (area_share=0.25) with face_zoom=0.8 -> zooms tighter on face
+    face_r = [((0.65, 0.25, 0.77, 0.45), 0.9)]
     full_crop = visionmixer.compute_crop(
         src_aspect=16 / 9,
         tile_aspect=16 / 9,
         area_share=1.0,
-        focus_box=(0.65, 0.25, 0.77, 0.45),
+        focus_box=None,
         face_zoom=0.8,
+        face_boxes=face_r,
     )
     small_crop = visionmixer.compute_crop(
         src_aspect=16 / 9,
         tile_aspect=16 / 9,
         area_share=0.25,
-        focus_box=(0.65, 0.25, 0.77, 0.45),
+        focus_box=None,
         face_zoom=0.8,
+        face_boxes=face_r,
     )
     assert small_crop.w < full_crop.w
     assert 0.0 <= small_crop.x <= 1.0 - small_crop.w + 1e-6
@@ -178,6 +182,37 @@ def test_layout_rects_and_compute_crop() -> None:
     # Face center (0.71, 0.35) should lie inside the small tile's crop
     assert small_crop.x <= 0.71 <= small_crop.x + small_crop.w
     assert small_crop.y <= 0.35 <= small_crop.y + small_crop.h
+
+    # Two widely separated faces in a narrow 1:2 tile: must NEVER partially slice either face
+    far_faces = [((0.10, 0.25, 0.22, 0.45), 0.95), ((0.78, 0.25, 0.90, 0.45), 0.5)]
+    narrow_crop = visionmixer.compute_crop(
+        src_aspect=16 / 9,
+        tile_aspect=0.5,
+        area_share=0.25,
+        focus_box=None,
+        face_zoom=0.7,
+        face_boxes=far_faces,
+    )
+    assert not visionmixer._clips_any_face(  # pyright: ignore[reportPrivateUsage]
+        narrow_crop.x, narrow_crop.y, narrow_crop.w, narrow_crop.h, [b for b, _ in far_faces]
+    )
+
+    # Two faces too close to exclude one without clipping in a narrow tile -> allows blank space (keeps both intact!)
+    wide_group = [((0.10, 0.20, 0.48, 0.60), 0.95), ((0.52, 0.20, 0.90, 0.60), 0.90)]
+    protected_crop = visionmixer.compute_crop(
+        src_aspect=16 / 9,
+        tile_aspect=0.6,
+        area_share=0.33,
+        focus_box=None,
+        face_zoom=0.7,
+        face_boxes=wide_group,
+    )
+    assert not visionmixer._clips_any_face(  # pyright: ignore[reportPrivateUsage]
+        protected_crop.x, protected_crop.y, protected_crop.w, protected_crop.h, [b for b, _ in wide_group]
+    )
+    # Both faces must be fully inside the protected crop
+    assert protected_crop.x <= 0.10 + 1e-3
+    assert protected_crop.x + protected_crop.w >= 0.90 - 1e-3
 
 
 def test_audio_boost_expr() -> None:
@@ -698,10 +733,11 @@ def test_face_samples_and_focus_boxes_and_stills(engine: Engine, tmp_path: Path)
         db.commit()
         samples = visionmixer._face_samples_for_source(db, src)  # pyright: ignore[reportPrivateUsage]
         assert len(samples) == 2
-        box, prom = visionmixer._face_focus_in(samples, 1.5, 4.5)  # pyright: ignore[reportPrivateUsage]
-        assert box is not None
+        boxes, prom, pids = visionmixer._face_focus_in(samples, 1.5, 4.5)  # pyright: ignore[reportPrivateUsage]
+        assert len(boxes) == 1
         assert prom > 0.0
-        assert visionmixer._face_focus_in([], 0.0, 2.0) == (None, 0.0)  # pyright: ignore[reportPrivateUsage]
+        assert pids == frozenset()
+        assert visionmixer._face_focus_in([], 0.0, 2.0) == ([], 0.0, frozenset())  # pyright: ignore[reportPrivateUsage]
 
         # Supersede with stills-only track
         stills_dir = "derived/test-ft-stills"
@@ -829,3 +865,111 @@ def test_plan_vision_mix_three_cams_with_reference_audio(
     assert any("song.mp3" in p for p in beat_paths)
     assert len(plan["segments"]) >= 2
     assert visionmixer._file_cache_key("beats", str(tmp_path / "nope.mp4"), 0.0, 1.0) is None  # pyright: ignore[reportPrivateUsage]
+
+
+def test_plan_vision_mix_never_duplicates_same_person(
+    client: TestClient, engine: Engine, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Two cameras showing the same identified person must never appear simultaneously in the same segment."""
+    home = Path(settings.SETTINGS.home())
+    sids: list[int] = []
+    with Session(engine, expire_on_commit=False) as db:
+        project = projects.create(db, "No Dupes")
+        # Cam 0 & Cam 1 both show person #42; Cam 2 shows person #99
+        person_for_cam = [42, 42, 99]
+        for i, pid_person in enumerate(person_for_cam):
+            f = tmp_path / f"p{i}.mp4"
+            f.write_bytes(f"p{i}".encode() * 300)
+            src, _ = sources.add(db, str(f), probe=answer(TAPE))
+            src.sha256 = (f"p{i}".encode().hex() * 32)[:64]
+            projects.add_source(db, project, src)
+            db.flush()
+            r_sh, _ = results.record(
+                db,
+                src,
+                "shots",
+                results.Provenance(role="shot-boundaries", model="test"),
+                inputs=[src.sha256],
+                payload={"shots": [{"start": "0", "end": "10"}]},
+            )
+            r_sc, _ = results.record(
+                db,
+                src,
+                "scenes",
+                results.Provenance(role="scenes", model="test"),
+                inputs=[src.sha256],
+                parameters={"shots": r_sh.cache_key},
+                payload={"scenes": [{"start": "0", "end": "10"}]},
+            )
+            ft_rel = f"derived/test-dedup-{i}"
+            os.makedirs(home / ft_rel, exist_ok=True)
+            (home / ft_rel / "tracks.json").write_text(
+                json.dumps(
+                    {
+                        "width": 1280,
+                        "height": 720,
+                        "tracks": [
+                            {
+                                "id": 1,
+                                "start": 0.0,
+                                "end": 10.0,
+                                "boxes": [[t, 400, 150, 600, 350, 0.95] for t in (1.0, 3.0, 5.0, 7.0, 9.0)],
+                                "stills": [],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            results.record(
+                db,
+                src,
+                "face-tracks",
+                results.Provenance(role="face-tracks", model="test"),
+                inputs=[src.sha256],
+                parameters={"shots": r_sh.cache_key},
+                file=ft_rel,
+            )
+            results.record(
+                db,
+                src,
+                "cast",
+                results.Provenance(role="reels-cast"),
+                inputs=[src.sha256],
+                parameters={"scenes": r_sc.cache_key, "people": [["1", pid_person]]},
+                payload={"scenes": [], "frames": {}, "names": {}},
+            )
+            sids.append(src.id)
+        db.commit()
+        timelines.add_all(db, project, None, stack=True, author="test")
+        proj_id = project.id
+
+    monkeypatch.setattr(
+        visionmixer,
+        "detect_beats",
+        lambda path, *, start=0.0, duration=0.0: (120.0, [round(i * 0.5, 4) for i in range(21)]),
+    )
+    monkeypatch.setattr(visionmixer, "_motion_grid_for_source", lambda *a, **kw: [])
+
+    tl = client.get(f"/api/projects/{proj_id}/timeline").json()
+    r_add = client.post(
+        f"/api/projects/{proj_id}/timeline/edit",
+        json={
+            "base": tl["revision"],
+            "op": "filter_add",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "10",
+            "params": {"layout_mode": "split", "max_simultaneous": 16, "cut_rate": 1.0},
+        },
+    )
+    assert r_add.status_code == 200
+    plan = client.get(f"/api/projects/{proj_id}/timeline/visionmixer").json()
+    assert len(plan["segments"]) >= 2
+    for seg in plan["segments"]:
+        shown = {t["source_id"] for t in seg["tiles"]}
+        # Cam 0 and Cam 1 both show person #42 -> never shown together!
+        assert not ({sids[0], sids[1]} <= shown)
+        # Cam 2 (person #99) can pair with one of Cam 0/1 -> 2 cams shown
+        assert len(shown) == 2
+        assert sids[2] in shown

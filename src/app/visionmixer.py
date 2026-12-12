@@ -9,6 +9,7 @@ proportionally to its on-screen area share.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import logging
@@ -38,7 +39,7 @@ _DEFAULTS: dict[str, Any] = {
     "cut_rate": 1.0,
     "normalize_scores": True,
     "layout_mode": "auto",
-    "max_simultaneous": 4,
+    "max_simultaneous": 16,
     "audio_boost_db": 4.0,
     "face_zoom": 0.7,
     "speech_guard": 0.8,
@@ -129,13 +130,13 @@ SCHEMA: list[dict[str, object]] = [
         "name": "max_simultaneous",
         "label": "Max videos on screen",
         "kind": "int",
-        "default": 4,
+        "default": 16,
         "min": 1,
-        "max": 4,
+        "max": 16,
         "step": 1,
         "unit": "",
         "choices": [],
-        "help": "Maximum number of cameras shown simultaneously.",
+        "help": "Maximum number of cameras shown simultaneously (up to all stacked videos).",
         "group": "Layout",
     },
     {
@@ -227,6 +228,7 @@ class VisionTileOut(ApiModel):
     src_end: float
     rect: RectOut  # output canvas placement in [0, 1]
     crop: RectOut  # normalised source crop rectangle in [0, 1]
+    src_aspect: float = 16.0 / 9.0  # source display aspect ratio (for letterbox/pillarbox face protection)
     area_share: float
     boost_db: float
     score: float
@@ -468,10 +470,39 @@ def evaluate_rating_at(
     return float(inside[-1][1])
 
 
-def _face_samples_for_source(
-    db: Session, source: Source
-) -> list[tuple[float, tuple[float, float, float, float], float]]:
-    """Return `(time_s, (x1, y1, x2, y2) normalised, score)` samples from stored face tracks."""
+@dataclasses.dataclass(frozen=True)
+class _FaceSample:
+    """One timestamped face detection from a stored face track, optionally linked to an identified person."""
+
+    time: float
+    box: tuple[float, float, float, float]
+    score: float
+    track_id: int
+    person_id: int | None
+
+
+def _track_person_map(db: Session, source: Source) -> dict[int, int]:
+    """Return `{track_id: person_identity_id}` for `source` from stored cast parameters (DB-only, no network)."""
+    cast_res = people.current_cast(db, source)
+    if cast_res is not None:
+        pairs = cast_res.parameters.get("people")
+        if isinstance(pairs, list):
+            out: dict[int, int] = {}
+            for pair in cast(list[Any], pairs):
+                if isinstance(pair, (list, tuple)):
+                    seq = cast(Sequence[Any], pair)
+                    if len(seq) == 2:
+                        try:
+                            out[int(seq[0])] = int(seq[1])
+                        except (TypeError, ValueError):
+                            continue
+            if out:
+                return out
+    return {}
+
+
+def _face_samples_for_source(db: Session, source: Source) -> list[_FaceSample]:
+    """Return timestamped face samples (with `track_id` and `person_id`) from stored face tracks."""
     r = people.current_tracks(db, source)
     if r is None:
         return []
@@ -479,10 +510,13 @@ def _face_samples_for_source(
         ft = people.tracks_of(r)
     except (OSError, KeyError, ValueError, TypeError):
         return []
+    person_by_track = _track_person_map(db, source)
     w = float(ft.width or 1)
     h = float(ft.height or 1)
-    out: list[tuple[float, tuple[float, float, float, float], float]] = []
+    out: list[_FaceSample] = []
     for tr in ft.tracks:
+        tid = int(tr.id)
+        pid = person_by_track.get(tid)
         if tr.boxes:
             for b in tr.boxes:
                 if len(b) >= 5:
@@ -493,7 +527,7 @@ def _face_samples_for_source(
                     y2 = max(0.0, min(1.0, float(b[4]) / h))
                     score = float(b[5]) if len(b) >= 6 else 1.0
                     if x2 > x1 and y2 > y1:
-                        out.append((t_b, (x1, y1, x2, y2), score))
+                        out.append(_FaceSample(t_b, (x1, y1, x2, y2), score, tid, pid))
         else:
             for st in tr.stills:
                 if len(st.bbox) == 4:
@@ -504,31 +538,46 @@ def _face_samples_for_source(
                         max(0.0, min(1.0, float(st.bbox[3]) / h)),
                     )
                     if x2 > x1 and y2 > y1:
-                        out.append((float(st.time), (x1, y1, x2, y2), float(st.det_score or 1.0)))
-    out.sort(key=lambda item: item[0])
+                        out.append(_FaceSample(float(st.time), (x1, y1, x2, y2), float(st.det_score or 1.0), tid, pid))
+    out.sort(key=lambda item: item.time)
     return out
 
 
 def _face_focus_in(
-    samples: Sequence[tuple[float, tuple[float, float, float, float], float]],
+    samples: Sequence[_FaceSample],
     t0: float,
     t1: float,
-) -> tuple[tuple[float, float, float, float] | None, float]:
-    """Return `(union_box (x1,y1,x2,y2), prominence_score 0..1)` of faces near `[t0, t1]`."""
+) -> tuple[list[tuple[tuple[float, float, float, float], float]], float, frozenset[int]]:
+    """Return `(per_track_boxes, prominence_score 0..1, person_ids)` of faces near `[t0, t1]`."""
     if not samples:
-        return None, 0.0
+        return [], 0.0, frozenset()
     pad = 1.0
-    near = [s for s in samples if t0 - pad <= s[0] <= t1 + pad]
+    near = [s for s in samples if t0 - pad <= s.time <= t1 + pad]
     if not near:
-        return None, 0.0
-    x1 = min(b[0] for _, b, _ in near)
-    y1 = min(b[1] for _, b, _ in near)
-    x2 = max(b[2] for _, b, _ in near)
-    y2 = max(b[3] for _, b, _ in near)
-    area = max(0.0, (x2 - x1) * (y2 - y1))
-    # Prefer clear, reasonably-sized faces
-    prominence = min(1.0, 0.4 + min(0.6, math.sqrt(area) * 1.5))
-    return (x1, y1, x2, y2), prominence
+        return [], 0.0, frozenset()
+    by_track: dict[int, list[_FaceSample]] = {}
+    person_ids: set[int] = set()
+    for s in near:
+        by_track.setdefault(s.track_id, []).append(s)
+        if s.person_id is not None:
+            person_ids.add(s.person_id)
+    per_track: list[tuple[tuple[float, float, float, float], float]] = []
+    for group in by_track.values():
+        x1 = min(s.box[0] for s in group)
+        y1 = min(s.box[1] for s in group)
+        x2 = max(s.box[2] for s in group)
+        y2 = max(s.box[3] for s in group)
+        area = max(0.0, (x2 - x1) * (y2 - y1))
+        det = max(s.score for s in group)
+        per_track.append(((x1, y1, x2, y2), area * det))
+    per_track.sort(key=lambda item: item[1], reverse=True)
+    ux1 = min(b[0] for b, _ in per_track)
+    uy1 = min(b[1] for b, _ in per_track)
+    ux2 = max(b[2] for b, _ in per_track)
+    uy2 = max(b[3] for b, _ in per_track)
+    u_area = max(0.0, (ux2 - ux1) * (uy2 - uy1))
+    prominence = min(1.0, 0.4 + min(0.6, math.sqrt(u_area) * 1.5))
+    return per_track, prominence, frozenset(person_ids)
 
 
 def _speech_words_for_source(db: Session, source: Source) -> list[tuple[float, float]]:
@@ -658,7 +707,7 @@ def _motion_grid_for_source(
 
 def layout_rects(count: int, mode: str) -> list[tuple[float, float, float, float]]:
     """Return `count` normalised `(x, y, w, h)` canvas rectangles for `single`, `split`, or `weighted` layouts."""
-    n = max(1, min(4, count))
+    n = max(1, count)
     if n == 1 or mode == "single":
         return [(0.0, 0.0, 1.0, 1.0)]
     if mode == "weighted":
@@ -666,18 +715,104 @@ def layout_rects(count: int, mode: str) -> list[tuple[float, float, float, float
             return [(0.0, 0.0, 0.68, 1.0), (0.68, 0.0, 0.32, 1.0)]
         if n == 3:
             return [(0.0, 0.0, 0.66, 1.0), (0.66, 0.0, 0.34, 0.5), (0.66, 0.5, 0.34, 0.5)]
-        return [
-            (0.0, 0.0, 0.66, 1.0),
-            (0.66, 0.0, 0.34, 1.0 / 3.0),
-            (0.66, 1.0 / 3.0, 0.34, 1.0 / 3.0),
-            (0.66, 2.0 / 3.0, 0.34, 1.0 / 3.0),
-        ]
-    # Equal split-screen layouts
+        if n == 4:
+            return [
+                (0.0, 0.0, 0.66, 1.0),
+                (0.66, 0.0, 0.34, 1.0 / 3.0),
+                (0.66, 1.0 / 3.0, 0.34, 1.0 / 3.0),
+                (0.66, 2.0 / 3.0, 0.34, 1.0 / 3.0),
+            ]
+        # 5+ cameras: large hero top-left, secondary column on right, remaining tiles along bottom strip
+        hero_w, hero_h = 0.62, 0.66
+        side_n = min(3, max(2, (n - 1) // 2))
+        bot_n = n - 1 - side_n
+        rects: list[tuple[float, float, float, float]] = [(0.0, 0.0, hero_w, hero_h)]
+        side_h = hero_h / side_n
+        for i in range(side_n):
+            rects.append((hero_w, i * side_h, 1.0 - hero_w, side_h))
+        bot_w = 1.0 / bot_n
+        for i in range(bot_n):
+            rects.append((i * bot_w, hero_h, bot_w, 1.0 - hero_h))
+        return rects
+    # Equal split-screen layouts (arbitrary count)
     if n == 2:
         return [(0.0, 0.0, 0.5, 1.0), (0.5, 0.0, 0.5, 1.0)]
     if n == 3:
         return [(0.0, 0.0, 0.5, 0.5), (0.5, 0.0, 0.5, 0.5), (0.0, 0.5, 1.0, 0.5)]
-    return [(0.0, 0.0, 0.5, 0.5), (0.5, 0.0, 0.5, 0.5), (0.0, 0.5, 0.5, 0.5), (0.5, 0.5, 0.5, 0.5)]
+    cols = math.ceil(math.sqrt(n))
+    rows = math.ceil(n / cols)
+    row_h = 1.0 / rows
+    grid: list[tuple[float, float, float, float]] = []
+    for r in range(rows):
+        in_row = cols if r < rows - 1 else (n - r * cols)
+        col_w = 1.0 / in_row
+        for c in range(in_row):
+            grid.append((c * col_w, r * row_h, col_w, row_h))
+    return grid
+
+
+def _pad_face(b: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    """Expand a raw face bbox slightly for natural head & shoulders margin."""
+    x1, y1, x2, y2 = b
+    bw, bh = x2 - x1, y2 - y1
+    return (
+        max(0.0, x1 - bw * 0.25),
+        max(0.0, y1 - bh * 0.30),
+        min(1.0, x2 + bw * 0.25),
+        min(1.0, y2 + bh * 0.40),
+    )
+
+
+def _union_boxes(boxes: Sequence[tuple[float, float, float, float]]) -> tuple[float, float, float, float]:
+    return (
+        min(b[0] for b in boxes),
+        min(b[1] for b in boxes),
+        max(b[2] for b in boxes),
+        max(b[3] for b in boxes),
+    )
+
+
+def _clips_any_face(
+    x: float, y: float, cw: float, ch: float, raw_faces: Sequence[tuple[float, float, float, float]]
+) -> bool:
+    """True if any face in `raw_faces` is partially sliced by `(x, y, cw, ch)` (neither fully inside nor fully outside)."""
+    eps = 1e-3
+    rx2, ry2 = x + cw, y + ch
+    for fx1, fy1, fx2, fy2 in raw_faces:
+        # Completely outside?
+        if fx2 <= x + eps or fx1 >= rx2 - eps or fy2 <= y + eps or fy1 >= ry2 - eps:
+            continue
+        # Completely inside?
+        if fx1 >= x - eps and fx2 <= rx2 + eps and fy1 >= y - eps and fy2 <= ry2 + eps:
+            continue
+        return True
+    return False
+
+
+def _place_crop_avoiding_clips(
+    cw: float,
+    ch: float,
+    keep_union: tuple[float, float, float, float],
+    raw_faces: Sequence[tuple[float, float, float, float]],
+) -> tuple[float, float] | None:
+    """Find `(x, y)` for a `(cw, ch)` crop containing `keep_union` without partially slicing any face in `raw_faces`."""
+    kx1, ky1, kx2, ky2 = keep_union
+    # Valid [x_lo, x_hi] and [y_lo, y_hi] ranges that keep `keep_union` fully inside and within [0, 1]
+    x_lo = max(0.0, kx2 - cw)
+    x_hi = min(1.0 - cw, kx1)
+    y_lo = max(0.0, ky2 - ch)
+    y_hi = min(1.0 - ch, ky1)
+    if x_lo > x_hi + 1e-5 or y_lo > y_hi + 1e-5:
+        return None
+    cx = 0.5 * (kx1 + kx2)
+    cy = 0.5 * (ky1 + ky2)
+    cand_xs = [max(x_lo, min(x_hi, cx - cw * 0.5)), x_lo, x_hi]
+    cand_ys = [max(y_lo, min(y_hi, cy - ch * 0.5)), y_lo, y_hi]
+    for cy_pos in cand_ys:
+        for cx_pos in cand_xs:
+            if not _clips_any_face(cx_pos, cy_pos, cw, ch, raw_faces):
+                return cx_pos, cy_pos
+    return None
 
 
 def compute_crop(
@@ -687,15 +822,17 @@ def compute_crop(
     area_share: float,
     focus_box: tuple[float, float, float, float] | None,
     face_zoom: float,
+    face_boxes: Sequence[tuple[tuple[float, float, float, float], float]] = (),
 ) -> RectOut:
-    """Compute a normalised `(x, y, w, h)` source crop matching `tile_aspect` and prioritising `focus_box`.
+    """Compute a normalised `(x, y, w, h)` source crop prioritising `face_boxes` / `focus_box` without slicing faces.
 
-    Smaller tiles (`area_share < 1`) zoom tighter onto faces/motion proportionally to `face_zoom` so people stay
-    clearly visible even in split-screen or side tiles.
+    1. Tries to frame all visible faces at `tile_aspect`, zooming tighter on smaller tiles proportionally to `face_zoom`.
+    2. If all faces cannot fit at `tile_aspect`, tries cleanly excluding whole peripheral people (zero partial face clips).
+    3. If no aspect-matched crop avoids partially slicing a face, preserves all faces intact by returning a wider/taller
+       crop so the renderer/preview letterboxes or pillarboxes cleanly rather than cutting anyone off.
     """
     src_ar = max(0.2, src_aspect)
     tile_ar = max(0.2, tile_aspect)
-    # Maximum crop inside [0, 1] x [0, 1] that has display aspect == tile_ar
     ratio = tile_ar / src_ar
     if ratio >= 1.0:
         max_w = 1.0
@@ -704,20 +841,56 @@ def compute_crop(
         max_w = ratio
         max_h = 1.0
 
-    # Zoom factor: 1.0 = no extra zoom, up to ~2.2x on small tiles when face_zoom=1 and focus_box exists
+    tile_boost = 1.0 + (1.0 - max(0.0, min(1.0, area_share))) * 0.85
+    raw_faces = [b for b, _ in face_boxes]
+
+    if raw_faces:
+        # Try keeping all faces first, then cleanly dropping lowest-prominence whole people if needed
+        for k in range(len(raw_faces), 0, -1):
+            kept_padded = [_pad_face(b) for b in raw_faces[:k]]
+            ux1, uy1, ux2, uy2 = _union_boxes(kept_padded)
+            uw = max(0.08, ux2 - ux1)
+            uh = max(0.08, uy2 - uy1)
+            if uw <= max_w + 1e-4 and uh <= max_h + 1e-4:
+                if face_zoom > 0.0:
+                    target_zoom = 1.0 + face_zoom * 0.75 * tile_boost
+                    fit_zoom = min(max_w / uw, max_h / uh)
+                    zoom = max(1.0, min(target_zoom, max(1.0, fit_zoom), 2.5))
+                else:
+                    zoom = 1.0
+                cw = min(1.0, max_w / zoom)
+                ch = min(1.0, max_h / zoom)
+                placed = _place_crop_avoiding_clips(cw, ch, (ux1, uy1, ux2, uy2), raw_faces)
+                if placed is not None:
+                    px, py = placed
+                    return RectOut(x=round(px, 4), y=round(py, 4), w=round(cw, 4), h=round(ch, 4))
+
+        # No aspect-matched crop can avoid partially slicing a face -> protect ALL faces (allow blank space)
+        all_padded = [_pad_face(b) for b in raw_faces]
+        ux1, uy1, ux2, uy2 = _union_boxes(all_padded)
+        uw = min(1.0, max(0.1, ux2 - ux1))
+        uh = min(1.0, max(0.1, uy2 - uy1))
+        # Expand the narrower axis toward tile_aspect (clamped to [0, 1]) to minimise blank space
+        cur_ar = (uw * src_ar) / max(1e-4, uh)
+        if cur_ar > tile_ar:
+            uh = min(1.0, (uw * src_ar) / tile_ar)
+        else:
+            uw = min(1.0, (uh * tile_ar) / src_ar)
+        cx, cy = 0.5 * (ux1 + ux2), 0.5 * (uy1 + uy2)
+        px = max(0.0, min(1.0 - uw, cx - uw * 0.5))
+        py = max(0.0, min(1.0 - uh, cy - uh * 0.5))
+        return RectOut(x=round(px, 4), y=round(py, 4), w=round(uw, 4), h=round(uh, 4))
+
+    # No detected faces: aspect-matched crop centred on motion focus_box (if any)
     zoom = 1.0
     cx, cy = 0.5, 0.5
     if focus_box is not None and face_zoom > 0.0:
         fx1, fy1, fx2, fy2 = focus_box
         cx = 0.5 * (fx1 + fx2)
-        # Bias slightly upward for natural face headroom
         cy = max(0.0, min(1.0, 0.5 * (fy1 + fy2) - 0.04 * (fy2 - fy1)))
         fw = max(0.08, (fx2 - fx1) * 1.9)
         fh = max(0.08, (fy2 - fy1) * 2.1)
-        # Desired zoom increases when the tile is smaller on screen
-        tile_boost = 1.0 + (1.0 - max(0.0, min(1.0, area_share))) * 0.85
         target_zoom = 1.0 + face_zoom * 0.75 * tile_boost
-        # Never zoom tighter than the padded focus box itself
         fit_zoom = min(max_w / fw, max_h / fh)
         zoom = max(1.0, min(target_zoom, max(1.0, fit_zoom), 2.5))
 
@@ -826,7 +999,7 @@ def plan_vision_mix(
     # Preload per-source ratings, cuts, face boxes, speech words, and motion grids
     rating_pts: dict[int, list[tuple[float, int]]] = {}
     rating_cuts: dict[int, list[tuple[float, float]]] = {}
-    face_samples: dict[int, list[tuple[float, tuple[float, float, float, float], float]]] = {}
+    face_samples: dict[int, list[_FaceSample]] = {}
     speech_words: dict[int, list[tuple[float, float]]] = {}
     motion_grids: dict[int, list[tuple[float, float, tuple[float, float, float, float] | None]]] = {}
     src_aspects: dict[int, float] = {}
@@ -856,7 +1029,12 @@ def plan_vision_mix(
 
     def raw_score_and_focus(
         s: dict[str, Any], t0: float, t1: float
-    ) -> tuple[float, tuple[float, float, float, float] | None]:
+    ) -> tuple[
+        float,
+        list[tuple[tuple[float, float, float, float], float]],
+        tuple[float, float, float, float] | None,
+        frozenset[int],
+    ]:
         sid = int(s["source_id"])
         st0 = to_src_time(s, t0)
         st1 = to_src_time(s, t1)
@@ -866,8 +1044,8 @@ def plan_vision_mix(
         r_val = evaluate_rating_at(mid, rating_pts.get(sid, ()), rating_cuts.get(sid, ()))
         r_norm = 0.5 if r_val is None else (r_val - 1.0) / 4.0
 
-        # 2. Faces
-        f_box, f_score = _face_focus_in(face_samples.get(sid, ()), st0, st1)
+        # 2. Faces (individual per-track boxes + identified person IDs)
+        f_boxes, f_score, person_ids = _face_focus_in(face_samples.get(sid, ()), st0, st1)
 
         # 3. Motion
         m_list = [m for m in motion_grids.get(sid, ()) if st0 - 0.5 <= m[0] <= st1 + 0.5]
@@ -882,9 +1060,8 @@ def plan_vision_mix(
                 max(b[3] for b in m_boxes),
             )
 
-        focus = f_box if f_box is not None else m_box
         score = float(params["rating_weight"]) * r_norm + 0.6 * f_score + float(params["motion_weight"]) * m_score
-        return score, focus
+        return score, f_boxes, m_box, person_ids
 
     # Precompute per-shot raw scores on every beat interval for per-video normalisation & target screentime
     n_intervals = max(0, len(beats) - 1)
@@ -895,7 +1072,7 @@ def plan_vision_mix(
         for s in video_shots:
             sa, sb, _, _ = shot_span(s)
             if sa <= b0 + 1e-4 and sb >= b1 - 1e-4:
-                sc, _ = raw_score_and_focus(s, b0, b1)
+                sc, _, _, _ = raw_score_and_focus(s, b0, b1)
                 shot_raw[s["id"]].append(sc)
                 shot_avail_dur[s["id"]] += b1 - b0
 
@@ -960,11 +1137,19 @@ def plan_vision_mix(
 
         # Score every camera covering the midpoint of [t_start, t_end)
         mid = 0.5 * (t_start + t_end)
-        candidates: list[tuple[float, dict[str, Any], tuple[float, float, float, float] | None]] = []
+        candidates: list[
+            tuple[
+                float,
+                dict[str, Any],
+                list[tuple[tuple[float, float, float, float], float]],
+                tuple[float, float, float, float] | None,
+                frozenset[int],
+            ]
+        ] = []
         for s in video_shots:
             sa, sb, _, _ = shot_span(s)
             if sa <= mid <= sb:
-                raw_sc, focus = raw_score_and_focus(s, t_start, t_end)
+                raw_sc, f_boxes, m_box, person_ids = raw_score_and_focus(s, t_start, t_end)
                 if params["normalize_scores"]:
                     z = (raw_sc - shot_mean[s["id"]]) / shot_std[s["id"]]
                     # Screentime fairness relative to each video's available length
@@ -973,14 +1158,32 @@ def plan_vision_mix(
                     adj = z + deficit * 2.5 + rng.uniform(-0.05, 0.05)
                 else:
                     adj = raw_sc + rng.uniform(-0.02, 0.02)
-                candidates.append((adj, s, focus))
+                candidates.append((adj, s, f_boxes, m_box, person_ids))
 
         if not candidates:
             cursor_idx = best_idx
             continue
 
         candidates.sort(key=lambda item: item[0], reverse=True)
-        max_sim = min(int(params["max_simultaneous"]), len(candidates))
+        # Never show the same identified person in two simultaneous tiles
+        deduped: list[
+            tuple[
+                float,
+                dict[str, Any],
+                list[tuple[tuple[float, float, float, float], float]],
+                tuple[float, float, float, float] | None,
+                frozenset[int],
+            ]
+        ] = []
+        shown_people: set[int] = set()
+        for item in candidates:
+            pids = item[4]
+            if pids and (pids & shown_people):
+                continue
+            deduped.append(item)
+            shown_people.update(pids)
+
+        max_sim = min(int(params["max_simultaneous"]), len(deduped))
         mode = str(params["layout_mode"])
 
         # Decide how many cameras and which layout mode for this segment
@@ -994,36 +1197,39 @@ def plan_vision_mix(
             chosen_layout = "weighted"
             n_show = max_sim
         else:
-            # Auto: choose dynamically from score spread
-            top_sc = candidates[0][0]
-            second_sc = candidates[1][0]
+            # Auto: choose dynamically from score spread, scaling up to max_sim (all eligible cameras)
+            top_sc = deduped[0][0]
+            second_sc = deduped[1][0]
             gap = top_sc - second_sc
             if gap > 0.55:
                 chosen_layout = "single"
                 n_show = 1
             elif gap < 0.2:
                 chosen_layout = "split"
-                n_show = min(max_sim, sum(1 for sc, _, _ in candidates if top_sc - sc < 0.35))
+                n_show = min(max_sim, sum(1 for item in deduped if top_sc - item[0] < 0.35))
                 n_show = max(2, n_show)
             else:
                 chosen_layout = "weighted"
-                n_show = min(max_sim, 3 if len(candidates) >= 3 and top_sc - candidates[2][0] < 0.55 else 2)
+                n_show = min(max_sim, sum(1 for item in deduped if top_sc - item[0] < 0.55))
+                n_show = max(2, n_show)
 
         rects = layout_rects(n_show, chosen_layout)
         tiles: list[VisionTileOut] = []
         audio_boost = float(params["audio_boost_db"])
         face_zoom = float(params["face_zoom"])
 
-        for (sc, s, focus), (rx, ry, rw, rh) in zip(candidates[:n_show], rects, strict=True):
+        for (sc, s, f_boxes, m_box, _), (rx, ry, rw, rh) in zip(deduped[:n_show], rects, strict=True):
             sid = int(s["source_id"])
+            s_aspect = src_aspects.get(sid, 16.0 / 9.0)
             area_share = round(rw * rh, 4)
             tile_ar = (rw * out_aspect) / max(1e-4, rh)
             crop = compute_crop(
-                src_aspect=src_aspects.get(sid, 16.0 / 9.0),
+                src_aspect=s_aspect,
                 tile_aspect=tile_ar,
                 area_share=area_share,
-                focus_box=focus,
+                focus_box=m_box,
                 face_zoom=face_zoom,
+                face_boxes=f_boxes,
             )
             sa, sb, ss, se = shot_span(s)
             clip_s0 = max(ss, ss + (t_start - sa))
@@ -1038,6 +1244,7 @@ def plan_vision_mix(
                     src_end=round(clip_s1, 4),
                     rect=RectOut(x=round(rx, 4), y=round(ry, 4), w=round(rw, 4), h=round(rh, 4)),
                     crop=crop,
+                    src_aspect=round(s_aspect, 4),
                     area_share=area_share,
                     boost_db=boost,
                     score=round(sc, 3),
@@ -1186,7 +1393,10 @@ def render_vision_mix(
                 c = tile.crop
                 crop_f = f"crop=iw*{c.w:.4f}:ih*{c.h:.4f}:iw*{c.x:.4f}:ih*{c.y:.4f}"
                 fc.append(
-                    f"[{ti}:v]{crop_f},scale={tw}:{th}:flags=lanczos,fps={fps:.4f},setsar=1,format=yuv420p[t{ti}]"
+                    f"[{ti}:v]{crop_f},"
+                    f"scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                    f"pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:color=black,"
+                    f"fps={fps:.4f},setsar=1,format=yuv420p[t{ti}]"
                 )
                 nxt = f"[v{ti}]"
                 fc.append(f"{prev}[t{ti}]overlay={tx}:{ty}:shortest=1{nxt}")

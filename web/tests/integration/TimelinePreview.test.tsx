@@ -495,6 +495,7 @@ describe('TimelinePreview', () => {
               src_end: 2,
               rect: { x: 0, y: 0, w: 1, h: 1 },
               crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+              src_aspect: 16 / 9,
               area_share: 1,
               boost_db: 6,
               score: 0.9,
@@ -513,7 +514,8 @@ describe('TimelinePreview', () => {
               src_start: 2,
               src_end: 4,
               rect: { x: 0, y: 0, w: 0.5, h: 1 },
-              crop: { x: 0.2, y: 0.1, w: 0.5, h: 0.8 },
+              crop: { x: 0.0, y: 0.1, w: 1.0, h: 0.8 },
+              src_aspect: 16 / 9,
               area_share: 0.5,
               boost_db: 3,
               score: 0.85,
@@ -525,7 +527,8 @@ describe('TimelinePreview', () => {
               src_start: 2,
               src_end: 4,
               rect: { x: 0.5, y: 0, w: 0.5, h: 1 },
-              crop: { x: 0.25, y: 0.1, w: 0.5, h: 0.8 },
+              crop: { x: 0.3, y: 0.0, w: 0.3, h: 1.0 },
+              src_aspect: 16 / 9,
               area_share: 0.5,
               boost_db: 3,
               score: 0.8,
@@ -568,7 +571,9 @@ describe('TimelinePreview', () => {
     )
     expect(screen.getByText('Vision mixer · 128 BPM · 2 cams')).toBeInTheDocument()
     expect(screen.getByTestId('vm-tile-v0')).toHaveStyle({ left: '0%', width: '50%' })
+    expect(screen.getByTestId('vm-tile-v0').firstElementChild).toHaveStyle({ width: '100%', height: '40%' })
     expect(screen.getByTestId('vm-tile-v1')).toHaveStyle({ left: '50%', width: '50%' })
+    expect(screen.getByTestId('vm-tile-v1').firstElementChild).toHaveStyle({ width: '60%', height: '100%' })
     expect(gains[0]?.value).toBeCloseTo(10 ** (3 / 20), 2)
 
     unmount()
