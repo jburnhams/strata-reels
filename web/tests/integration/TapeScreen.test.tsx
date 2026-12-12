@@ -568,6 +568,10 @@ describe('a tape', () => {
       createUrl.mockRestore()
       revokeUrl.mockRestore()
       clickSpy.mockRestore()
+
+      // Record a 1-5 moment rating from the tape preview player
+      await user.click(screen.getByRole('button', { name: 'Rate 5 (best)' }))
+      expect(await screen.findByRole('button', { name: /Rating 5 at/ })).toBeInTheDocument()
     })
   })
 })

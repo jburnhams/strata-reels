@@ -154,6 +154,7 @@ from app import (
     people,
     planner,
     projects,
+    ratings,
     reels,
     renders,
     results,
@@ -1155,6 +1156,28 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             media_type="image/png",
             headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
         )
+
+    @app.get("/api/sources/{source_id}/ratings")
+    def get_source_ratings(source_id: int, s: DbSession) -> list[ratings.RatingOut]:
+        """List all active 1-5 moment ratings on a source video, sorted by timestamp."""
+        return ratings.list_ratings(s, one(s, source_id))
+
+    @app.post("/api/sources/{source_id}/ratings", status_code=201)
+    def post_source_rating(source_id: int, body: ratings.RatingIn, s: DbSession) -> ratings.RatingChangeOut:
+        """Record a 1-5 moment rating at `body.at` seconds on a source video."""
+        return ratings.add_rating(s, one(s, source_id), body.at, body.rating, author=WHO)
+
+    @app.patch("/api/sources/{source_id}/ratings/{rating_id}")
+    def patch_source_rating(
+        source_id: int, rating_id: int, body: ratings.RatingUpdateIn, s: DbSession
+    ) -> ratings.RatingChangeOut:
+        """Change the 1-5 score of an existing moment rating on a source video."""
+        return ratings.update_rating(s, one(s, source_id), rating_id, body.rating, author=WHO)
+
+    @app.delete("/api/sources/{source_id}/ratings/{rating_id}")
+    def delete_source_rating(source_id: int, rating_id: int, s: DbSession) -> list[ratings.RatingOut]:
+        """Withdraw an existing moment rating on a source video."""
+        return ratings.delete_rating(s, one(s, source_id), rating_id)
 
     @app.get("/api/sources/{source_id}/audio", response_class=FileResponse)
     def get_audio(source_id: int, s: DbSession) -> FileResponse:

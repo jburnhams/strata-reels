@@ -88,6 +88,8 @@ export const mock = {
   timelines: {} as Record<number, TimelineSteps>,
   /** Each project's renders of its timeline, newest first (src/mocks/timeline.ts `timelineRenderOf`). */
   timelineRenders: {} as Record<number, TimelineRender[]>,
+  /** Each tape's 1-5 moment ratings (`GET/POST/PATCH/DELETE /api/sources/:id/ratings`). */
+  ratings: {} as Record<number, Array<{ id: number; at: number; rating: number }>>,
 }
 
 type MockProject = {
@@ -111,6 +113,7 @@ export function startNaming() {
 }
 
 const mockMotion = new Map<number, Record<string, unknown>>()
+let nextRatingId = 1
 
 /** Back to the healthy state: call between tests and stories. */
 export function resetMock() {
@@ -134,6 +137,8 @@ export function resetMock() {
   mock.stemsExtracting = new Set()
   mock.timelines = {}
   mock.timelineRenders = {}
+  mock.ratings = {}
+  nextRatingId = 1
 }
 
 /** A reel's numbers again after a change, as `reels.detail` counts them. */
@@ -237,6 +242,8 @@ export const paths = {
   timelineLevels: '/api/projects/:id/timeline/levels',
   timelineStill: '/api/projects/:id/timeline/still',
   sourceStill: '/api/sources/:id/still',
+  sourceRatings: '/api/sources/:id/ratings',
+  sourceRating: '/api/sources/:id/ratings/:ratingId',
   reelStill: '/api/reels/:id/still',
   timelineSteps: '/api/projects/:id/timeline/revisions',
   timelineRender: '/api/projects/:id/timeline/render',
@@ -839,6 +846,37 @@ export const handlers = [
         headers: { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="source-00m00s000.png"' },
       }),
   ),
+  http.get(at(paths.sourceRatings), ({ params }) => {
+    const id = Number(params.id)
+    const list = [...(mock.ratings[id] ?? [])].sort((a, b) => a.at - b.at || a.id - b.id)
+    return HttpResponse.json(list)
+  }),
+  http.post(at(paths.sourceRatings), async ({ params, request }) => {
+    const id = Number(params.id)
+    const body = (await request.json()) as { at: number; rating: number }
+    const created = { id: nextRatingId++, at: Math.round(Math.max(0, body.at) * 1000) / 1000, rating: body.rating }
+    const list = [...(mock.ratings[id] ?? []), created].sort((a, b) => a.at - b.at || a.id - b.id)
+    mock.ratings[id] = list
+    return HttpResponse.json({ rating: created, ratings: list }, { status: 201 })
+  }),
+  http.patch(at(paths.sourceRating), async ({ params, request }) => {
+    const id = Number(params.id)
+    const rid = Number(params.ratingId)
+    const body = (await request.json()) as { rating: number }
+    const existing = (mock.ratings[id] ?? []).find(r => r.id === rid)
+    if (!existing) return HttpResponse.json({ detail: 'rating not found' }, { status: 404 })
+    const updated = { id: nextRatingId++, at: existing.at, rating: body.rating }
+    const list = [...(mock.ratings[id] ?? []).filter(r => r.id !== rid), updated].sort((a, b) => a.at - b.at || a.id - b.id)
+    mock.ratings[id] = list
+    return HttpResponse.json({ rating: updated, ratings: list })
+  }),
+  http.delete(at(paths.sourceRating), ({ params }) => {
+    const id = Number(params.id)
+    const rid = Number(params.ratingId)
+    const list = (mock.ratings[id] ?? []).filter(r => r.id !== rid)
+    mock.ratings[id] = list
+    return HttpResponse.json(list)
+  }),
   http.get(
     at(paths.reelStill),
     () =>
