@@ -75,3 +75,15 @@ def test_source_ratings_crud_and_validation(client: TestClient, engine: Engine, 
 
     # Deleting an already-withdrawn rating returns 404
     assert client.delete(f"/api/sources/{id1}/ratings/{past_id}").status_code == 404
+
+    # Sub-millisecond duration does not round up past source.duration
+    sub_ms_probe = {**TAPE, "format": {**TAPE["format"], "duration": "12.3456"}}
+    with Session(engine) as s:
+        f3 = tmp_path / "tape3.mp4"
+        f3.write_bytes(b"v3" * 200)
+        s3, _ = sources.add(s, str(f3), probe=answer(sub_ms_probe))
+        s.commit()
+        id3 = s3.id
+    r_sub = client.post(f"/api/sources/{id3}/ratings", json={"at": 20.0, "rating": 3})
+    assert r_sub.status_code == 201
+    assert r_sub.json()["rating"]["at"] <= 12.3456

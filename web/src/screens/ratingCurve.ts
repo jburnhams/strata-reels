@@ -15,17 +15,32 @@ export type RatingSegment = {
   points: Array<{ at: number; rating: number }>
 }
 
-/** Extract sorted cut ranges from a tape's scenes, falling back to `[0, duration]` when no cuts exist yet. */
-export function cutsOf(scenes: readonly { cuts: readonly { start: number; end: number }[] }[], duration: number): CutRange[] {
-  const cuts: CutRange[] = []
+/** Extract sorted cut ranges from a tape's scenes, tiling `[0, duration]` contiguously (including black-shot gaps). */
+export function cutsOf(
+  scenes: readonly { cuts: readonly { start: number; end: number }[] }[],
+  duration: number | null | undefined,
+): CutRange[] {
+  const dur = duration && duration > 0 ? duration : 0
+  const raw: CutRange[] = []
   for (const scene of scenes) {
     for (const c of scene.cuts) {
-      if (c.end > c.start) cuts.push({ start: c.start, end: c.end })
+      if (c.end > c.start) raw.push({ start: c.start, end: c.end })
     }
   }
-  cuts.sort((a, b) => a.start - b.start)
-  if (cuts.length > 0) return cuts
-  return duration > 0 ? [{ start: 0, end: duration }] : []
+  raw.sort((a, b) => a.start - b.start)
+  if (raw.length === 0) return dur > 0 ? [{ start: 0, end: dur }] : []
+  const tiled: CutRange[] = []
+  let cursor = 0
+  for (const c of raw) {
+    if (c.start > cursor) tiled.push({ start: cursor, end: c.start })
+    const start = Math.max(c.start, cursor)
+    if (c.end > start) {
+      tiled.push({ start, end: c.end })
+      cursor = c.end
+    }
+  }
+  if (dur > cursor) tiled.push({ start: cursor, end: dur })
+  return tiled
 }
 
 function inCutRange(t: number, cut: CutRange, isLast: boolean): boolean {

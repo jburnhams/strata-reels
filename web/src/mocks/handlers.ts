@@ -854,7 +854,10 @@ export const handlers = [
   http.post(at(paths.sourceRatings), async ({ params, request }) => {
     const id = Number(params.id)
     const body = (await request.json()) as { at: number; rating: number }
-    const created = { id: nextRatingId++, at: Math.round(Math.max(0, body.at) * 1000) / 1000, rating: body.rating }
+    const src = mock.sources.find(s => s.id === id)
+    let clamped = Math.round(Math.max(0, body.at) * 1000) / 1000
+    if (src?.duration != null && src.duration > 0) clamped = Math.min(clamped, src.duration)
+    const created = { id: nextRatingId++, at: clamped, rating: body.rating }
     const list = [...(mock.ratings[id] ?? []), created].sort((a, b) => a.at - b.at || a.id - b.id)
     mock.ratings[id] = list
     return HttpResponse.json({ rating: created, ratings: list }, { status: 201 })
@@ -873,6 +876,8 @@ export const handlers = [
   http.delete(at(paths.sourceRating), ({ params }) => {
     const id = Number(params.id)
     const rid = Number(params.ratingId)
+    const existing = (mock.ratings[id] ?? []).find(r => r.id === rid)
+    if (!existing) return HttpResponse.json({ detail: 'rating not found' }, { status: 404 })
     const list = (mock.ratings[id] ?? []).filter(r => r.id !== rid)
     mock.ratings[id] = list
     return HttpResponse.json(list)

@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { HttpResponse, http } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { isEditableTarget, TapeRatings } from '../../src/screens/TapeRatings'
-import { mock } from '../utils/server'
+import { mock, server } from '../utils/server'
 
 function renderRatings(props?: Partial<React.ComponentProps<typeof TapeRatings>>) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -47,7 +48,8 @@ describe('TapeRatings', () => {
     expect(dot1).toBeInTheDocument()
     expect(screen.getByText(/Now: 4\.0 \/ 5/)).toBeInTheDocument()
 
-    // Press key '2' to record a second rating at playhead 10s (ignored when modifier held or inside input)
+    // Press key '2' to record a second rating (ignored when repeat, modifier held, or inside input)
+    fireEvent.keyDown(window, { key: '2', repeat: true })
     fireEvent.keyDown(window, { key: '2', ctrlKey: true })
     const input = document.createElement('input')
     document.body.appendChild(input)
@@ -113,5 +115,17 @@ describe('TapeRatings', () => {
     fireEvent.click(graphBtn, { clientX: 307 }) // midpoint of [22, 592] -> 30s
     expect(rectSpy).toHaveBeenCalledTimes(2)
     expect(onSeek).toHaveBeenLastCalledWith(30)
+  })
+
+  it('surfaces load and write failures instead of failing silently', async () => {
+    server.use(
+      http.get('*/api/sources/:id/ratings', () => HttpResponse.json({ detail: 'db offline' }, { status: 503 })),
+      http.post('*/api/sources/:id/ratings', () => HttpResponse.json({ detail: 'save refused' }, { status: 500 })),
+    )
+    renderRatings()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load ratings.')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rate 3' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/The server could not answer \(500\)/))
   })
 })

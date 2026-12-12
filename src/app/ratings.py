@@ -56,7 +56,7 @@ def _get_active(db: Session, source: Source, rating_id: int) -> Override:
 
 def add_rating(db: Session, source: Source, at: float, rating: int, *, author: str = "person") -> RatingChangeOut:
     """Record a 1..5 rating at `at` seconds on `source`."""
-    clamped = max(0.0, float(at))
+    clamped = round(max(0.0, float(at)), 3)
     if source.duration is not None and source.duration > 0:
         clamped = min(clamped, float(source.duration))
     o = overrides.add(
@@ -64,7 +64,7 @@ def add_rating(db: Session, source: Source, at: float, rating: int, *, author: s
         "tape",
         source.id,
         KIND,
-        {"at": round(clamped, 3), "rating": int(rating)},
+        {"at": clamped, "rating": int(rating)},
         mode="advisory",
         author=author,
     )

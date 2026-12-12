@@ -22,6 +22,37 @@ describe('ratingCurve', () => {
     ])
     expect(cutsOf([], 45)).toEqual([{ start: 0, end: 45 }])
     expect(cutsOf([], 0)).toEqual([])
+    expect(cutsOf([], null)).toEqual([])
+
+    // Discontiguous cuts (black-shot gaps before, between, and after scenes) are tiled into their own cut ranges
+    const gapped = cutsOf(
+      [
+        {
+          cuts: [
+            { start: 5, end: 30 },
+            { start: 10, end: 25 }, // contained overlap ignored
+          ],
+        },
+        { cuts: [{ start: 40, end: 70 }] },
+      ],
+      80,
+    )
+    expect(gapped).toEqual([
+      { start: 0, end: 5 },
+      { start: 5, end: 30 },
+      { start: 30, end: 40 },
+      { start: 40, end: 70 },
+      { start: 70, end: 80 },
+    ])
+    // A rating recorded inside a black-shot gap [30, 40) renders in that gap cut without bleeding into [5, 30) or [40, 70)
+    const gapPts = [
+      { id: 1, at: 15, rating: 2 },
+      { id: 2, at: 35, rating: 5 },
+    ]
+    expect(ratingAt(30, gapPts, gapped)).toBe(5)
+    expect(ratingAt(35, gapPts, gapped)).toBe(5)
+    expect(ratingAt(29.9, gapPts, gapped)).toBe(2)
+    expect(ratingAt(45, gapPts, gapped)).toBeNull()
   })
 
   it('builds flat-and-interpolated segments strictly within cuts without bleeding across cuts', () => {

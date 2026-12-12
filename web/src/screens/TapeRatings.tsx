@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, format } from 'strata-react'
+import { Button, format, useAsyncAction } from 'strata-react'
 import { api, keys, type Rating } from '../api'
 import { buildRatingSegments, type CutRange, ratingAt } from './ratingCurve'
 
@@ -39,6 +39,11 @@ function yOf(rating: number): number {
   return PAD_T + ((5 - rating) / 4) * PLOT_H
 }
 
+type RatingOp =
+  | { kind: 'add'; at: number; rating: number }
+  | { kind: 'update'; id: number; rating: number }
+  | { kind: 'delete'; id: number }
+
 /** 1-5 moment rating buttons (with 1-5 keyboard shortcuts) and cut-aware rating line graph under a source player. */
 export function TapeRatings({
   sourceId,
@@ -59,7 +64,7 @@ export function TapeRatings({
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const plotRef = useRef<HTMLDivElement | null>(null)
 
-  const { data: ratings = [] } = useQuery({
+  const { data: ratings = [], isError: loadFailed } = useQuery({
     queryKey: keys.ratings(sourceId),
     queryFn: () => api.get('/api/sources/{source_id}/ratings', { path: { source_id: sourceId } }),
   })
@@ -68,53 +73,55 @@ export function TapeRatings({
   const segments = useMemo(() => buildRatingSegments(ratings, cuts), [ratings, cuts])
   const current = useMemo(() => ratingAt(time, ratings, cuts), [time, ratings, cuts])
 
-  const recordOrUpdate = useCallback(
-    async (score: number) => {
-      if (selected) {
-        const res = await api.patch('/api/sources/{source_id}/ratings/{rating_id}', {
-          path: { source_id: sourceId, rating_id: selected.id },
-          json: { rating: score },
-        })
-        queryClient.setQueryData(keys.ratings(sourceId), res.ratings)
-        setSelectedId(res.rating.id)
-      } else {
-        const res = await api.post('/api/sources/{source_id}/ratings', {
-          path: { source_id: sourceId },
-          json: { at: getPlayheadTime(), rating: score },
-        })
-        queryClient.setQueryData(keys.ratings(sourceId), res.ratings)
-      }
-    },
-    [selected, sourceId, queryClient, getPlayheadTime],
-  )
-
-  const removeRating = useCallback(
-    async (id: number) => {
+  const write = useAsyncAction(async (op: RatingOp) => {
+    if (op.kind === 'add') {
+      const res = await api.post('/api/sources/{source_id}/ratings', {
+        path: { source_id: sourceId },
+        json: { at: op.at, rating: op.rating },
+      })
+      queryClient.setQueryData(keys.ratings(sourceId), res.ratings)
+    } else if (op.kind === 'update') {
+      const res = await api.patch('/api/sources/{source_id}/ratings/{rating_id}', {
+        path: { source_id: sourceId, rating_id: op.id },
+        json: { rating: op.rating },
+      })
+      queryClient.setQueryData(keys.ratings(sourceId), res.ratings)
+      setSelectedId(res.rating.id)
+    } else {
       const remaining = await api.delete('/api/sources/{source_id}/ratings/{rating_id}', {
-        path: { source_id: sourceId, rating_id: id },
+        path: { source_id: sourceId, rating_id: op.id },
       })
       queryClient.setQueryData(keys.ratings(sourceId), remaining)
       setSelectedId(null)
+    }
+  })
+
+  const busy = write.phase === 'pending'
+
+  const recordOrUpdate = useCallback(
+    (score: number) => {
+      if (selected) void write.run({ kind: 'update', id: selected.id, rating: score })
+      else void write.run({ kind: 'add', at: getPlayheadTime(), rating: score })
     },
-    [sourceId, queryClient],
+    [selected, write, getPlayheadTime],
   )
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return
       if (e.key >= '1' && e.key <= '5') {
         e.preventDefault()
-        void recordOrUpdate(Number(e.key))
+        recordOrUpdate(Number(e.key))
       } else if (selected && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault()
-        void removeRating(selected.id)
+        void write.run({ kind: 'delete', id: selected.id })
       } else if (selected && e.key === 'Escape') {
         setSelectedId(null)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [recordOrUpdate, removeRating, selected])
+  }, [recordOrUpdate, write, selected])
 
   const onGraphClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     setSelectedId(null)
@@ -124,6 +131,8 @@ export function TapeRatings({
     const frac = Math.max(0, Math.min(1, (relX - PAD_L) / PLOT_W))
     onSeek(frac * duration)
   }
+
+  const errorText = write.error ?? (loadFailed ? 'Could not load ratings.' : null)
 
   return (
     <div className="grid w-full max-w-2xl gap-2 rounded-panel border border-border bg-muted/20 p-2.5">
@@ -137,15 +146,23 @@ export function TapeRatings({
               key={n}
               size="sm"
               variant={selected?.rating === n ? 'default' : 'outline'}
+              disabled={busy}
               aria-label={selected ? `Change rating to ${SCORE_HINTS[n]}` : `Rate ${SCORE_HINTS[n]}`}
-              onPress={() => void recordOrUpdate(n)}
+              onPress={() => recordOrUpdate(n)}
             >
               {n}
             </Button>
           ))}
         </div>
         {selected ? (
-          <Button size="sm" variant="outline" aria-label="Delete rating" onPress={() => void removeRating(selected.id)} className="ml-auto">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            aria-label="Delete rating"
+            onPress={() => void write.run({ kind: 'delete', id: selected.id })}
+            className="ml-auto"
+          >
             <X className="size-3.5" aria-hidden="true" />
             Delete
           </Button>
@@ -155,6 +172,12 @@ export function TapeRatings({
           </span>
         )}
       </div>
+
+      {errorText && (
+        <p role="alert" className="type-caption text-destructive">
+          {errorText}
+        </p>
+      )}
 
       <div ref={plotRef} className="relative h-24 w-full select-none">
         <button
