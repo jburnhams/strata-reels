@@ -204,9 +204,22 @@ def test_align_resolves_same_lane_overlap_and_decode_failure(client: TestClient,
 
     monkeypatch.setattr(align, "decode_audio", fake_decode)
 
+    from app import subtract
+
+    precomputed: list[str] = []
+
+    def fake_precompute(_db, doc_in, ref_shot):
+        precomputed.append(ref_shot)
+        assert doc_in["subtract_audio"] == {"reference_shot_id": ref_shot, "amount": 0.0}
+        return 0
+
+    monkeypatch.setattr(subtract, "precompute_all", fake_precompute)
+
     resp = client.post(f"/api/projects/{pid}/timeline/align", json={"base": rev, "reference_shot_id": ref_id})
     assert resp.status_code == 200, resp.text
     out = resp.json()
+    assert out["timeline"]["doc"]["subtract_audio"] == {"reference_shot_id": ref_id, "amount": 0.0}
+    assert precomputed == [ref_id]
     timeline_doc.check(out["timeline"]["doc"])
     by_src = {a["source_id"]: a for a in out["alignments"]}
     assert by_src[v1_id]["applied"] is True

@@ -466,34 +466,29 @@ def ensure_split(
     return _run_job(job)
 
 
-def _available_stem_keys(db: Session, source: Source) -> list[str]:
-    """Every stem key currently separated for `source` (Stage-1 audio stems + active speaker stems)."""
-    keys: list[str] = []
-    res = stems.current(db, source)
-    if res is not None:
-        keys.extend(sorted(stems.stem_paths(res).keys()))
-    spk = stems.active_speaker_stems(db, source)
-    if spk is not None:
-        keys.extend(sorted(stems.stem_paths(spk).keys()))
-    return keys
-
-
 def precompute_all(db: Session, doc: dict[str, Any], ref_shot_id: str) -> int:
-    """Pre-split main audio and available stems in parallel for every overlapping non-reference shot on `doc`."""
+    """Pre-split enabled main audio and enabled stems in parallel for every overlapping non-reference shot on `doc`."""
     jobs: list[_Job] = []
     for s in doc.get("shots") or ():
         sid = str(s["id"])
         if sid == ref_shot_id:
             continue
-        main_job = _plan_job(db, doc, sid, ref_shot_id)
-        if main_job is not None and not _is_cached(main_job):
-            jobs.append(main_job)
-        src = db.get(Source, int(s["source_id"]))
-        if src is not None:
-            for sk in _available_stem_keys(db, src):
-                st_job = _plan_job(db, doc, sid, ref_shot_id, stem=sk)
-                if st_job is not None and not _is_cached(st_job):
-                    jobs.append(st_job)
+        if timeline_doc.main_audio_enabled(s):
+            try:
+                main_job = _plan_job(db, doc, sid, ref_shot_id)
+            except KeyError:
+                main_job = None
+            if main_job is not None and not _is_cached(main_job):
+                jobs.append(main_job)
+        for st in s.get("stems") or ():
+            if st.get("mute"):
+                continue
+            try:
+                st_job = _plan_job(db, doc, sid, ref_shot_id, stem=str(st["stem"]))
+            except KeyError:
+                st_job = None
+            if st_job is not None and not _is_cached(st_job):
+                jobs.append(st_job)
     if not jobs:
         return 0
     results.release(db)
@@ -501,7 +496,7 @@ def precompute_all(db: Session, doc: dict[str, Any], ref_shot_id: str) -> int:
     def _safe_run(j: _Job) -> tuple[str, str, str] | None:
         try:
             return _run_job(j)
-        except (subprocess.CalledProcessError, media.MediaError, OSError) as exc:
+        except (subprocess.SubprocessError, media.MediaError, OSError) as exc:
             log.warning("backing-track split failed for %s: %s", j.s_path, exc)
             return None
 

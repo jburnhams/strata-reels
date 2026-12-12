@@ -224,7 +224,10 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   // deleted twice: the server refuses an id it no longer has.
   const onDelete = (ids: string[]) => void remove.run(ids.filter(i => !isFilterItem(i) || filterById.has(filterOfItem(i))))
   const error = send.error ?? add.error ?? addAll.error ?? alignAudio.error ?? remove.error
-  const refAudio = useMemo(() => doc.shots.find(s => shotDomain(s) === 'audio'), [doc.shots])
+  const refAudio = useMemo(() => {
+    const refId = doc.subtract_audio?.reference_shot_id
+    return (refId ? doc.shots.find(s => s.id === refId) : undefined) ?? doc.shots.find(s => shotDomain(s) === 'audio')
+  }, [doc.shots, doc.subtract_audio?.reference_shot_id])
   // A filter's bar is chosen on its own: the shots chosen, the filter chosen, and what the Timeline shows chosen are three views of one set.
   const shotsChosen = [...selected].filter(i => !isFilterItem(i))
   const filterChosen = [...selected].filter(isFilterItem).map(filterOfItem)
