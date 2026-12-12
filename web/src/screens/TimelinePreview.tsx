@@ -175,8 +175,8 @@ export function TimelinePreview({
         for (const tile of vmSeg.tiles) {
           vmBoost.set(tile.shot_id, tile.boost_db)
           const el = tileVideoRefs.current.get(tile.shot_id)
-          const localT = tile.src_start + (t - vmSeg.start)
-          syncElement(el, localT, isPlaying, undefined, 1)
+          const localT = tile.src_start + (t - vmSeg.start) * tile.speed
+          syncElement(el, localT, isPlaying, undefined, tile.speed)
         }
       } else {
         const vid = visibleVideoAt(doc, t, activeVideoLane)

@@ -4718,6 +4718,11 @@ export interface components {
             /** Source Id */
             source_id: number;
             /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+            /**
              * Src Aspect
              * @default 1.7777777777777777
              */

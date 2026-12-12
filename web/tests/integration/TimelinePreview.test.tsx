@@ -496,6 +496,7 @@ describe('TimelinePreview', () => {
               rect: { x: 0, y: 0, w: 1, h: 1 },
               crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
               src_aspect: 16 / 9,
+              speed: 0.995,
               area_share: 1,
               boost_db: 6,
               score: 0.9,
@@ -516,6 +517,7 @@ describe('TimelinePreview', () => {
               rect: { x: 0, y: 0, w: 0.5, h: 1 },
               crop: { x: 0.0, y: 0.1, w: 1.0, h: 0.8 },
               src_aspect: 16 / 9,
+              speed: 1,
               area_share: 0.5,
               boost_db: 3,
               score: 0.85,
@@ -529,6 +531,7 @@ describe('TimelinePreview', () => {
               rect: { x: 0.5, y: 0, w: 0.5, h: 1 },
               crop: { x: 0.3, y: 0.0, w: 0.3, h: 1.0 },
               src_aspect: 16 / 9,
+              speed: 1,
               area_share: 0.5,
               boost_db: 3,
               score: 0.8,
@@ -554,6 +557,8 @@ describe('TimelinePreview', () => {
     )
     expect(screen.getByText('Vision mixer · 128 BPM · 1 cam')).toBeInTheDocument()
     expect(screen.getByTestId('vm-tile-v0')).toHaveStyle({ left: '0%', width: '100%' })
+    const tileVideo = screen.getByTestId('vm-tile-v0').querySelector('video')
+    expect(tileVideo?.playbackRate).toBeCloseTo(0.995, 3)
     // v0 audio tracks get +6 dB boost (~2.0 linear) while unshown shots stay unboosted
     expect(gains[0]?.value).toBeCloseTo(10 ** (6 / 20), 2)
 

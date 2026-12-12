@@ -6929,6 +6929,11 @@
       "title": "Source Id",
       "type": "integer"
      },
+     "speed": {
+      "default": 1.0,
+      "title": "Speed",
+      "type": "number"
+     },
      "src_aspect": {
       "default": 1.7777777777777777,
       "title": "Src Aspect",
@@ -6952,6 +6957,7 @@
      "rect",
      "crop",
      "src_aspect",
+     "speed",
      "area_share",
      "boost_db",
      "score"
