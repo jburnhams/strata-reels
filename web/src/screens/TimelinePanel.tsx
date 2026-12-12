@@ -15,7 +15,7 @@
 // - Layout is plain panes in a grid, not a Workspace: v1 has one editing view and no pane the person would resize or fold yet.
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CornerDownRight, Eye, EyeOff, Monitor, Volume2, VolumeX } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   AsyncButton,
@@ -128,14 +128,6 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   const zoom = useTimelineZoom({ initial: 1, min: 0.02, max: 120 })
   const player = useRef<EditListState | null>(null)
 
-  const enqueueEdit = (edit: TimelineEdit, onDone?: () => void) => {
-    const run = async () => {
-      await send.run(edit)
-      onDone?.()
-    }
-    editQueueRef.current = editQueueRef.current.then(run, run)
-  }
-
   const levelsQuery = useQuery({
     queryKey: ['timeline-levels', project.id, tl.revision],
     queryFn: () => api.get('/api/projects/{project_id}/timeline/levels', { path: { project_id: project.id } }),
@@ -183,6 +175,59 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     void queryClient.invalidateQueries({ queryKey: keys.timeline(project.id) })
   }
   const send = useAsyncAction(post, { onError })
+  const commitLive = useCallback(
+    (key: string, apply: () => void, clear: () => void, edit: TimelineEdit) => {
+      const g = (genRef.current.get(key) ?? 0) + 1
+      genRef.current.set(key, g)
+      apply()
+      const run = async () => {
+        await send.run(edit)
+        if (genRef.current.get(key) === g) clear()
+      }
+      editQueueRef.current = editQueueRef.current.then(run, run)
+    },
+    [send],
+  )
+  const setLiveGainKeys = useCallback((trackIds: string[], db: number | null) => {
+    setLiveGains(prev => {
+      const next = { ...prev }
+      for (const id of trackIds) {
+        if (db === null) delete next[id]
+        else next[id] = db
+      }
+      return next
+    })
+  }, [])
+  const setLiveNormKeys = useCallback((trackIds: string[], norm: boolean | null) => {
+    setLiveNorms(prev => {
+      const next = { ...prev }
+      for (const id of trackIds) {
+        if (norm === null) delete next[id]
+        else next[id] = norm
+      }
+      return next
+    })
+  }, [])
+  const commitGain = useCallback(
+    (trackIds: string[], db: number, edit: TimelineEdit) =>
+      commitLive(
+        `g:${trackIds[0]}`,
+        () => setLiveGainKeys(trackIds, db),
+        () => setLiveGainKeys(trackIds, null),
+        edit,
+      ),
+    [commitLive, setLiveGainKeys],
+  )
+  const commitNorm = useCallback(
+    (trackIds: string[], checked: boolean, edit: TimelineEdit) =>
+      commitLive(
+        `n:${trackIds[0]}`,
+        () => setLiveNormKeys(trackIds, checked),
+        () => setLiveNormKeys(trackIds, null),
+        edit,
+      ),
+    [commitLive, setLiveNormKeys],
+  )
   const add = useAsyncAction(
     async (source_id: number, kind: 'chapter' | 'scene' | 'shot' | 'source', index: number) => {
       await saved(
@@ -291,47 +336,6 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
       </button>
     )
 
-    const bumpGen = (key: string) => {
-      const next = (genRef.current.get(key) ?? 0) + 1
-      genRef.current.set(key, next)
-      return next
-    }
-    const setLiveGainKeys = (trackIds: string[], db: number | null) => {
-      setLiveGains(prev => {
-        const next = { ...prev }
-        for (const id of trackIds) {
-          if (db === null) delete next[id]
-          else next[id] = db
-        }
-        return next
-      })
-    }
-    const setLiveNormKeys = (trackIds: string[], norm: boolean | null) => {
-      setLiveNorms(prev => {
-        const next = { ...prev }
-        for (const id of trackIds) {
-          if (norm === null) delete next[id]
-          else next[id] = norm
-        }
-        return next
-      })
-    }
-    const commitGain = (trackIds: string[], db: number, edit: TimelineEdit) => {
-      const key = `g:${trackIds[0] ?? ''}`
-      const g = bumpGen(key)
-      setLiveGainKeys(trackIds, db)
-      enqueueEdit(edit, () => {
-        if (genRef.current.get(key) === g) setLiveGainKeys(trackIds, null)
-      })
-    }
-    const commitNorm = (trackIds: string[], checked: boolean, edit: TimelineEdit) => {
-      const key = `n:${trackIds[0] ?? ''}`
-      const g = bumpGen(key)
-      setLiveNormKeys(trackIds, checked)
-      enqueueEdit(edit, () => {
-        if (genRef.current.get(key) === g) setLiveNormKeys(trackIds, null)
-      })
-    }
     const mixControls = (
       volLabel: string,
       normLabel: string,
@@ -559,7 +563,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     }
 
     return { groupedLanes: builtLanes, items: builtItems }
-  }, [doc, videoNums, audioNums, nameOf, availableStemsBySource, activeVideoLane, send, liveGains, liveNorms])
+  }, [doc, videoNums, audioNums, nameOf, availableStemsBySource, activeVideoLane, send, liveGains, liveNorms, commitGain, commitNorm])
 
   const lanes = useMemo(() => lanesWithFilters(groupedLanes, filters), [groupedLanes, filters])
   const allItems = useMemo(() => [...items, ...filterItems(filters)], [items, filters])
@@ -678,12 +682,12 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                   value={displaySubPct}
                   onChange={e => {
                     const pct = Number(e.target.value)
-                    const g = (genRef.current.get('sub') ?? 0) + 1
-                    genRef.current.set('sub', g)
-                    setLiveSubPct(pct)
-                    enqueueEdit({ op: 'subtract', reference_shot_id: refAudio.id, amount: pct / 100 }, () => {
-                      if (genRef.current.get('sub') === g) setLiveSubPct(null)
-                    })
+                    commitLive(
+                      'sub',
+                      () => setLiveSubPct(pct),
+                      () => setLiveSubPct(null),
+                      { op: 'subtract', reference_shot_id: refAudio.id, amount: pct / 100 },
+                    )
                   }}
                   className="w-32 accent-accent"
                 />
@@ -701,20 +705,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                 value={displayRefGain}
                 onChange={e => {
                   const db = Number(e.target.value)
-                  const tid = `${refAudio.id}:main`
-                  const key = `g:${tid}`
-                  const g = (genRef.current.get(key) ?? 0) + 1
-                  genRef.current.set(key, g)
-                  setLiveGains(prev => ({ ...prev, [tid]: db }))
-                  enqueueEdit({ op: 'audio', shots: [refAudio.id], gain_db: db }, () => {
-                    if (genRef.current.get(key) === g) {
-                      setLiveGains(prev => {
-                        const next = { ...prev }
-                        delete next[tid]
-                        return next
-                      })
-                    }
-                  })
+                  commitGain([`${refAudio.id}:main`], db, { op: 'audio', shots: [refAudio.id], gain_db: db })
                 }}
                 className="w-32 accent-accent"
               />

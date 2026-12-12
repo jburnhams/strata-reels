@@ -37,6 +37,7 @@ describe('Timeline tab', () => {
     await user.click((await screen.findAllByRole('button', { name: /christmas-1996\.mkv from/ }))[0]!)
     await user.click(screen.getByRole('button', { name: 'Ungroup' }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.groups).toEqual([]))
+    await screen.findByText('Ungrouped')
     await user.click(await screen.findByRole('button', { name: /Go back to: Added scene 1/ }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.label).toBe('Went back to: Added scene 1'))
     expect(mock.timelines[1]?.at(-1)?.doc.groups).toHaveLength(1)
@@ -532,8 +533,10 @@ describe('Timeline tab', () => {
     expect(a1Norm).not.toBeChecked()
     expect(speechNorm).not.toBeChecked()
 
-    // Adjust per-video main audio volume & toggle its Normalise checkbox
-    fireEvent.change(screen.getByRole('slider', { name: `Main audio volume on Video 1 · ${TAPE}` }), { target: { value: '-4' } })
+    // Adjust per-video main audio volume (two rapid drags to cover stale-generation guard) & toggle its Normalise checkbox
+    const v1Vol = screen.getByRole('slider', { name: `Main audio volume on Video 1 · ${TAPE}` })
+    fireEvent.change(v1Vol, { target: { value: '-2' } })
+    fireEvent.change(v1Vol, { target: { value: '-4' } })
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.gain_db).toBe(-4))
     await user.click(v1Norm)
     await waitFor(() => expect((mock.timelines[1]?.at(-1)?.doc.shots[0] as Record<string, unknown>)?.normalize).toBe(false))
