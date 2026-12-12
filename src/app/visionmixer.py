@@ -479,10 +479,32 @@ class _FaceSample:
     score: float
     track_id: int
     person_id: int | None
+    embedding: NDArray[np.float32] | None = None
+
+
+def _unit_embedding(raw: Sequence[float]) -> NDArray[np.float32] | None:
+    if not raw:
+        return None
+    vec = np.asarray(raw, dtype=np.float32)
+    norm = math.sqrt(float((vec * vec).sum()))
+    if norm <= 1e-6:
+        return None
+    return (vec / np.float32(norm)).astype(np.float32)
+
+
+def _embeddings_match(
+    a: Sequence[NDArray[np.float32]], b: Sequence[NDArray[np.float32]], *, threshold: float = 0.45
+) -> bool:
+    """True when any face embedding in `a` matches any embedding in `b` above cosine similarity `threshold`."""
+    for ea in a:
+        for eb in b:
+            if ea.shape == eb.shape and float((ea * eb).sum()) >= threshold:
+                return True
+    return False
 
 
 def _track_person_map(db: Session, source: Source) -> dict[int, int]:
-    """Return `{track_id: person_identity_id}` for `source` from stored cast parameters (DB-only, no network)."""
+    """Return `{track_id: person_identity_id}` for `source` from stored cast parameters or face-store decisions."""
     cast_res = people.current_cast(db, source)
     if cast_res is not None:
         pairs = cast_res.parameters.get("people")
@@ -498,11 +520,29 @@ def _track_person_map(db: Session, source: Source) -> dict[int, int]:
                             continue
             if out:
                 return out
+    # Fallback when cast has not been recomputed yet: read current_store + cached face-store decisions
+    kept = people.current_store(db, source)
+    if kept is not None and isinstance(kept.payload, dict):
+        payload: dict[str, Any] = cast(dict[str, Any], cast(Any, kept).payload)
+        faces_raw = payload.get("faces")
+        tag = payload.get("tag")
+        if isinstance(faces_raw, dict) and isinstance(tag, str):
+            try:
+                faces_map = cast(dict[str, list[int]], faces_raw)
+                said = cast(
+                    dict[int, tuple[int | None, str | None]],
+                    people._reuse(db, "said", kept.id, lambda: people.decisions(faces_map, tag)),  # pyright: ignore[reportPrivateUsage]
+                )
+                dec = people.decide(faces_map, said, people.skipped(db, source, kept))
+                return {int(tk): int(pid) for tk, pid in dec.person.items()}
+            except (OSError, KeyError, ValueError, RuntimeError) as exc:
+                log.warning("face-store fallback failed for source %s: %s", source.id, exc)
+                return {}
     return {}
 
 
 def _face_samples_for_source(db: Session, source: Source) -> list[_FaceSample]:
-    """Return timestamped face samples (with `track_id` and `person_id`) from stored face tracks."""
+    """Return timestamped face samples (with `track_id`, `person_id`, and unit `embedding`) from stored face tracks."""
     r = people.current_tracks(db, source)
     if r is None:
         return []
@@ -517,6 +557,7 @@ def _face_samples_for_source(db: Session, source: Source) -> list[_FaceSample]:
     for tr in ft.tracks:
         tid = int(tr.id)
         pid = person_by_track.get(tid)
+        emb = _unit_embedding(tr.embedding)
         if tr.boxes:
             for b in tr.boxes:
                 if len(b) >= 5:
@@ -527,7 +568,7 @@ def _face_samples_for_source(db: Session, source: Source) -> list[_FaceSample]:
                     y2 = max(0.0, min(1.0, float(b[4]) / h))
                     score = float(b[5]) if len(b) >= 6 else 1.0
                     if x2 > x1 and y2 > y1:
-                        out.append(_FaceSample(t_b, (x1, y1, x2, y2), score, tid, pid))
+                        out.append(_FaceSample(t_b, (x1, y1, x2, y2), score, tid, pid, emb))
         else:
             for st in tr.stills:
                 if len(st.bbox) == 4:
@@ -538,7 +579,9 @@ def _face_samples_for_source(db: Session, source: Source) -> list[_FaceSample]:
                         max(0.0, min(1.0, float(st.bbox[3]) / h)),
                     )
                     if x2 > x1 and y2 > y1:
-                        out.append(_FaceSample(float(st.time), (x1, y1, x2, y2), float(st.det_score or 1.0), tid, pid))
+                        out.append(
+                            _FaceSample(float(st.time), (x1, y1, x2, y2), float(st.det_score or 1.0), tid, pid, emb)
+                        )
     out.sort(key=lambda item: item.time)
     return out
 
@@ -547,14 +590,14 @@ def _face_focus_in(
     samples: Sequence[_FaceSample],
     t0: float,
     t1: float,
-) -> tuple[list[tuple[tuple[float, float, float, float], float]], float, frozenset[int]]:
-    """Return `(per_track_boxes, prominence_score 0..1, person_ids)` of faces near `[t0, t1]`."""
+) -> tuple[list[tuple[tuple[float, float, float, float], float]], float, frozenset[int], list[NDArray[np.float32]]]:
+    """Return `(per_track_boxes, prominence_score 0..1, person_ids, track_embeddings)` of faces near `[t0, t1]`."""
     if not samples:
-        return [], 0.0, frozenset()
+        return [], 0.0, frozenset(), []
     pad = 1.0
     near = [s for s in samples if t0 - pad <= s.time <= t1 + pad]
     if not near:
-        return [], 0.0, frozenset()
+        return [], 0.0, frozenset(), []
     by_track: dict[int, list[_FaceSample]] = {}
     person_ids: set[int] = set()
     for s in near:
@@ -562,6 +605,7 @@ def _face_focus_in(
         if s.person_id is not None:
             person_ids.add(s.person_id)
     per_track: list[tuple[tuple[float, float, float, float], float]] = []
+    embeddings: list[NDArray[np.float32]] = []
     for group in by_track.values():
         x1 = min(s.box[0] for s in group)
         y1 = min(s.box[1] for s in group)
@@ -570,6 +614,9 @@ def _face_focus_in(
         area = max(0.0, (x2 - x1) * (y2 - y1))
         det = max(s.score for s in group)
         per_track.append(((x1, y1, x2, y2), area * det))
+        emb = group[0].embedding
+        if emb is not None:
+            embeddings.append(emb)
     per_track.sort(key=lambda item: item[1], reverse=True)
     ux1 = min(b[0] for b, _ in per_track)
     uy1 = min(b[1] for b, _ in per_track)
@@ -577,7 +624,7 @@ def _face_focus_in(
     uy2 = max(b[3] for b, _ in per_track)
     u_area = max(0.0, (ux2 - ux1) * (uy2 - uy1))
     prominence = min(1.0, 0.4 + min(0.6, math.sqrt(u_area) * 1.5))
-    return per_track, prominence, frozenset(person_ids)
+    return per_track, prominence, frozenset(person_ids), embeddings
 
 
 def _speech_words_for_source(db: Session, source: Source) -> list[tuple[float, float]]:
@@ -1034,6 +1081,7 @@ def plan_vision_mix(
         list[tuple[tuple[float, float, float, float], float]],
         tuple[float, float, float, float] | None,
         frozenset[int],
+        list[NDArray[np.float32]],
     ]:
         sid = int(s["source_id"])
         st0 = to_src_time(s, t0)
@@ -1044,8 +1092,8 @@ def plan_vision_mix(
         r_val = evaluate_rating_at(mid, rating_pts.get(sid, ()), rating_cuts.get(sid, ()))
         r_norm = 0.5 if r_val is None else (r_val - 1.0) / 4.0
 
-        # 2. Faces (individual per-track boxes + identified person IDs)
-        f_boxes, f_score, person_ids = _face_focus_in(face_samples.get(sid, ()), st0, st1)
+        # 2. Faces (individual per-track boxes + identified person IDs + unit embeddings)
+        f_boxes, f_score, person_ids, embeddings = _face_focus_in(face_samples.get(sid, ()), st0, st1)
 
         # 3. Motion
         m_list = [m for m in motion_grids.get(sid, ()) if st0 - 0.5 <= m[0] <= st1 + 0.5]
@@ -1061,7 +1109,7 @@ def plan_vision_mix(
             )
 
         score = float(params["rating_weight"]) * r_norm + 0.6 * f_score + float(params["motion_weight"]) * m_score
-        return score, f_boxes, m_box, person_ids
+        return score, f_boxes, m_box, person_ids, embeddings
 
     # Precompute per-shot raw scores on every beat interval for per-video normalisation & target screentime
     n_intervals = max(0, len(beats) - 1)
@@ -1072,7 +1120,7 @@ def plan_vision_mix(
         for s in video_shots:
             sa, sb, _, _ = shot_span(s)
             if sa <= b0 + 1e-4 and sb >= b1 - 1e-4:
-                sc, _, _, _ = raw_score_and_focus(s, b0, b1)
+                sc, _, _, _, _ = raw_score_and_focus(s, b0, b1)
                 shot_raw[s["id"]].append(sc)
                 shot_avail_dur[s["id"]] += b1 - b0
 
@@ -1144,12 +1192,13 @@ def plan_vision_mix(
                 list[tuple[tuple[float, float, float, float], float]],
                 tuple[float, float, float, float] | None,
                 frozenset[int],
+                list[NDArray[np.float32]],
             ]
         ] = []
         for s in video_shots:
             sa, sb, _, _ = shot_span(s)
             if sa <= mid <= sb:
-                raw_sc, f_boxes, m_box, person_ids = raw_score_and_focus(s, t_start, t_end)
+                raw_sc, f_boxes, m_box, person_ids, embs = raw_score_and_focus(s, t_start, t_end)
                 if params["normalize_scores"]:
                     z = (raw_sc - shot_mean[s["id"]]) / shot_std[s["id"]]
                     # Screentime fairness relative to each video's available length
@@ -1158,14 +1207,14 @@ def plan_vision_mix(
                     adj = z + deficit * 2.5 + rng.uniform(-0.05, 0.05)
                 else:
                     adj = raw_sc + rng.uniform(-0.02, 0.02)
-                candidates.append((adj, s, f_boxes, m_box, person_ids))
+                candidates.append((adj, s, f_boxes, m_box, person_ids, embs))
 
         if not candidates:
             cursor_idx = best_idx
             continue
 
         candidates.sort(key=lambda item: item[0], reverse=True)
-        # Never show the same identified person in two simultaneous tiles
+        # Never show the same person (named OR matched by face embedding) or two split clips of the same file at once
         deduped: list[
             tuple[
                 float,
@@ -1173,15 +1222,29 @@ def plan_vision_mix(
                 list[tuple[tuple[float, float, float, float], float]],
                 tuple[float, float, float, float] | None,
                 frozenset[int],
+                list[NDArray[np.float32]],
             ]
         ] = []
         shown_people: set[int] = set()
+        shown_embs: list[NDArray[np.float32]] = []
+        shown_fps: set[str] = set()
         for item in candidates:
+            s_cand = item[1]
             pids = item[4]
+            embs = item[5]
+            src_cand = sources_by_id.get(int(s_cand["source_id"]))
+            fp = src_cand.fingerprint if src_cand is not None else ""
+            if fp and fp in shown_fps:
+                continue
             if pids and (pids & shown_people):
                 continue
+            if embs and shown_embs and _embeddings_match(embs, shown_embs):
+                continue
             deduped.append(item)
+            if fp:
+                shown_fps.add(fp)
             shown_people.update(pids)
+            shown_embs.extend(embs)
 
         max_sim = min(int(params["max_simultaneous"]), len(deduped))
         mode = str(params["layout_mode"])
@@ -1218,7 +1281,7 @@ def plan_vision_mix(
         audio_boost = float(params["audio_boost_db"])
         face_zoom = float(params["face_zoom"])
 
-        for (sc, s, f_boxes, m_box, _), (rx, ry, rw, rh) in zip(deduped[:n_show], rects, strict=True):
+        for (sc, s, f_boxes, m_box, _, _), (rx, ry, rw, rh) in zip(deduped[:n_show], rects, strict=True):
             sid = int(s["source_id"])
             s_aspect = src_aspects.get(sid, 16.0 / 9.0)
             area_share = round(rw * rh, 4)

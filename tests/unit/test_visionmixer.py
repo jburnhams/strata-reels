@@ -733,11 +733,12 @@ def test_face_samples_and_focus_boxes_and_stills(engine: Engine, tmp_path: Path)
         db.commit()
         samples = visionmixer._face_samples_for_source(db, src)  # pyright: ignore[reportPrivateUsage]
         assert len(samples) == 2
-        boxes, prom, pids = visionmixer._face_focus_in(samples, 1.5, 4.5)  # pyright: ignore[reportPrivateUsage]
+        boxes, prom, pids, embs = visionmixer._face_focus_in(samples, 1.5, 4.5)  # pyright: ignore[reportPrivateUsage]
         assert len(boxes) == 1
         assert prom > 0.0
         assert pids == frozenset()
-        assert visionmixer._face_focus_in([], 0.0, 2.0) == ([], 0.0, frozenset())  # pyright: ignore[reportPrivateUsage]
+        assert embs == []
+        assert visionmixer._face_focus_in([], 0.0, 2.0) == ([], 0.0, frozenset(), [])  # pyright: ignore[reportPrivateUsage]
 
         # Supersede with stills-only track
         stills_dir = "derived/test-ft-stills"
@@ -973,3 +974,217 @@ def test_plan_vision_mix_never_duplicates_same_person(
         # Cam 2 (person #99) can pair with one of Cam 0/1 -> 2 cams shown
         assert len(shown) == 2
         assert sids[2] in shown
+
+
+def test_plan_vision_mix_dedups_unnamed_embeddings(
+    client: TestClient, engine: Engine, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Unnamed faces with matching embeddings never appear simultaneously in the same segment."""
+    home = Path(settings.SETTINGS.home())
+    sids: list[int] = []
+    # Cam 0 & Cam 1 share nearly identical face embeddings (unnamed); Cam 2 has an orthogonal embedding.
+    embs = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.98, 0.1, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]
+    with Session(engine, expire_on_commit=False) as db:
+        project = projects.create(db, "Embed Dedup")
+        for i, emb in enumerate(embs):
+            f = tmp_path / f"e{i}.mp4"
+            f.write_bytes(f"e{i}".encode() * 300)
+            src, _ = sources.add(db, str(f), probe=answer(TAPE))
+            src.sha256 = (f"e{i}".encode().hex() * 32)[:64]
+            projects.add_source(db, project, src)
+            db.flush()
+            r_sh, _ = results.record(
+                db,
+                src,
+                "shots",
+                results.Provenance(role="shot-boundaries", model="test"),
+                inputs=[src.sha256],
+                payload={"shots": [{"start": "0", "end": "10"}]},
+            )
+            ft_rel = f"derived/test-emb-{i}"
+            os.makedirs(home / ft_rel, exist_ok=True)
+            (home / ft_rel / "tracks.json").write_text(
+                json.dumps(
+                    {
+                        "width": 1280,
+                        "height": 720,
+                        "tracks": [
+                            {
+                                "id": 1,
+                                "start": 0.0,
+                                "end": 10.0,
+                                "embedding": emb,
+                                "boxes": [[t, 400, 150, 600, 350, 0.95] for t in (1.0, 3.0, 5.0, 7.0, 9.0)],
+                                "stills": [],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            results.record(
+                db,
+                src,
+                "face-tracks",
+                results.Provenance(role="face-tracks", model="test"),
+                inputs=[src.sha256],
+                parameters={"shots": r_sh.cache_key},
+                file=ft_rel,
+            )
+            sids.append(src.id)
+        db.commit()
+        timelines.add_all(db, project, None, stack=True, author="test")
+        proj_id = project.id
+
+    monkeypatch.setattr(
+        visionmixer,
+        "detect_beats",
+        lambda path, *, start=0.0, duration=0.0: (120.0, [round(i * 0.5, 4) for i in range(21)]),
+    )
+    monkeypatch.setattr(visionmixer, "_motion_grid_for_source", lambda *a, **kw: [])
+
+    tl = client.get(f"/api/projects/{proj_id}/timeline").json()
+    r_add = client.post(
+        f"/api/projects/{proj_id}/timeline/edit",
+        json={
+            "base": tl["revision"],
+            "op": "filter_add",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "10",
+            "params": {"layout_mode": "split", "max_simultaneous": 16, "cut_rate": 1.0},
+        },
+    )
+    assert r_add.status_code == 200
+    plan = client.get(f"/api/projects/{proj_id}/timeline/visionmixer").json()
+    assert len(plan["segments"]) >= 2
+    for seg in plan["segments"]:
+        shown = {t["source_id"] for t in seg["tiles"]}
+        # Cam 0 and Cam 1 share matching unnamed embeddings -> never shown together
+        assert not ({sids[0], sids[1]} <= shown)
+        assert len(shown) == 2
+        assert sids[2] in shown
+
+
+def test_visionmixer_edge_cases_and_store_fallback(engine: Engine, tmp_path: Path, monkeypatch: Any) -> None:
+    """Cover _track_person_map store fallback, fingerprint dedup, zero embeddings, and crop/window edge cases."""
+    from fractions import Fraction
+
+    from app import people
+
+    assert visionmixer._unit_embedding([0.0, 0.0]) is None  # pyright: ignore[reportPrivateUsage]
+    assert visionmixer.evaluate_rating_at(5.0, [(2.0, 4)], []) is None
+    assert visionmixer.evaluate_rating_at(25.0, [(2.0, 4)], [(0.0, 10.0)]) is None
+
+    # Portrait source in landscape tile (ratio >= 1.0), face_zoom=0, and motion-only focus_box
+    p_crop = visionmixer.compute_crop(
+        src_aspect=9 / 16,
+        tile_aspect=16 / 9,
+        area_share=0.5,
+        focus_box=(0.4, 0.3, 0.6, 0.5),
+        face_zoom=0.8,
+    )
+    assert 0.0 <= p_crop.y <= 1.0 - p_crop.h + 1e-6
+    f0_crop = visionmixer.compute_crop(
+        src_aspect=16 / 9,
+        tile_aspect=16 / 9,
+        area_share=1.0,
+        focus_box=None,
+        face_zoom=0.0,
+        face_boxes=[((0.3, 0.2, 0.5, 0.5), 0.9)],
+    )
+    assert f0_crop.w == pytest.approx(1.0)
+    assert visionmixer._place_crop_avoiding_clips(0.2, 0.2, (0.1, 0.1, 0.8, 0.8), []) is None  # pyright: ignore[reportPrivateUsage]
+    # Narrow tall crop with tall face -> expand width toward tile_aspect
+    tall_crop = visionmixer.compute_crop(
+        src_aspect=9 / 16,
+        tile_aspect=16 / 9,
+        area_share=0.5,
+        focus_box=None,
+        face_zoom=0.7,
+        face_boxes=[((0.1, 0.05, 0.9, 0.95), 0.9)],
+    )
+    assert tall_crop.h >= 0.85
+
+    with Session(engine, expire_on_commit=False) as db:
+        project = projects.create(db, "Fallback")
+        f = tmp_path / "split.mp4"
+        f.write_bytes(b"split-file" * 200)
+        src1, _ = sources.add(db, str(f), probe=answer(TAPE))
+        src1.sha256 = (b"split1".hex() * 16)[:64]
+        projects.add_source(db, project, src1)
+        db.commit()
+
+        # Create a second split source sharing src1's fingerprint
+        _, src2 = sources.split(db, src1, 8.0)
+        src2.sha256 = (b"split2".hex() * 16)[:64]
+        db.commit()
+
+        # Store face-tracks + face-store (no cast!) to test _track_person_map fallback
+        r_sh, _ = results.record(
+            db,
+            src1,
+            "shots",
+            results.Provenance(role="shot-boundaries", model="test"),
+            inputs=[src1.sha256],
+            payload={"shots": [{"start": "0", "end": "8"}]},
+        )
+        r_tr, _ = results.record(
+            db,
+            src1,
+            "face-tracks",
+            results.Provenance(role="face-tracks", model="test"),
+            inputs=[src1.sha256],
+            parameters={"shots": r_sh.cache_key},
+            file="derived/none",
+        )
+        results.record(
+            db,
+            src1,
+            "face-store",
+            results.Provenance(role="face-store", model="test"),
+            inputs=[src1.sha256],
+            parameters={"tracks": r_tr.cache_key},
+            payload={"tag": "tape:1", "faces": {"1": [101]}},
+        )
+        db.commit()
+
+        people.forget()
+        monkeypatch.setattr(people, "decisions", lambda faces, tag: {101: (77, "confirmed")})
+        assert visionmixer._track_person_map(db, src1) == {1: 77}  # pyright: ignore[reportPrivateUsage]
+        people.forget()
+        monkeypatch.setattr(people, "decisions", lambda faces, tag: (_ for _ in ()).throw(RuntimeError("offline")))
+        assert visionmixer._track_person_map(db, src1) == {}  # pyright: ignore[reportPrivateUsage]
+
+        # Empty window & no overlapping video shots
+        vm_f = {"id": "vm1", "kind": "visionmixer", "at": "0", "length": "5", "params": {}}
+        empty_plan = visionmixer.plan_vision_mix(
+            db, {"shots": [], "filters": [vm_f]}, vm_f, lo=Fraction(6), hi=Fraction(5)
+        )
+        assert empty_plan.segments == []
+        no_vid_plan = visionmixer.plan_vision_mix(db, {"shots": [], "filters": [vm_f]}, vm_f)
+        assert no_vid_plan.segments == []
+
+        # Fingerprint dedup: two split sources sharing src1.fingerprint never appear simultaneously
+        monkeypatch.setattr(
+            visionmixer,
+            "detect_beats",
+            lambda path, *, start=0.0, duration=0.0: (120.0, [round(i * 0.5, 4) for i in range(13)]),
+        )
+        monkeypatch.setattr(visionmixer, "_motion_grid_for_source", lambda *a, **kw: [])
+        doc = {
+            "shots": [
+                {"id": "s1", "source_id": src1.id, "domain": "video", "lane": 0, "at": "0", "start": "0", "end": "6"},
+                {"id": "s2", "source_id": src2.id, "domain": "video", "lane": 1, "at": "0", "start": "0", "end": "6"},
+            ],
+            "filters": [
+                {"id": "vm2", "kind": "visionmixer", "at": "0", "length": "6", "params": {"layout_mode": "split"}}
+            ],
+        }
+        fp_plan = visionmixer.plan_vision_mix(db, doc, doc["filters"][0])
+        assert len(fp_plan.segments) >= 1
+        assert all(len(seg.tiles) == 1 for seg in fp_plan.segments)
