@@ -1,6 +1,6 @@
 import { HttpResponse, http } from 'msw'
 import { expectOneFilledButton } from 'strata-react/testing'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { runError, scenesError, scenesPartWay, scenesWaiting, transcriptWaiting } from '../../src/mocks/handlers'
 import { tapeRunFailed, tapeRunPartWay, tapeScenes, waitingScenes } from '../../src/mocks/tape'
 import { openApp, screen, waitFor, within } from '../utils/render'
@@ -548,6 +548,16 @@ describe('a tape', () => {
       await user.click(screen.getByRole('button', { name: 'Split here' }))
       const link = await screen.findByRole('link', { name: /Part 2/ })
       expect(link).toHaveAttribute('href', expect.stringMatching(/^\/sources\/\d+$/))
+
+      // Export a full-pipeline still from the tape preview player
+      const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:tape-still')
+      const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+      await user.click(screen.getByRole('button', { name: 'Export still' }))
+      await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1))
+      createUrl.mockRestore()
+      revokeUrl.mockRestore()
+      clickSpy.mockRestore()
     })
   })
 })

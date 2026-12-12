@@ -722,6 +722,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/timeline/still": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Timeline Still
+         * @description Export a full-resolution, full-pipeline PNG still of the project's timeline at `at` seconds.
+         */
+        get: operations["get_timeline_still_api_projects__project_id__timeline_still_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/timeline/subtracted/{shot_id}": {
         parameters: {
             query?: never;
@@ -962,6 +982,26 @@ export interface paths {
         put?: never;
         /** Post Render */
         post: operations["post_render_api_reels__reel_id__revisions__revision_id__render_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/still": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reel Still
+         * @description Export a full-resolution, full-pipeline PNG still of a reel at `at` seconds.
+         */
+        get: operations["get_reel_still_api_reels__reel_id__still_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1654,6 +1694,26 @@ export interface paths {
         put?: never;
         /** Post Stems Speakers */
         post: operations["post_stems_speakers_api_sources__source_id__stems_speakers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/still": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Source Still
+         * @description Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds.
+         */
+        get: operations["get_source_still_api_sources__source_id__still_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5972,6 +6032,40 @@ export interface operations {
             };
         };
     };
+    get_timeline_still_api_projects__project_id__timeline_still_get: {
+        parameters: {
+            query?: {
+                at?: number;
+                lane?: number | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get: {
         parameters: {
             query?: {
@@ -6450,6 +6544,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RenderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reel_still_api_reels__reel_id__still_get: {
+        parameters: {
+            query?: {
+                at?: number;
+                revision?: number | null;
+            };
+            header?: never;
+            path: {
+                reel_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -7935,6 +8063,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StemsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_still_api_sources__source_id__still_get: {
+        parameters: {
+            query?: {
+                at?: number;
+                project_id?: number | null;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

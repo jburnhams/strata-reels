@@ -39,6 +39,7 @@ import {
   useSearchParam,
 } from 'strata-react'
 import { api, type Clip, keys, type ReelDetail, type Render, type Revision, type Source } from '../api'
+import { currentTimeOf, ExportStillButton } from '../components/ExportStillButton'
 import { aspectOf, frameRate } from './TapeScreen'
 
 /** The picture's shape as a number (4/3 for a PAL tape), from the tape's size; 16/9 when it says none. */
@@ -192,19 +193,29 @@ function ReelBody({ reel }: { reel: ReelDetail }) {
   return (
     <div className="grid gap-8 xl:grid-cols-2 xl:items-start">
       <section aria-label="Preview" className="grid min-w-0 gap-4 xl:sticky xl:top-0 xl:py-2">
-        <EditListPlayer
-          label={`Preview of version ${shown.id}`}
-          clips={edit}
-          aspect={aspectNumber(source)}
-          fps={source ? frameRate(source) : undefined}
-          playerRef={player}
-          empty={
-            <EmptyState title="This version has no clips">
-              Plan another version: the planner found nothing to cut at this length.
-            </EmptyState>
-          }
-          className="w-full max-w-2xl"
-        />
+        <div className="grid w-full max-w-2xl gap-2">
+          <EditListPlayer
+            label={`Preview of version ${shown.id}`}
+            clips={edit}
+            aspect={aspectNumber(source)}
+            fps={source ? frameRate(source) : undefined}
+            playerRef={player}
+            empty={
+              <EmptyState title="This version has no clips">
+                Plan another version: the planner found nothing to cut at this length.
+              </EmptyState>
+            }
+            className="w-full"
+          />
+          {edit.length > 0 && (
+            <div className="flex justify-end">
+              <ExportStillButton
+                getUrl={() => `/api/reels/${reel.id}/still?at=${currentTimeOf(player).toFixed(3)}&revision=${shown.id}`}
+                fallbackName={`${reel.name}-still.png`}
+              />
+            </div>
+          )}
+        </div>
         <VersionActions reel={reel} shown={shown} onShow={v => setWanted(String(v))} />
         <RenderPanel reel={reel} shown={shown} />
       </section>
