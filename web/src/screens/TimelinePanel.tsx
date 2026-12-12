@@ -22,6 +22,7 @@ import {
   Button,
   Checkbox,
   type Column,
+  currentTimeOf,
   DataTable,
   DataView,
   EditListPlayer,
@@ -47,7 +48,7 @@ import {
   useTimelineZoom,
 } from 'strata-react'
 import { type AlignTimeline, api, keys, type ProjectDetail, type Scenes, type Step, type TimelineEdit, type TimelineState } from '../api'
-import { currentTimeOf, ExportStillButton } from '../components/ExportStillButton'
+import { ExportStillButton } from '../components/ExportStillButton'
 import { FilterPanel } from './FilterPanel'
 import {
   filterEditOfChange,

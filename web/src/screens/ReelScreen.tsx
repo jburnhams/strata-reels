@@ -20,6 +20,7 @@ import {
   AsyncButton,
   ButtonLink,
   type Column,
+  currentTimeOf,
   DataTable,
   DataView,
   type EditClip,
@@ -39,7 +40,7 @@ import {
   useSearchParam,
 } from 'strata-react'
 import { api, type Clip, keys, type ReelDetail, type Render, type Revision, type Source } from '../api'
-import { currentTimeOf, ExportStillButton } from '../components/ExportStillButton'
+import { ExportStillButton } from '../components/ExportStillButton'
 import { aspectOf, frameRate } from './TapeScreen'
 
 /** The picture's shape as a number (4/3 for a PAL tape), from the tape's size; 16/9 when it says none. */

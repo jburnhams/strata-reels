@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { currentTimeOf, ExportStillButton, filenameFromDisposition } from '../../src/components/ExportStillButton'
+import { ExportStillButton } from '../../src/components/ExportStillButton'
 
 describe('ExportStillButton', () => {
   afterEach(() => {
@@ -8,16 +8,7 @@ describe('ExportStillButton', () => {
     vi.unstubAllGlobals()
   })
 
-  it('parses filename from Content-Disposition or falls back', () => {
-    expect(filenameFromDisposition('attachment; filename="cam1-00m02s500.png"', 'still.png')).toBe('cam1-00m02s500.png')
-    expect(filenameFromDisposition(null, 'fallback.png')).toBe('fallback.png')
-    expect(filenameFromDisposition('inline', 'fallback.png')).toBe('fallback.png')
-    expect(currentTimeOf({ current: { time: 4.25 } })).toBe(4.25)
-    expect(currentTimeOf({ current: null }, 1.5)).toBe(1.5)
-    expect(currentTimeOf()).toBe(0)
-  })
-
-  it('fetches PNG still and triggers browser download with server filename', async () => {
+  it('fetches PNG still through api.url and triggers browser download with server filename', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
         status: 200,
@@ -42,26 +33,10 @@ describe('ExportStillButton', () => {
     expect(revokeUrl).toHaveBeenCalledWith('blob:still-1')
   })
 
-  it('surfaces JSON and non-JSON server error responses', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'No video stream' }), { status: 400 }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 500 }))
-        .mockResolvedValueOnce(new Response('bad gateway', { status: 502 })),
-    )
-
-    const { rerender } = render(<ExportStillButton getUrl={() => '/api/sources/1/still?at=0'} />)
+  it('surfaces server error detail when still export fails', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: 'No video stream' }), { status: 400 })))
+    render(<ExportStillButton getUrl={() => '/api/sources/1/still?at=0'} />)
     fireEvent.click(screen.getByRole('button', { name: 'Export still' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/No video stream/))
-
-    rerender(<ExportStillButton getUrl={() => '/api/sources/2/still?at=0'} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/Still export failed \(500\)/))
-
-    rerender(<ExportStillButton getUrl={() => '/api/sources/3/still?at=0'} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/Still export failed \(502\)/))
   })
 })

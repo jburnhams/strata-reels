@@ -9,10 +9,8 @@ frame as a lossless PNG.
 from __future__ import annotations
 
 import copy
-import dataclasses
 import os
 import re
-import tempfile
 from fractions import Fraction
 
 from sqlalchemy import select
@@ -38,27 +36,12 @@ def _filename(stem: str, at: float) -> str:
 
 
 def _frame_step(probe: media.Probe) -> Fraction:
-    if probe.video is not None and probe.video.fps and probe.video.fps > 0:
-        rate = mediatime.rational(f"{probe.video.fps:.6f}")
-        if rate > 0:
-            return Fraction(1, 1) / rate
-    return Fraction(1, 30)
+    return render.frame_step(probe)
 
 
 def _render_frame_png(cuts: list[render.Cut | render.Gap], output: render.Output, *, offset_s: float = 0.0) -> bytes:
-    """Render `cuts` at full resolution (`crf=0`) through `strata_python.render` and extract one lossless PNG frame."""
-    lossless_out = dataclasses.replace(output, height=None, crf=0, preset="ultrafast", encoder="software")
-    with tempfile.TemporaryDirectory(prefix="reels-still-") as tmp_dir:
-        tmp_mp4 = os.path.join(tmp_dir, "still.mp4")
-        render.render(cuts, tmp_mp4, output=lossless_out)
-        args: list[str] = []
-        if offset_s > 0.0005:
-            args += ["-ss", f"{offset_s:.6f}"]
-        args += ["-i", tmp_mp4, "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1"]
-        png = media.ffmpeg(args, timeout=STILL_TIMEOUT_S)
-        if not png:
-            raise ValueError("could not extract a video frame at that timestamp")
-        return png
+    """Render `cuts` at full display resolution (`crf=0`) via `strata_python.render.render_still`."""
+    return render.render_still(cuts, output, offset_s=offset_s, timeout_s=STILL_TIMEOUT_S)
 
 
 def _project_for_source(db: Session, source: Source, project_id: int | None) -> Project | None:
