@@ -253,4 +253,9 @@ def test_source_still_applies_both_source_and_project_looks(engine: Engine, monk
         cut0 = captured[-1][0][0]
         assert isinstance(cut0, render.Cut)
         assert cut0.look is not None
-        assert captured[-1][1].look is not None
+        assert cut0.look.strength == 0.4
+        assert "modern-documentary" in str(cut0.look.path)
+        out_look = captured[-1][1].look
+        assert out_look is not None
+        assert out_look.strength == 0.7
+        assert "family-film-cinema" in str(out_look.path)
