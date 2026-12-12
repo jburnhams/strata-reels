@@ -520,7 +520,7 @@ def _track_person_map(db: Session, source: Source) -> dict[int, int]:
                             continue
             if out:
                 return out
-    # Fallback when cast has not been recomputed yet: read current_store + face-store decisions if available
+    # Fallback when cast has not been recomputed yet: read current_store + cached face-store decisions
     kept = people.current_store(db, source)
     if kept is not None and isinstance(kept.payload, dict):
         payload: dict[str, Any] = cast(dict[str, Any], cast(Any, kept).payload)
@@ -529,10 +529,14 @@ def _track_person_map(db: Session, source: Source) -> dict[int, int]:
         if isinstance(faces_raw, dict) and isinstance(tag, str):
             try:
                 faces_map = cast(dict[str, list[int]], faces_raw)
-                said = people.decisions(faces_map, tag)
+                said = cast(
+                    dict[int, tuple[int | None, str | None]],
+                    people._reuse(db, "said", kept.id, lambda: people.decisions(faces_map, tag)),  # pyright: ignore[reportPrivateUsage]
+                )
                 dec = people.decide(faces_map, said, people.skipped(db, source, kept))
                 return {int(tk): int(pid) for tk, pid in dec.person.items()}
-            except Exception:
+            except (OSError, KeyError, ValueError, RuntimeError) as exc:
+                log.warning("face-store fallback failed for source %s: %s", source.id, exc)
                 return {}
     return {}
 

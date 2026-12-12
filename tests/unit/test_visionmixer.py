@@ -976,14 +976,13 @@ def test_plan_vision_mix_never_duplicates_same_person(
         assert sids[2] in shown
 
 
-def test_plan_vision_mix_dedups_unnamed_embeddings_and_same_fingerprint(
+def test_plan_vision_mix_dedups_unnamed_embeddings(
     client: TestClient, engine: Engine, tmp_path: Path, monkeypatch: Any
 ) -> None:
-    """Unnamed faces with matching embeddings (and split clips sharing a file fingerprint) never appear together."""
+    """Unnamed faces with matching embeddings never appear simultaneously in the same segment."""
     home = Path(settings.SETTINGS.home())
     sids: list[int] = []
-    # Cam 0 & Cam 1 share nearly identical face embeddings (unnamed); Cam 2 has orthogonal embedding;
-    # Cam 3 shares Cam 2's fingerprint (split clip of same video file).
+    # Cam 0 & Cam 1 share nearly identical face embeddings (unnamed); Cam 2 has an orthogonal embedding.
     embs = [
         [1.0, 0.0, 0.0, 0.0],
         [0.98, 0.1, 0.0, 0.0],
@@ -1154,8 +1153,10 @@ def test_visionmixer_edge_cases_and_store_fallback(engine: Engine, tmp_path: Pat
         )
         db.commit()
 
+        people.forget()
         monkeypatch.setattr(people, "decisions", lambda faces, tag: {101: (77, "confirmed")})
         assert visionmixer._track_person_map(db, src1) == {1: 77}  # pyright: ignore[reportPrivateUsage]
+        people.forget()
         monkeypatch.setattr(people, "decisions", lambda faces, tag: (_ for _ in ()).throw(RuntimeError("offline")))
         assert visionmixer._track_person_map(db, src1) == {}  # pyright: ignore[reportPrivateUsage]
 
