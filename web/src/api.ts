@@ -13,6 +13,7 @@ import { createTypedApi } from 'strata-react'
 import type { paths, Schema } from './api.generated'
 
 export type Source = Schema<'Described'>
+export type Rating = Schema<'RatingOut'>
 export type SplitSource = Schema<'SplitSourceOut'>
 export type Video = Schema<'Video'>
 export type Folder = Schema<'Folder'>
@@ -104,6 +105,7 @@ export const keys = {
   projectPeople: (id: number) => ['projects', id, 'people'] as const,
   projectSongs: (id: number) => ['projects', id, 'songs'] as const,
   scenes: (id: number) => ['sources', id, 'scenes'] as const,
+  ratings: (id: number) => ['sources', id, 'ratings'] as const,
   transcript: (id: number) => ['sources', id, 'transcript'] as const,
   peaks: (id: number) => ['sources', id, 'peaks'] as const,
   people: (id: number) => ['sources', id, 'people'] as const,

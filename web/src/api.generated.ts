@@ -1289,6 +1289,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Source Ratings
+         * @description List all active 1-5 moment ratings on a source video, sorted by timestamp.
+         */
+        get: operations["get_source_ratings_api_sources__source_id__ratings_get"];
+        put?: never;
+        /**
+         * Post Source Rating
+         * @description Record a 1-5 moment rating at `body.at` seconds on a source video.
+         */
+        post: operations["post_source_rating_api_sources__source_id__ratings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/ratings/{rating_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Source Rating
+         * @description Withdraw an existing moment rating on a source video.
+         */
+        delete: operations["delete_source_rating_api_sources__source_id__ratings__rating_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Patch Source Rating
+         * @description Change the 1-5 score of an existing moment rating on a source video.
+         */
+        patch: operations["patch_source_rating_api_sources__source_id__ratings__rating_id__patch"];
+        trace?: never;
+    };
     "/api/sources/{source_id}/scenes": {
         parameters: {
             query?: never;
@@ -3412,6 +3460,33 @@ export interface components {
         ProjectSourceIn: {
             /** Source Id */
             source_id: number;
+        };
+        /** RatingChangeOut */
+        RatingChangeOut: {
+            rating: components["schemas"]["RatingOut"];
+            /** Ratings */
+            ratings: components["schemas"]["RatingOut"][];
+        };
+        /** RatingIn */
+        RatingIn: {
+            /** At */
+            at: number;
+            /** Rating */
+            rating: number;
+        };
+        /** RatingOut */
+        RatingOut: {
+            /** At */
+            at: number;
+            /** Id */
+            id: number;
+            /** Rating */
+            rating: number;
+        };
+        /** RatingUpdateIn */
+        RatingUpdateIn: {
+            /** Rating */
+            rating: number;
         };
         /** ReelDetail */
         ReelDetail: {
@@ -7268,6 +7343,140 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_ratings_api_sources__source_id__ratings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_source_rating_api_sources__source_id__ratings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RatingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_source_rating_api_sources__source_id__ratings__rating_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                rating_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_source_rating_api_sources__source_id__ratings__rating_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                rating_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RatingUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingChangeOut"];
+                };
             };
             /** @description Validation Error */
             422: {

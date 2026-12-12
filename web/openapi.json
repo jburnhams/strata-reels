@@ -3540,6 +3540,85 @@
     "title": "ProjectSourceIn",
     "type": "object"
    },
+   "RatingChangeOut": {
+    "properties": {
+     "rating": {
+      "$ref": "#/components/schemas/RatingOut"
+     },
+     "ratings": {
+      "items": {
+       "$ref": "#/components/schemas/RatingOut"
+      },
+      "title": "Ratings",
+      "type": "array"
+     }
+    },
+    "required": [
+     "rating",
+     "ratings"
+    ],
+    "title": "RatingChangeOut",
+    "type": "object"
+   },
+   "RatingIn": {
+    "properties": {
+     "at": {
+      "minimum": 0.0,
+      "title": "At",
+      "type": "number"
+     },
+     "rating": {
+      "maximum": 5.0,
+      "minimum": 1.0,
+      "title": "Rating",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "at",
+     "rating"
+    ],
+    "title": "RatingIn",
+    "type": "object"
+   },
+   "RatingOut": {
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "number"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "rating": {
+      "title": "Rating",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "at",
+     "rating"
+    ],
+    "title": "RatingOut",
+    "type": "object"
+   },
+   "RatingUpdateIn": {
+    "properties": {
+     "rating": {
+      "maximum": 5.0,
+      "minimum": 1.0,
+      "title": "Rating",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "rating"
+    ],
+    "title": "RatingUpdateIn",
+    "type": "object"
+   },
    "ReelDetail": {
     "properties": {
      "clips": {
@@ -10883,6 +10962,208 @@
      }
     },
     "summary": "Get Proxy"
+   }
+  },
+  "/api/sources/{source_id}/ratings": {
+   "get": {
+    "description": "List all active 1-5 moment ratings on a source video, sorted by timestamp.",
+    "operationId": "get_source_ratings_api_sources__source_id__ratings_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/RatingOut"
+         },
+         "title": "Response Get Source Ratings Api Sources  Source Id  Ratings Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Source Ratings"
+   },
+   "post": {
+    "description": "Record a 1-5 moment rating at `body.at` seconds on a source video.",
+    "operationId": "post_source_rating_api_sources__source_id__ratings_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RatingIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RatingChangeOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Source Rating"
+   }
+  },
+  "/api/sources/{source_id}/ratings/{rating_id}": {
+   "delete": {
+    "description": "Withdraw an existing moment rating on a source video.",
+    "operationId": "delete_source_rating_api_sources__source_id__ratings__rating_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "rating_id",
+      "required": true,
+      "schema": {
+       "title": "Rating Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/RatingOut"
+         },
+         "title": "Response Delete Source Rating Api Sources  Source Id  Ratings  Rating Id  Delete",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Source Rating"
+   },
+   "patch": {
+    "description": "Change the 1-5 score of an existing moment rating on a source video.",
+    "operationId": "patch_source_rating_api_sources__source_id__ratings__rating_id__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "rating_id",
+      "required": true,
+      "schema": {
+       "title": "Rating Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RatingUpdateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RatingChangeOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Patch Source Rating"
    }
   },
   "/api/sources/{source_id}/scenes": {

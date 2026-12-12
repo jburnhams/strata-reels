@@ -126,8 +126,10 @@ import {
   type WorkflowRun,
 } from '../api'
 import { currentTimeOf, ExportStillButton } from '../components/ExportStillButton'
+import { cutsOf } from './ratingCurve'
 import { framesPerSecond } from './SourcesScreen'
 import { TapePeople } from './TapePeople'
+import { TapeRatings } from './TapeRatings'
 import { TapeSpeakers } from './TapeSpeakers'
 import { TapeTracks } from './TapeTracks'
 
@@ -494,6 +496,8 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
   // A quarter second is finer than any frame strip or transcript word needs, and React skips a render for the same value;
   // the Speakers tab cuts turns at the playhead, so there it is a tenth (the timeline's step).
   const [time, setTime] = useState(0)
+  const timeRef = useRef(0)
+  timeRef.current = time
   const [search] = useSearchParams()
   const per = search.get('view') === 'speakers' ? 10 : 4
   const onTime = useCallback((t: number) => setTime(Math.floor(t * per) / per), [per])
@@ -506,6 +510,8 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
   const spanKinds = useMemo(() => ({ scene: { label: 'Scene', behaviour: 'off' as const } }), [])
   const marks = useMemo(() => soundMarks(scenes, data.chapters), [scenes, data.chapters])
   const barMarks = useMemo(() => seekMarks(scenes, data.chapters), [scenes, data.chapters])
+  const cuts = useMemo(() => cutsOf(scenes, source.duration), [scenes, source.duration])
+  const getPlayheadTime = useCallback(() => currentTimeOf(player, timeRef.current), [])
   const contents = useMemo(() => chapterContents(data.chapters), [data.chapters])
   // Pressing a chapter in the contents plays it; where the player stays in sight beside the list (its column is sticky on
   // a wide screen) the chapter's heading is also brought into view. Stacked, scrolling would take the player away.
@@ -588,6 +594,16 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
                   fallbackName={`${source.name}-still.png`}
                 />
               </div>
+            )}
+            {source.kind === 'video' && source.duration != null && source.duration > 0 && (
+              <TapeRatings
+                sourceId={source.id}
+                duration={source.duration}
+                time={time}
+                getPlayheadTime={getPlayheadTime}
+                cuts={cuts}
+                onSeek={seek}
+              />
             )}
           </div>
         ) : (
