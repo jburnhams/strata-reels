@@ -733,11 +733,12 @@ def test_face_samples_and_focus_boxes_and_stills(engine: Engine, tmp_path: Path)
         db.commit()
         samples = visionmixer._face_samples_for_source(db, src)  # pyright: ignore[reportPrivateUsage]
         assert len(samples) == 2
-        boxes, prom, pids = visionmixer._face_focus_in(samples, 1.5, 4.5)  # pyright: ignore[reportPrivateUsage]
+        boxes, prom, pids, embs = visionmixer._face_focus_in(samples, 1.5, 4.5)  # pyright: ignore[reportPrivateUsage]
         assert len(boxes) == 1
         assert prom > 0.0
         assert pids == frozenset()
-        assert visionmixer._face_focus_in([], 0.0, 2.0) == ([], 0.0, frozenset())  # pyright: ignore[reportPrivateUsage]
+        assert embs == []
+        assert visionmixer._face_focus_in([], 0.0, 2.0) == ([], 0.0, frozenset(), [])  # pyright: ignore[reportPrivateUsage]
 
         # Supersede with stills-only track
         stills_dir = "derived/test-ft-stills"
@@ -971,5 +972,100 @@ def test_plan_vision_mix_never_duplicates_same_person(
         # Cam 0 and Cam 1 both show person #42 -> never shown together!
         assert not ({sids[0], sids[1]} <= shown)
         # Cam 2 (person #99) can pair with one of Cam 0/1 -> 2 cams shown
+        assert len(shown) == 2
+        assert sids[2] in shown
+
+
+def test_plan_vision_mix_dedups_unnamed_embeddings_and_same_fingerprint(
+    client: TestClient, engine: Engine, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Unnamed faces with matching embeddings (and split clips sharing a file fingerprint) never appear together."""
+    home = Path(settings.SETTINGS.home())
+    sids: list[int] = []
+    # Cam 0 & Cam 1 share nearly identical face embeddings (unnamed); Cam 2 has orthogonal embedding;
+    # Cam 3 shares Cam 2's fingerprint (split clip of same video file).
+    embs = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.98, 0.1, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]
+    with Session(engine, expire_on_commit=False) as db:
+        project = projects.create(db, "Embed Dedup")
+        for i, emb in enumerate(embs):
+            f = tmp_path / f"e{i}.mp4"
+            f.write_bytes(f"e{i}".encode() * 300)
+            src, _ = sources.add(db, str(f), probe=answer(TAPE))
+            src.sha256 = (f"e{i}".encode().hex() * 32)[:64]
+            projects.add_source(db, project, src)
+            db.flush()
+            r_sh, _ = results.record(
+                db,
+                src,
+                "shots",
+                results.Provenance(role="shot-boundaries", model="test"),
+                inputs=[src.sha256],
+                payload={"shots": [{"start": "0", "end": "10"}]},
+            )
+            ft_rel = f"derived/test-emb-{i}"
+            os.makedirs(home / ft_rel, exist_ok=True)
+            (home / ft_rel / "tracks.json").write_text(
+                json.dumps(
+                    {
+                        "width": 1280,
+                        "height": 720,
+                        "tracks": [
+                            {
+                                "id": 1,
+                                "start": 0.0,
+                                "end": 10.0,
+                                "embedding": emb,
+                                "boxes": [[t, 400, 150, 600, 350, 0.95] for t in (1.0, 3.0, 5.0, 7.0, 9.0)],
+                                "stills": [],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            results.record(
+                db,
+                src,
+                "face-tracks",
+                results.Provenance(role="face-tracks", model="test"),
+                inputs=[src.sha256],
+                parameters={"shots": r_sh.cache_key},
+                file=ft_rel,
+            )
+            sids.append(src.id)
+        db.commit()
+        timelines.add_all(db, project, None, stack=True, author="test")
+        proj_id = project.id
+
+    monkeypatch.setattr(
+        visionmixer,
+        "detect_beats",
+        lambda path, *, start=0.0, duration=0.0: (120.0, [round(i * 0.5, 4) for i in range(21)]),
+    )
+    monkeypatch.setattr(visionmixer, "_motion_grid_for_source", lambda *a, **kw: [])
+
+    tl = client.get(f"/api/projects/{proj_id}/timeline").json()
+    r_add = client.post(
+        f"/api/projects/{proj_id}/timeline/edit",
+        json={
+            "base": tl["revision"],
+            "op": "filter_add",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "10",
+            "params": {"layout_mode": "split", "max_simultaneous": 16, "cut_rate": 1.0},
+        },
+    )
+    assert r_add.status_code == 200
+    plan = client.get(f"/api/projects/{proj_id}/timeline/visionmixer").json()
+    assert len(plan["segments"]) >= 2
+    for seg in plan["segments"]:
+        shown = {t["source_id"] for t in seg["tiles"]}
+        # Cam 0 and Cam 1 share matching unnamed embeddings -> never shown together
+        assert not ({sids[0], sids[1]} <= shown)
         assert len(shown) == 2
         assert sids[2] in shown
