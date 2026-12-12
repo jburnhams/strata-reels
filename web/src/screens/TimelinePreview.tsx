@@ -1,7 +1,7 @@
 import { Pause, Play, Video } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, format } from 'strata-react'
-import { api } from '../api'
+import { api, type VisionMixPlan, type VisionSegment } from '../api'
 import { ExportStillButton } from '../components/ExportStillButton'
 import {
   type ActiveAudioTrack,
@@ -90,6 +90,10 @@ export function syncElement(el: HTMLMediaElement | null | undefined, targetTime:
   }
 }
 
+/** Find the active vision-mixer segment covering timeline time `t`. */
+export const visionSegmentAt = (plan: VisionMixPlan | undefined, t: number): VisionSegment | undefined =>
+  plan?.segments.find(s => t >= s.start && t < s.end)
+
 export function TimelinePreview({
   doc,
   duration,
@@ -106,6 +110,7 @@ export function TimelinePreview({
   trackLevels,
   cleanLevels,
   targetLufs = TARGET_LUFS,
+  visionMix,
 }: {
   doc: Doc
   duration: number
@@ -122,11 +127,13 @@ export function TimelinePreview({
   trackLevels?: Record<string, number>
   cleanLevels?: Record<string, number>
   targetLufs?: number
+  visionMix?: VisionMixPlan
 }) {
   const [playing, setPlaying] = useState(false)
   const posRef = useRef(position)
   posRef.current = position
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const tileVideoRefs = useRef(new Map<string, HTMLVideoElement>())
   const audioRefs = useRef(new Map<string, AudioTrackRefs>())
   const audioCtxRef = useRef<AudioContext | null>(null)
   const gainNodesRef = useRef(new WeakMap<HTMLMediaElement, GainNode>())
@@ -152,6 +159,7 @@ export function TimelinePreview({
   }, [doc.shots])
 
   const audioTracks = useMemo(() => activeAudioTracksOf(doc, nameOf), [doc, nameOf])
+  const visionSeg = useMemo(() => visionSegmentAt(visionMix, position), [visionMix, position])
   const activeShot = useMemo(() => visibleVideoAt(doc, position, activeVideoLane), [doc, position, activeVideoLane])
   const activeSrc = activeShot ? api.url(`/api/sources/${activeShot.source_id}/proxy`) : undefined
 
@@ -160,13 +168,25 @@ export function TimelinePreview({
       if (isPlaying && audioCtxRef.current?.state === 'suspended') {
         void audioCtxRef.current.resume()
       }
-      const vid = visibleVideoAt(doc, t, activeVideoLane)
-      if (vid) {
-        const rate = vid.speed ?? 1
-        const localT = seconds(vid.start) + (t - seconds(vid.at)) * rate
-        syncElement(videoRef.current, localT, isPlaying, undefined, rate)
-      } else {
+      const vmSeg = visionSegmentAt(visionMix, t)
+      const vmBoost = new Map<string, number>()
+      if (vmSeg) {
         videoRef.current?.pause()
+        for (const tile of vmSeg.tiles) {
+          vmBoost.set(tile.shot_id, tile.boost_db)
+          const el = tileVideoRefs.current.get(tile.shot_id)
+          const localT = tile.src_start + (t - vmSeg.start)
+          syncElement(el, localT, isPlaying, undefined, 1)
+        }
+      } else {
+        const vid = visibleVideoAt(doc, t, activeVideoLane)
+        if (vid) {
+          const rate = vid.speed ?? 1
+          const localT = seconds(vid.start) + (t - seconds(vid.at)) * rate
+          syncElement(videoRef.current, localT, isPlaying, undefined, rate)
+        } else {
+          videoRef.current?.pause()
+        }
       }
       for (const tr of audioTracks) {
         const inRange = t >= tr.at && t < tr.at + tr.length
@@ -175,7 +195,7 @@ export function TimelinePreview({
         const userGainDb = gainOverrides?.[tr.id] ?? tr.gainDb
         const isNorm = normalizeOverrides?.[tr.id] ?? tr.normalize
         const postLufs = postSubtractLufs(trackLevels?.[tr.id], tr.splitSig ? cleanLevels?.[tr.id] : undefined, subAmt)
-        const effGainDb = userGainDb + (isNorm ? normGainDb(postLufs, targetLufs) : 0)
+        const effGainDb = userGainDb + (isNorm ? normGainDb(postLufs, targetLufs) : 0) + (vmBoost.get(tr.shotId) ?? 0)
         const linear = dbToLinear(effGainDb)
         const rec = audioRefs.current.get(tr.id)
         if (tr.splitSig && projectId !== undefined) {
@@ -195,12 +215,24 @@ export function TimelinePreview({
         }
       }
     },
-    [doc, activeVideoLane, audioTracks, projectId, subAmt, gainOverrides, normalizeOverrides, trackLevels, cleanLevels, targetLufs],
+    [
+      doc,
+      activeVideoLane,
+      audioTracks,
+      projectId,
+      subAmt,
+      gainOverrides,
+      normalizeOverrides,
+      trackLevels,
+      cleanLevels,
+      targetLufs,
+      visionMix,
+    ],
   )
 
   useEffect(() => {
     syncAll(position, playing)
-  }, [position, playing, syncAll, activeSrc])
+  }, [position, playing, syncAll, activeSrc, visionSeg])
 
   useEffect(() => {
     if (!playing) return
@@ -233,12 +265,49 @@ export function TimelinePreview({
         className="relative flex items-center justify-center overflow-hidden rounded-panel border border-border bg-black"
         style={{ aspectRatio: String(aspect ?? 16 / 9) }}
       >
-        {activeSrc ? (
+        {visionSeg && visionMix ? (
+          <>
+            {visionSeg.tiles.map(tile => (
+              <div
+                key={tile.shot_id}
+                data-testid={`vm-tile-${tile.shot_id}`}
+                className="absolute overflow-hidden bg-black"
+                style={{
+                  left: `${tile.rect.x * 100}%`,
+                  top: `${tile.rect.y * 100}%`,
+                  width: `${tile.rect.w * 100}%`,
+                  height: `${tile.rect.h * 100}%`,
+                }}
+              >
+                <video
+                  ref={el => {
+                    if (el) tileVideoRefs.current.set(tile.shot_id, el)
+                    else tileVideoRefs.current.delete(tile.shot_id)
+                  }}
+                  src={api.url(`/api/sources/${tile.source_id}/proxy`)}
+                  muted
+                  playsInline
+                  preload="auto"
+                  className="absolute max-w-none object-cover"
+                  style={{
+                    width: `${100 / tile.crop.w}%`,
+                    height: `${100 / tile.crop.h}%`,
+                    left: `${-(tile.crop.x / tile.crop.w) * 100}%`,
+                    top: `${-(tile.crop.y / tile.crop.h) * 100}%`,
+                  }}
+                />
+              </div>
+            ))}
+            <span className="pointer-events-none absolute top-2 left-2 rounded-control bg-black/70 px-2 py-0.5 text-xs text-white">
+              Vision mixer · {Math.round(visionMix.bpm)} BPM · {visionSeg.tiles.length} {visionSeg.tiles.length === 1 ? 'cam' : 'cams'}
+            </span>
+          </>
+        ) : activeSrc ? (
           <video ref={videoRef} src={activeSrc} muted playsInline preload="auto" className="h-full w-full object-contain" />
         ) : (
           <p className="type-body-sm text-muted-foreground">No video enabled at {format.runningTime(position)}</p>
         )}
-        {activeShot && (
+        {!visionSeg && activeShot && (
           <span className="pointer-events-none absolute top-2 left-2 rounded-control bg-black/70 px-2 py-0.5 text-xs text-white">
             Video {shotLane(activeShot) + 1}: {nameOf(activeShot.source_id)}
           </span>

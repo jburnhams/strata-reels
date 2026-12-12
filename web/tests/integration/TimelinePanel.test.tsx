@@ -575,4 +575,25 @@ describe('Timeline tab', () => {
     await user.click(a1Norm)
     await waitFor(() => expect((mock.timelines[1]?.at(-1)?.doc.shots[2] as Record<string, unknown>)?.normalize).toBe(true))
   }, 15_000)
+
+  it('loads the visionmixer plan and renders multi-cam tiles in preview when a visionmixer filter is present', async () => {
+    setupMultiCam()
+    const head = mock.timelines[1]?.at(-1)
+    if (head) {
+      head.doc.filters = [
+        {
+          id: 'fx-vm',
+          kind: 'visionmixer',
+          domain: 'picture',
+          lane: 0,
+          at: '0',
+          length: '10',
+          seed: 0,
+          params: { cut_rate: 1, normalize_scores: true },
+        },
+      ]
+    }
+    openApp('/projects/1?tab=timeline')
+    expect(await screen.findByText('Vision mixer · 120 BPM · 2 cams')).toBeInTheDocument()
+  })
 })

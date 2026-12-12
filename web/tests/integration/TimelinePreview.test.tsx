@@ -459,4 +459,119 @@ describe('TimelinePreview', () => {
     expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining('/api/projects/2/timeline/still?at=1.500&lane=0'))
     vi.unstubAllGlobals()
   })
+
+  it('renders multi-cam vision mixer tiles with crops and applies per-tile audio boost in real time', () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    const gains: { value: number }[] = []
+    class FakeAudioCtx {
+      state = 'running'
+      destination = {}
+      createMediaElementSource = vi.fn(() => ({ connect: vi.fn() }))
+      createGain = vi.fn(() => {
+        const g = { value: 1 }
+        gains.push(g)
+        return { gain: g, connect: vi.fn() }
+      })
+    }
+    vi.stubGlobal('AudioContext', FakeAudioCtx)
+
+    const plan = {
+      filter_id: 'f-vm',
+      bpm: 128,
+      beats: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4],
+      output_aspect: 16 / 9,
+      segments: [
+        {
+          start: 0,
+          end: 2,
+          layout: 'single',
+          tiles: [
+            {
+              shot_id: 'v0',
+              source_id: 1,
+              lane: 0,
+              src_start: 0,
+              src_end: 2,
+              rect: { x: 0, y: 0, w: 1, h: 1 },
+              crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+              area_share: 1,
+              boost_db: 6,
+              score: 0.9,
+            },
+          ],
+        },
+        {
+          start: 2,
+          end: 4,
+          layout: 'split',
+          tiles: [
+            {
+              shot_id: 'v0',
+              source_id: 1,
+              lane: 0,
+              src_start: 2,
+              src_end: 4,
+              rect: { x: 0, y: 0, w: 0.5, h: 1 },
+              crop: { x: 0.2, y: 0.1, w: 0.5, h: 0.8 },
+              area_share: 0.5,
+              boost_db: 3,
+              score: 0.85,
+            },
+            {
+              shot_id: 'v1',
+              source_id: 2,
+              lane: 1,
+              src_start: 2,
+              src_end: 4,
+              rect: { x: 0.5, y: 0, w: 0.5, h: 1 },
+              crop: { x: 0.25, y: 0.1, w: 0.5, h: 0.8 },
+              area_share: 0.5,
+              boost_db: 3,
+              score: 0.8,
+            },
+          ],
+        },
+      ],
+    }
+
+    const onPos = vi.fn()
+    const onLane = vi.fn()
+    const { rerender, unmount } = render(
+      <TimelinePreview
+        doc={baseDoc}
+        duration={8}
+        nameOf={names}
+        position={0.5}
+        onPositionChange={onPos}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onLane}
+        visionMix={plan}
+      />,
+    )
+    expect(screen.getByText('Vision mixer · 128 BPM · 1 cam')).toBeInTheDocument()
+    expect(screen.getByTestId('vm-tile-v0')).toHaveStyle({ left: '0%', width: '100%' })
+    // v0 audio tracks get +6 dB boost (~2.0 linear) while unshown shots stay unboosted
+    expect(gains[0]?.value).toBeCloseTo(10 ** (6 / 20), 2)
+
+    rerender(
+      <TimelinePreview
+        doc={baseDoc}
+        duration={8}
+        nameOf={names}
+        position={2.5}
+        onPositionChange={onPos}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onLane}
+        visionMix={plan}
+      />,
+    )
+    expect(screen.getByText('Vision mixer · 128 BPM · 2 cams')).toBeInTheDocument()
+    expect(screen.getByTestId('vm-tile-v0')).toHaveStyle({ left: '0%', width: '50%' })
+    expect(screen.getByTestId('vm-tile-v1')).toHaveStyle({ left: '50%', width: '50%' })
+    expect(gains[0]?.value).toBeCloseTo(10 ** (3 / 20), 2)
+
+    unmount()
+    vi.unstubAllGlobals()
+  })
 })

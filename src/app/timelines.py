@@ -363,6 +363,10 @@ def _check_effect(kind: str, params: dict[str, Any], seed: int) -> dict[str, Any
     says which one is wrong and why: an unknown effect, a setting out of its bounds."""
     from strata_python import effects
 
+    from app import visionmixer
+
+    if kind == visionmixer.NAME:
+        return visionmixer.validate_params(params)
     return effects.Applied(kind, params, seed=seed).params
 
 

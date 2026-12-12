@@ -170,6 +170,7 @@ from app import (
     timeline_render,
     timelines,
     uploads,
+    visionmixer,
 )
 
 # A thumbnail or keyframe URL carries its result's key (`?v=`, browse.py), so a new recipe is a new URL and the browser
@@ -610,6 +611,16 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         project = projects.get(s, project_id)
         doc = timelines.get(s, project).doc
         return loudness.timeline_levels(s, doc)
+
+    @app.get("/api/projects/{project_id}/timeline/visionmixer")
+    def get_timeline_visionmixer(project_id: int, s: DbSession) -> visionmixer.VisionMixPlanOut | None:
+        """Compute the active visionmixer filter's beat-synced multi-camera layout and per-tile audio boost plan."""
+        project = projects.get(s, project_id)
+        doc = timelines.get(s, project).doc
+        vm = visionmixer.active_visionmixer_filter(doc)
+        if vm is None:
+            return None
+        return visionmixer.plan_vision_mix(s, doc, vm, compute_motion=False)
 
     @app.get(
         "/api/projects/{project_id}/timeline/still",

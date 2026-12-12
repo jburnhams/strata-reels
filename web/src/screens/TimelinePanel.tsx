@@ -136,6 +136,12 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     queryFn: () => api.get('/api/projects/{project_id}/timeline/levels', { path: { project_id: project.id } }),
     enabled: doc.shots.length > 0,
   })
+  const hasVisionMixer = filters.some(f => f.kind === 'visionmixer')
+  const visionMixQuery = useQuery({
+    queryKey: ['timeline-visionmixer', project.id, tl.revision],
+    queryFn: () => api.get('/api/projects/{project_id}/timeline/visionmixer', { path: { project_id: project.id } }),
+    enabled: hasVisionMixer,
+  })
 
   const uniqueSources = useMemo(() => [...new Set(doc.shots.map(s => s.source_id))], [doc.shots])
   const stemsQueries = useQueries({
@@ -312,6 +318,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     [doc.shots],
   )
   const useMultiTrack =
+    hasVisionMixer ||
     videoNums.length > 1 ||
     videoNums.some(n => n > 0) ||
     audioNums.length > 0 ||
@@ -626,6 +633,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
               trackLevels={levelsQuery.data?.levels}
               cleanLevels={levelsQuery.data?.clean_levels}
               targetLufs={levelsQuery.data?.target_lufs}
+              visionMix={visionMixQuery.data ?? undefined}
             />
           ) : (
             <div className="grid w-full max-w-2xl gap-2">
