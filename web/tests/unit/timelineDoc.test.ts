@@ -8,6 +8,7 @@ import {
   mainAudioEnabled,
   normGainDb,
   parseShotLane,
+  postSubtractLufs,
   readDoc,
   seconds,
   shotDomain,
@@ -204,18 +205,24 @@ describe('timeline document', () => {
     expect(normGainDb(-22)).toBe(6)
     expect(normGainDb(-60)).toBe(24)
     expect(normGainDb(20)).toBe(-24)
+    expect(postSubtractLufs(-20, -26, 0)).toBe(-20)
+    expect(postSubtractLufs(-20, -26, 1)).toBe(-26)
+    expect(postSubtractLufs(-20, -26, 0.5)).toBeGreaterThan(-26)
+    expect(postSubtractLufs(-20, -26, 0.5)).toBeLessThan(-20)
+    expect(postSubtractLufs(-20, undefined, 0.5)).toBe(-20)
+    expect(postSubtractLufs(undefined, -26, 0.5)).toBe(-26)
     const added = updateStemOnShot({ ...v0, stems: [{ stem: 'music', gain_db: -2, mute: false }] }, 'speech', {
       gain_db: 3,
       normalize: true,
     })
     expect(added).toEqual([
       { stem: 'music', gain_db: -2, mute: false },
-      { stem: 'speech', gain_db: 3, mute: false, normalize: true },
+      { stem: 'speech', gain_db: 3, mute: true, normalize: true },
     ])
     const updated = updateStemOnShot({ ...v0, stems: added }, 'speech', { gain_db: -4 })
     expect(updated).toEqual([
       { stem: 'music', gain_db: -2, mute: false },
-      { stem: 'speech', gain_db: -4, mute: false, normalize: true },
+      { stem: 'speech', gain_db: -4, mute: true, normalize: true },
     ])
   })
 })

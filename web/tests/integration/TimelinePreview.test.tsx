@@ -368,6 +368,7 @@ describe('TimelinePreview', () => {
         gainOverrides={{ 'a0:main': -3 }}
         normalizeOverrides={{ 'v0:main': true }}
         trackLevels={{ 'v0:main': -16, 'a0:main': -16 }}
+        cleanLevels={{ 'v0:main': -22 }}
       />,
     )
     if (cleanEl && bleedEl) {

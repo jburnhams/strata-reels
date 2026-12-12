@@ -36,6 +36,17 @@ export const stemEnabled = (s: DocShot, stem: string): boolean => s.stems.some(t
 export const shotNormalize = (s: DocShot): boolean => (s.normalize !== undefined ? s.normalize : shotDomain(s) === 'video')
 export const stemNormalize = (st: DocStem | undefined): boolean => Boolean(st?.normalize)
 
+/** Estimate post-subtraction perceived loudness (LUFS) of `clean + (1 - amount) * bleed`. */
+export function postSubtractLufs(origLufs: number | undefined, cleanLufs: number | undefined, amount: number): number | undefined {
+  const a = Math.max(0, Math.min(1, amount))
+  if (a <= 0 || cleanLufs === undefined || !Number.isFinite(cleanLufs)) return origLufs
+  if (origLufs === undefined || !Number.isFinite(origLufs) || a >= 1) return cleanLufs
+  const pOrig = 10 ** (origLufs / 10)
+  const pClean = 10 ** (cleanLufs / 10)
+  const pPost = pClean + (1 - a) ** 2 * Math.max(0, pOrig - pClean)
+  return Math.round(10 * Math.log10(Math.max(1e-10, pPost)) * 100) / 100
+}
+
 /** Gain offset in dB that brings `measuredLufs` to `targetLufs`, clamped to `±MAX_NORM_GAIN_DB`. */
 export const normGainDb = (measuredLufs: number | undefined, targetLufs = TARGET_LUFS): number => {
   if (measuredLufs === undefined || !Number.isFinite(measuredLufs)) return 0
@@ -49,10 +60,10 @@ export function toggleStemOnShot(shot: DocShot, stem: string): DocStem[] {
   return shot.stems.map(t => (t.stem === stem ? { ...t, mute: !t.mute } : t))
 }
 
-/** Update gain/mute/normalize of one stem on `shot` (adding it muted=false if absent). */
+/** Update gain/mute/normalize of one stem on `shot` (keeping it muted if it was not yet enabled). */
 export function updateStemOnShot(shot: DocShot, stem: string, patch: Partial<Omit<DocStem, 'stem'>>): DocStem[] {
   const existing = shot.stems.find(t => t.stem === stem)
-  if (!existing) return [...shot.stems, { stem, gain_db: 0, mute: false, ...patch }]
+  if (!existing) return [...shot.stems, { stem, gain_db: 0, mute: true, ...patch }]
   return shot.stems.map(t => (t.stem === stem ? { ...t, ...patch } : t))
 }
 

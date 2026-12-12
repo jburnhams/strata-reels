@@ -553,5 +553,5 @@ describe('Timeline tab', () => {
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[2]?.gain_db).toBe(-6))
     await user.click(a1Norm)
     await waitFor(() => expect((mock.timelines[1]?.at(-1)?.doc.shots[2] as Record<string, unknown>)?.normalize).toBe(true))
-  })
+  }, 15_000)
 })

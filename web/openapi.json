@@ -6174,6 +6174,13 @@
    "TimelineLevelsOut": {
     "description": "Per-track perceived loudness (integrated LUFS) for every audio track and stem on the timeline.",
     "properties": {
+     "clean_levels": {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "title": "Clean Levels",
+      "type": "object"
+     },
      "levels": {
       "additionalProperties": {
        "type": "number"
@@ -6189,7 +6196,8 @@
     },
     "required": [
      "target_lufs",
-     "levels"
+     "levels",
+     "clean_levels"
     ],
     "title": "TimelineLevelsOut",
     "type": "object"

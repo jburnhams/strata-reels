@@ -123,8 +123,18 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   const [liveSubPct, setLiveSubPct] = useState<number | null>(null)
   const [liveGains, setLiveGains] = useState<Record<string, number>>({})
   const [liveNorms, setLiveNorms] = useState<Record<string, boolean>>({})
+  const editQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const genRef = useRef(new Map<string, number>())
   const zoom = useTimelineZoom({ initial: 1, min: 0.02, max: 120 })
   const player = useRef<EditListState | null>(null)
+
+  const enqueueEdit = (edit: TimelineEdit, onDone?: () => void) => {
+    const run = async () => {
+      await send.run(edit)
+      onDone?.()
+    }
+    editQueueRef.current = editQueueRef.current.then(run, run)
+  }
 
   const levelsQuery = useQuery({
     queryKey: ['timeline-levels', project.id, tl.revision],
@@ -281,6 +291,11 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
       </button>
     )
 
+    const bumpGen = (key: string) => {
+      const next = (genRef.current.get(key) ?? 0) + 1
+      genRef.current.set(key, next)
+      return next
+    }
     const setLiveGainKeys = (trackIds: string[], db: number | null) => {
       setLiveGains(prev => {
         const next = { ...prev }
@@ -299,6 +314,22 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           else next[id] = norm
         }
         return next
+      })
+    }
+    const commitGain = (trackIds: string[], db: number, edit: TimelineEdit) => {
+      const key = `g:${trackIds[0] ?? ''}`
+      const g = bumpGen(key)
+      setLiveGainKeys(trackIds, db)
+      enqueueEdit(edit, () => {
+        if (genRef.current.get(key) === g) setLiveGainKeys(trackIds, null)
+      })
+    }
+    const commitNorm = (trackIds: string[], checked: boolean, edit: TimelineEdit) => {
+      const key = `n:${trackIds[0] ?? ''}`
+      const g = bumpGen(key)
+      setLiveNormKeys(trackIds, checked)
+      enqueueEdit(edit, () => {
+        if (genRef.current.get(key) === g) setLiveNormKeys(trackIds, null)
       })
     }
     const mixControls = (
@@ -371,28 +402,20 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                 `Normalise ${stemLabel(st)} on ${parentLabel}`,
                 curGain,
                 curNorm,
-                db => {
-                  setLiveGainKeys(trackIds, db)
-                  void send
-                    .run({
-                      op: 'audio',
-                      shots: laneShots.map(s => s.id),
-                      mute: !mainAudioEnabled(lead),
-                      stems: updateStemOnShot(lead, st, { gain_db: db }),
-                    })
-                    .finally(() => setLiveGainKeys(trackIds, null))
-                },
-                checked => {
-                  setLiveNormKeys(trackIds, checked)
-                  void send
-                    .run({
-                      op: 'audio',
-                      shots: laneShots.map(s => s.id),
-                      mute: !mainAudioEnabled(lead),
-                      stems: updateStemOnShot(lead, st, { normalize: checked }),
-                    })
-                    .finally(() => setLiveNormKeys(trackIds, null))
-                },
+                db =>
+                  commitGain(trackIds, db, {
+                    op: 'audio',
+                    shots: laneShots.map(s => s.id),
+                    mute: !mainAudioEnabled(lead),
+                    stems: updateStemOnShot(lead, st, { gain_db: db }),
+                  }),
+                checked =>
+                  commitNorm(trackIds, checked, {
+                    op: 'audio',
+                    shots: laneShots.map(s => s.id),
+                    mute: !mainAudioEnabled(lead),
+                    stems: updateStemOnShot(lead, st, { normalize: checked }),
+                  }),
               )}
             </span>
           ),
@@ -470,18 +493,8 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
               `Normalise main audio on ${baseLabel}`,
               mainGain,
               mainNorm,
-              db => {
-                setLiveGainKeys(mainTrackIds, db)
-                void send
-                  .run({ op: 'audio', shots: laneShots.map(s => s.id), gain_db: db })
-                  .finally(() => setLiveGainKeys(mainTrackIds, null))
-              },
-              checked => {
-                setLiveNormKeys(mainTrackIds, checked)
-                void send
-                  .run({ op: 'audio', shots: laneShots.map(s => s.id), normalize: checked })
-                  .finally(() => setLiveNormKeys(mainTrackIds, null))
-              },
+              db => commitGain(mainTrackIds, db, { op: 'audio', shots: laneShots.map(s => s.id), gain_db: db }),
+              checked => commitNorm(mainTrackIds, checked, { op: 'audio', shots: laneShots.map(s => s.id), normalize: checked }),
             )}
           </span>
         ),
@@ -525,18 +538,8 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
               `Normalise ${baseLabel}`,
               audioGain,
               audioNorm,
-              db => {
-                setLiveGainKeys(audioTrackIds, db)
-                void send
-                  .run({ op: 'audio', shots: laneShots.map(s => s.id), gain_db: db })
-                  .finally(() => setLiveGainKeys(audioTrackIds, null))
-              },
-              checked => {
-                setLiveNormKeys(audioTrackIds, checked)
-                void send
-                  .run({ op: 'audio', shots: laneShots.map(s => s.id), normalize: checked })
-                  .finally(() => setLiveNormKeys(audioTrackIds, null))
-              },
+              db => commitGain(audioTrackIds, db, { op: 'audio', shots: laneShots.map(s => s.id), gain_db: db }),
+              checked => commitNorm(audioTrackIds, checked, { op: 'audio', shots: laneShots.map(s => s.id), normalize: checked }),
             )}
           </span>
         ),
@@ -614,6 +617,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
               gainOverrides={liveGains}
               normalizeOverrides={liveNorms}
               trackLevels={levelsQuery.data?.levels}
+              cleanLevels={levelsQuery.data?.clean_levels}
               targetLufs={levelsQuery.data?.target_lufs}
             />
           ) : (
@@ -674,8 +678,12 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                   value={displaySubPct}
                   onChange={e => {
                     const pct = Number(e.target.value)
+                    const g = (genRef.current.get('sub') ?? 0) + 1
+                    genRef.current.set('sub', g)
                     setLiveSubPct(pct)
-                    void send.run({ op: 'subtract', reference_shot_id: refAudio.id, amount: pct / 100 }).finally(() => setLiveSubPct(null))
+                    enqueueEdit({ op: 'subtract', reference_shot_id: refAudio.id, amount: pct / 100 }, () => {
+                      if (genRef.current.get('sub') === g) setLiveSubPct(null)
+                    })
                   }}
                   className="w-32 accent-accent"
                 />
@@ -694,14 +702,19 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
                 onChange={e => {
                   const db = Number(e.target.value)
                   const tid = `${refAudio.id}:main`
+                  const key = `g:${tid}`
+                  const g = (genRef.current.get(key) ?? 0) + 1
+                  genRef.current.set(key, g)
                   setLiveGains(prev => ({ ...prev, [tid]: db }))
-                  void send.run({ op: 'audio', shots: [refAudio.id], gain_db: db }).finally(() =>
-                    setLiveGains(prev => {
-                      const next = { ...prev }
-                      delete next[tid]
-                      return next
-                    }),
-                  )
+                  enqueueEdit({ op: 'audio', shots: [refAudio.id], gain_db: db }, () => {
+                    if (genRef.current.get(key) === g) {
+                      setLiveGains(prev => {
+                        const next = { ...prev }
+                        delete next[tid]
+                        return next
+                      })
+                    }
+                  })
                 }}
                 className="w-32 accent-accent"
               />

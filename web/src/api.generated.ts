@@ -4319,6 +4319,10 @@ export interface components {
          * @description Per-track perceived loudness (integrated LUFS) for every audio track and stem on the timeline.
          */
         TimelineLevelsOut: {
+            /** Clean Levels */
+            clean_levels: {
+                [key: string]: number;
+            };
             /** Levels */
             levels: {
                 [key: string]: number;

@@ -258,13 +258,22 @@ def _plan_mix_audio(
                 )
 
         if timeline_doc.main_audio_enabled(s) and has_audio:
-            main_norm_db = loudness_mod.track_norm_db(s, source) if timeline_doc.shot_normalize(s) else 0.0
-            main_gain_db = float(s.get("gain_db", 0.0)) + main_norm_db
             sub_res = (
                 subtract_mod.ensure_split(db, doc, s["id"], sub_ref)
                 if sub_ref is not None and sub_amt > 0.0 and s["id"] != sub_ref
                 else None
             )
+            main_norm_db = (
+                loudness_mod.track_norm_db(
+                    s,
+                    source,
+                    clean_path=sub_res[0] if sub_res is not None else None,
+                    sub_amount=sub_amt if sub_res is not None else 0.0,
+                )
+                if timeline_doc.shot_normalize(s)
+                else 0.0
+            )
+            main_gain_db = float(s.get("gain_db", 0.0)) + main_norm_db
             if sub_res is not None:
                 _add_split(
                     sub_res[0],
@@ -303,17 +312,23 @@ def _plan_mix_audio(
                 st_name = str(st["name"])
                 if st_name in enabled_by_name and not st["mute"]:
                     st_cfg = enabled_by_name[st_name]
-                    st_norm_db = (
-                        loudness_mod.track_norm_db(s, source, stem_path=str(st["path"]))
-                        if timeline_doc.stem_normalize(st_cfg)
-                        else 0.0
-                    )
-                    st_gain_db = float(st["gain_db"]) + st_norm_db
                     st_split = (
                         subtract_mod.ensure_split(db, doc, s["id"], sub_ref, stem=st_name)
                         if sub_ref is not None and sub_amt > 0.0 and s["id"] != sub_ref
                         else None
                     )
+                    st_norm_db = (
+                        loudness_mod.track_norm_db(
+                            s,
+                            source,
+                            stem_path=str(st["path"]),
+                            clean_path=st_split[0] if st_split is not None else None,
+                            sub_amount=sub_amt if st_split is not None else 0.0,
+                        )
+                        if timeline_doc.stem_normalize(st_cfg)
+                        else 0.0
+                    )
+                    st_gain_db = float(st["gain_db"]) + st_norm_db
                     if st_split is not None:
                         _add_split(
                             st_split[0],
@@ -391,8 +406,29 @@ def plan(
         resolved: tuple[tuple[str, str, float, bool], ...] = ()
         stem_key = ""
         if mix and not custom_audio and "stems" not in prof.skip:
+            from app import loudness as loudness_mod
+
+            st_by_name = {str(st["stem"]): st for st in (shot.get("stems") or ())}
             stem_key, found = stems_mod.resolve_clip_stems(db, source, mix)
-            resolved = tuple((s["name"], s["path"], float(s["gain_db"]), bool(s["mute"])) for s in found)
+            resolved = tuple(
+                (
+                    s["name"],
+                    s["path"],
+                    float(s["gain_db"])
+                    + (
+                        loudness_mod.track_norm_db(shot, source, stem_path=str(s["path"]))
+                        if timeline_doc.stem_normalize(st_by_name.get(str(s["name"]), {}))
+                        else 0.0
+                    ),
+                    bool(s["mute"]),
+                )
+                for s in found
+            )
+        piece_gain_db = float(shot.get("gain_db", 0.0))
+        if not custom_audio and not resolved and timeline_doc.shot_normalize(shot):
+            from app import loudness as loudness_mod
+
+            piece_gain_db += loudness_mod.track_norm_db(shot, source)
         mine_id = own[source.id][0] if source.id in own else None
         mine = None if mine_id is None else looks.resolve(*own[source.id])
         for p in colour.spans(db, source, src_start, src_end, fix=fix):
@@ -402,7 +438,7 @@ def plan(
                     source.id,
                     p.start,
                     p.end,
-                    float(shot.get("gain_db", 0.0)),
+                    piece_gain_db,
                     p.grade,
                     resolved,
                     stem_key,

@@ -27,6 +27,15 @@ def test_norm_gain_db_and_measure_lufs(monkeypatch) -> None:
     assert loudness.norm_gain_db(None) == 0.0
     assert loudness.norm_gain_db(math.nan) == 0.0
 
+    # Post-subtraction perceived loudness: exact at 0 and 1, monotonic power interpolation in between
+    assert loudness.post_subtract_lufs(-20.0, -26.0, 0.0) == -20.0
+    assert loudness.post_subtract_lufs(-20.0, -26.0, 1.0) == -26.0
+    mid = loudness.post_subtract_lufs(-20.0, -26.0, 0.5)
+    assert mid is not None
+    assert -26.0 < mid < -20.0
+    assert loudness.post_subtract_lufs(-20.0, None, 0.5) == -20.0
+    assert loudness.post_subtract_lufs(None, -26.0, 0.5) == -26.0
+
     monkeypatch.setattr(media, "tool", lambda name: name)
     cmds: list[list[str]] = []
 
@@ -104,16 +113,18 @@ def test_cached_lufs_levels_route_and_normalized_render_plan(client: TestClient,
 
     calls = {"measure": 0}
 
-    def fake_measure(path: str, *, start: float = 0.0, duration: float | None = None) -> float | None:
+    def fake_measure_status(path: str, *, start: float = 0.0, duration: float | None = None):
         del start, duration
         calls["measure"] += 1
+        if path.endswith(".clean.flac"):
+            return "ok", -28.0
         if path.endswith("song.mp3"):
-            return -12.0
+            return "ok", -12.0
         if path.endswith("speech.flac"):
-            return -26.0
-        return -24.0
+            return "ok", -26.0
+        return "ok", -24.0
 
-    monkeypatch.setattr(loudness, "measure_lufs", fake_measure)
+    monkeypatch.setattr(loudness, "_measure_with_status", fake_measure_status)
 
     # Empty timeline levels returns empty dict
     r_levels = client.get(f"/api/projects/{pid}/timeline/levels")
@@ -166,3 +177,28 @@ def test_cached_lufs_levels_route_and_normalized_render_plan(client: TestClient,
         assert tracks[(v_shot, "main")] == pytest.approx(-2.0)  # normalize=False
         assert tracks[(v_shot, "speech")] == pytest.approx(11.0)  # 1.0 + (-16 - -26) = +11 dB
         assert tracks[(a_shot, "main")] == pytest.approx(-4.0)  # 0.0 + (-16 - -12) = -4 dB
+
+    # Simple single-lane (non-custom-audio) timeline still applies video normalization in Piece.gain_db
+    with Session(engine) as s:
+        proj = projects.get(s, pid)
+        simple_doc = timeline_doc.empty()
+        simple_doc, _ = timeline_doc.add(
+            simple_doc, int(doc["shots"][0]["source_id"]), [("0", "2")], how="source", name="cam1", at="0"
+        )
+        simple_plan = timeline_render.plan(s, proj, simple_doc, timeline_render.PREVIEW)
+        assert simple_plan.custom_audio is False
+        assert simple_plan.items[0].gain_db == pytest.approx(8.0)
+
+    # Transient errors are NOT cached (next call retries)
+    err_file = tmp_path / "transient.mp4"
+    err_file.write_bytes(b"transient")
+    attempts = {"n": 0}
+
+    def fail_then_ok(*_a, **_k):
+        attempts["n"] += 1
+        return ("error", None) if attempts["n"] == 1 else ("ok", -19.0)
+
+    monkeypatch.setattr(loudness, "_measure_with_status", fail_then_ok)
+    assert loudness.cached_lufs(str(err_file)) is None
+    assert loudness.cached_lufs(str(err_file)) == -19.0
+    assert attempts["n"] == 2

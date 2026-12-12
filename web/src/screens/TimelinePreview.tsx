@@ -8,6 +8,7 @@ import {
   type Doc,
   type DocShot,
   normGainDb,
+  postSubtractLufs,
   seconds,
   shotDomain,
   shotLane,
@@ -102,6 +103,7 @@ export function TimelinePreview({
   gainOverrides,
   normalizeOverrides,
   trackLevels,
+  cleanLevels,
   targetLufs = TARGET_LUFS,
 }: {
   doc: Doc
@@ -117,6 +119,7 @@ export function TimelinePreview({
   gainOverrides?: Record<string, number>
   normalizeOverrides?: Record<string, boolean>
   trackLevels?: Record<string, number>
+  cleanLevels?: Record<string, number>
   targetLufs?: number
 }) {
   const [playing, setPlaying] = useState(false)
@@ -170,7 +173,8 @@ export function TimelinePreview({
         const localT = tr.srcStart + (t - tr.at) * rate
         const userGainDb = gainOverrides?.[tr.id] ?? tr.gainDb
         const isNorm = normalizeOverrides?.[tr.id] ?? tr.normalize
-        const effGainDb = userGainDb + (isNorm ? normGainDb(trackLevels?.[tr.id], targetLufs) : 0)
+        const postLufs = postSubtractLufs(trackLevels?.[tr.id], tr.splitSig ? cleanLevels?.[tr.id] : undefined, subAmt)
+        const effGainDb = userGainDb + (isNorm ? normGainDb(postLufs, targetLufs) : 0)
         const linear = dbToLinear(effGainDb)
         const rec = audioRefs.current.get(tr.id)
         if (tr.splitSig && projectId !== undefined) {
@@ -190,7 +194,7 @@ export function TimelinePreview({
         }
       }
     },
-    [doc, activeVideoLane, audioTracks, projectId, subAmt, gainOverrides, normalizeOverrides, trackLevels, targetLufs],
+    [doc, activeVideoLane, audioTracks, projectId, subAmt, gainOverrides, normalizeOverrides, trackLevels, cleanLevels, targetLufs],
   )
 
   useEffect(() => {
