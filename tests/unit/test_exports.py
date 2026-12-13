@@ -289,3 +289,78 @@ def test_export_pipeline_caching_invalidation_and_download(
     assert len(ran3) == 1
     assert ran3[0].state == "done", ran3[0].error
     assert smart_cut_calls == []
+
+
+def test_exports_edge_cases_and_error_paths(client: TestClient, engine: Engine, tmp_path):
+    from strata_python.contracts import Progress
+
+    from app.models import Export
+
+    pid, sid = _seed_source(engine, tmp_path)
+
+    # Chapter & scene resolution, default_project_for, and download_filename fallbacks.
+    with Session(engine) as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        proj = exports.default_project_for(s, src, None)
+        assert proj.id == pid
+        assert exports.default_project_for(s, src, pid).id == pid
+
+        ch_t = exports.resolve_target(s, src, "chapter", 0)
+        assert ch_t.kind == "chapter"
+        assert ch_t.start_frame == 0
+        assert ch_t.end_frame == 500
+        sc_t = exports.resolve_target(s, src, "scene", 1)
+        assert sc_t.kind == "scene"
+        assert sc_t.start_frame == 200
+
+        with pytest.raises(ValueError, match="item_index"):
+            exports.resolve_target(s, src, "source", 0)
+        with pytest.raises(ValueError, match="requires an item_index"):
+            exports.resolve_target(s, src, "shot", None)
+
+        # Row without file yet raises in path_of; missing file returns 404 on download route.
+        row = Export(project_id=pid, source_id=sid, kind="shot", item_index=99, key="00" * 32)
+        s.add(row)
+        s.commit()
+        with pytest.raises(ValueError, match="no file yet"):
+            exports.path_of(row)
+        assert exports.download_filename(s, row).endswith("-shot-100-export.mp4")
+
+        q = jobs.queue(engine)
+        # Pre-enqueue state is queued, not failed; missing job reports failed; failed job reports error.
+        assert exports._row_state(q, row)[0] == "queued"  # pyright: ignore[reportPrivateUsage]
+        row.job_id = 999999
+        assert exports._row_state(q, row)[0] == "failed"  # pyright: ignore[reportPrivateUsage]
+        jid = q.enqueue(exports.KIND, {"export_id": row.id})
+        j = q.claim([exports.KIND])
+        assert j is not None
+        q.report(j, Progress(done=50, total=100, text="Halfway"))
+        row.job_id = jid
+        st, _, prog, ptxt = exports._row_state(q, row)  # pyright: ignore[reportPrivateUsage]
+        assert (st, prog, ptxt) == ("running", 0.5, "Halfway")
+        q.finish(j, {})
+        assert exports._row_state(q, row)[0] == "failed"  # pyright: ignore[reportPrivateUsage]
+
+        row.file = "exports/missing/export.mp4"
+        s.commit()
+        missing_id = row.id
+
+        # Unhashed source returns empty listing and refuses export start.
+        src.sha256 = None
+        s.commit()
+        assert exports.list_for_source(s, q, proj, src).items == {}
+        with pytest.raises(ValueError, match="not hashed yet"):
+            exports.start(s, q, proj, src, "source")
+
+    assert client.get(f"/api/exports/{missing_id}/file").status_code == 404
+    assert client.get("/api/exports/99999/file").status_code == 404
+
+    # Default project fallback when source is not in any project (Library).
+    orphan_f = tmp_path / "orphan.mkv"
+    orphan_f.write_bytes(b"orphan" * 100)
+    with Session(engine) as s:
+        orphan, _ = sources.add(s, str(orphan_f), probe=answer(TAPE))
+        s.commit()
+        lib = exports.default_project_for(s, orphan, None)
+        assert lib.name == projects.LIBRARY

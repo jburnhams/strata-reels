@@ -334,7 +334,7 @@ describe('a tape', () => {
         within(within(shots).getAllByRole('listitem')[0])
           .getAllByRole('button')
           .map(b => b.textContent),
-      ).toEqual(['Play shot 1', 'Date shot 1', 'Delete shot 1'])
+      ).toEqual(['Play shot 1', 'Export shot 1', 'Date shot 1', 'Delete shot 1'])
       await user.click(within(shots).getByRole('button', { name: 'Play shot 2' }))
       await user.click(within(shots).getByRole('button', { name: 'Start a new scene at shot 2' }))
       expect(await within(shots).findByText('You started a scene here')).toBeInTheDocument()
