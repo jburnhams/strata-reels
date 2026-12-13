@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Button, NativeSelect, useAsyncAction } from 'strata-react'
+import { Button, Input, NativeSelect, useAsyncAction } from 'strata-react'
 import { api, keys, type ProjectDetail } from '../api'
 
 export const RESOLUTION_PRESETS = [
@@ -61,7 +61,7 @@ export function ProjectResolutionSelect({ project }: { project: ProjectDetail })
       </div>
       {(editingCustom || isSavedCustom) && (
         <div className="flex items-center gap-1.5">
-          <input
+          <Input
             type="number"
             aria-label="Custom vertical lines"
             value={customDraft}
@@ -70,7 +70,7 @@ export function ProjectResolutionSelect({ project }: { project: ProjectDetail })
             step={2}
             onChange={e => setCustomDraft(e.target.value)}
             placeholder="Lines"
-            className="h-8 w-20 rounded-control border border-border bg-background px-2 text-sm tabular-nums"
+            className="h-8 w-20 tabular-nums"
           />
           <Button
             size="sm"

@@ -69,7 +69,8 @@ def target_size(source: Source, output_height: int | None) -> tuple[int, int]:
     if output_height is None:
         return src_w, src_h
     target_h = max(2, int(output_height) // 2 * 2)
-    dar = Fraction(src_w, src_h) if src_h > 0 else Fraction(16, 9)
+    video = info.video
+    dar = render._display_aspect(video) if video is not None else Fraction(src_w, src_h)  # pyright: ignore[reportPrivateUsage]
     target_w = max(2, round(Fraction(target_h) * dar / 2) * 2)
     return target_w, target_h
 
@@ -132,16 +133,16 @@ def resolve_target(db: Session, source: Source, kind: ExportKind, item_index: in
 
     if item_index is None:
         raise ValueError(f"{kind} export requires an item_index")
-    planned = clips.resolve(db, source, kind, item_index)
+    local_sf, local_ef, start_s, end_s = clips.resolve_frame_span(db, source, kind, item_index)
     sf_base, _ = sources_mod.clip_frame_bounds(source)
-    sf = planned.start_frame if planned.start_frame is not None else round(planned.span.start * rate.fps)
-    ef = planned.end_frame if planned.end_frame is not None else round(planned.span.end * rate.fps)
+    sf = sf_base + (local_sf if local_sf is not None else round(start_s * rate.fps))
+    ef = sf_base + (local_ef if local_ef is not None else round(end_s * rate.fps))
     if ef <= sf:
         raise ValueError(f"{kind} {item_index} has no frames to export")
-    local_sf = max(0, sf - sf_base)
-    local_ef = max(local_sf + 1, ef - sf_base)
-    local_span = mediatime.Span(rate.time_of(local_sf), rate.time_of(local_ef))
-    stem = os.path.splitext(planned.filename)[0]
+    local_s = max(0, sf - sf_base)
+    local_e = max(local_s + 1, ef - sf_base)
+    local_span = mediatime.Span(rate.time_of(local_s), rate.time_of(local_e))
+    stem = _slug(os.path.splitext(source.name)[0])
     return TargetSpan(
         kind=kind,
         item_index=item_index,
@@ -150,7 +151,7 @@ def resolve_target(db: Session, source: Source, kind: ExportKind, item_index: in
         rate=rate,
         span=mediatime.Span(rate.time_of(sf), rate.time_of(ef)),
         local_span=local_span,
-        filename=f"{stem}-export.mp4",
+        filename=f"{stem}-{kind}-{item_index + 1}-export.mp4",
         full_unclipped=False,
     )
 
@@ -268,6 +269,8 @@ class SourceExportsOut(ApiModel):
 def _row_state(queue: Queue, row: Export) -> tuple[ExportState, str | None, float | None, str | None]:
     if row.finished is not None and row.file is not None and os.path.isfile(path_of(row)):
         return "done", None, 1.0, None
+    if row.job_id is None and row.finished is None:
+        return "queued", None, None, None
     job = None if row.job_id is None else queue.get(row.job_id)
     if job is None:
         return "failed", "export file is missing", None, None
@@ -286,16 +289,26 @@ def _row_state(queue: Queue, row: Export) -> tuple[ExportState, str | None, floa
     return "failed", job.error, prog, text
 
 
-def describe(queue: Queue, row: Export, filename: str, *, cached: bool = False) -> ExportOut:
+def describe(
+    queue: Queue,
+    row: Export,
+    filename: str,
+    *,
+    cached: bool = False,
+    kind: ExportKind | None = None,
+    item_index: int | None = None,
+    use_requested_target: bool = False,
+) -> ExportOut:
     state, error, prog, text = _row_state(queue, row)
-    kind = cast(ExportKind, row.kind)
+    eff_kind = kind if use_requested_target and kind is not None else cast(ExportKind, row.kind)
+    eff_idx = item_index if use_requested_target else row.item_index
     return ExportOut(
         id=row.id,
         project_id=row.project_id,
         source_id=row.source_id,
-        kind=kind,
-        item_index=row.item_index,
-        target=target_key(kind, row.item_index),
+        kind=eff_kind,
+        item_index=eff_idx,
+        target=target_key(eff_kind, eff_idx),
         job_id=row.job_id,
         state=state,
         error=error,
@@ -336,12 +349,23 @@ def start(
     item_index: int | None = None,
 ) -> ExportOut:
     """Return an instant cached export, attach to an in-progress one, or queue a new export job."""
+    from app import jobs
+
     snap = snapshot(db, project, source, kind, item_index)
     key = key_of(source, snap)
     found, is_done = _find_reusable(db, queue, key)
     if found is not None:
-        return describe(queue, found, snap.target.filename, cached=is_done)
+        return describe(
+            queue,
+            found,
+            snap.target.filename,
+            cached=is_done,
+            kind=kind,
+            item_index=item_index,
+            use_requested_target=True,
+        )
 
+    jobs.same_footage(source.path, source.fingerprint)
     row = Export(
         project_id=project.id,
         source_id=source.id,
@@ -359,6 +383,7 @@ def start(
         domain=f"export:{key[:12]}",
         resources=["disk"],
         dedupe=True,
+        timeout_s=3600.0,
     )
     row.job_id = job_id
     db.commit()
@@ -389,14 +414,14 @@ def list_for_source(db: Session, queue: Queue, project: Project, source: Source)
         for i in range(len(sh_rows[0].payload.get("shots", []))):
             targets.append(("shot", i))
 
-    by_key: dict[str, tuple[ExportKind, int | None, str]] = {}
+    by_key: dict[str, list[tuple[ExportKind, int | None, str]]] = {}
     for kind, idx in targets:
         try:
             snap = snapshot(db, project, source, kind, idx)
             k = key_of(source, snap)
         except (KeyError, ValueError):
             continue
-        by_key[k] = (kind, idx, snap.target.filename)
+        by_key.setdefault(k, []).append((kind, idx, snap.target.filename))
 
     if not by_key:
         return out
@@ -414,12 +439,15 @@ def list_for_source(db: Session, queue: Queue, project: Project, source: Source)
         if prev_state != "done" and cur_state == "done":
             best_by_key[row.key] = row
 
-    for k, (kind, idx, filename) in by_key.items():
+    for k, slots in by_key.items():
         row = best_by_key.get(k)
         if row is None:
             continue
         state, _, _, _ = _row_state(queue, row)
-        out.items[target_key(kind, idx)] = describe(queue, row, filename, cached=(state == "done"))
+        for kind, idx, filename in slots:
+            out.items[target_key(kind, idx)] = describe(
+                queue, row, filename, cached=(state == "done"), kind=kind, item_index=idx, use_requested_target=True
+            )
     return out
 
 
@@ -468,7 +496,8 @@ def run_job(db: Session, job: Job) -> dict[str, Any]:
 
     kind = cast(ExportKind, row.kind)
     snap = snapshot(db, project, source, kind, row.item_index)
-    rel = os.path.join("exports", row.key, "export.mp4")
+    actual_key = key_of(source, snap)
+    rel = os.path.join("exports", actual_key, "export.mp4")
     dest = os.path.join(settings.SETTINGS.home(), rel)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
 
@@ -598,9 +627,10 @@ def run_job(db: Session, job: Job) -> dict[str, Any]:
         with files.atomic_path(manifest_path) as tmp_m, open(tmp_m, "w", encoding="utf-8") as mf:
             json.dump(manifest, mf, indent=2, sort_keys=True)
 
-    # Re-fetch and stamp the Export row.
+    # Re-fetch and stamp the Export row under the exact key of the settings that actually rendered it.
     fresh = db.get(Export, export_id)
     if fresh is not None:
+        fresh.key = actual_key
         fresh.file = rel
         fresh.sha256 = final_sha
         fresh.bytes = final_bytes

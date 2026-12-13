@@ -1,5 +1,5 @@
 import { Check, Download, Sparkles } from 'lucide-react'
-import { Button, ButtonLink, Status, useAsyncAction } from 'strata-react'
+import { Button, ButtonLink, format, Status, useAsyncAction } from 'strata-react'
 import { api, type ExportItem, type ExportKind } from '../api'
 
 export interface ExportButtonProps {
@@ -9,12 +9,12 @@ export interface ExportButtonProps {
   itemIndex?: number
   label: string
   status?: ExportItem
-  onStarted: (item: ExportItem) => void
+  onStarted: (item: ExportItem) => void | Promise<void>
 }
 
 function progressLabel(item: ExportItem): string {
   if (item.state === 'queued') return 'Export queued…'
-  const pct = item.progress != null ? ` (${Math.round(item.progress * 100)}%)` : ''
+  const pct = item.progress != null ? ` (${format.share(item.progress)})` : ''
   return `${item.progress_text ?? 'Exporting'}${pct}`
 }
 
@@ -28,7 +28,7 @@ export function ExportButton({ sourceId, projectId, kind, itemIndex, label, stat
         project_id: projectId ?? null,
       },
     })
-    onStarted(res)
+    await onStarted(res)
   })
 
   if (status && (status.state === 'queued' || status.state === 'running')) {
@@ -38,7 +38,7 @@ export function ExportButton({ sourceId, projectId, kind, itemIndex, label, stat
   if (status && status.state === 'done' && status.url) {
     return (
       <ButtonLink size="sm" variant="outline" icon={Download} href={api.url(status.url)} download>
-        <Check aria-hidden className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+        <Check aria-hidden className="size-3.5 text-success" />
         {`Exported ${label}`}
       </ButtonLink>
     )
