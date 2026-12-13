@@ -543,3 +543,102 @@ def test_stems_jobs_and_http_api(client, tmp_path, monkeypatch):
     # URL encoding handles speaker names containing '#' and '?'
     assert "%23" in stems._stem_url(sid, "speaker:Mum #1?", "v1")  # pyright: ignore[reportPrivateUsage]
     assert "%3F" in stems._stem_url(sid, "speaker:Mum #1?", "v1")  # pyright: ignore[reportPrivateUsage]
+
+
+def _make_amp_pcm(path: str, amplitude: float, duration: float = 3.0, sr: int = stems.SPEECH_CHECK_RATE) -> str:
+    n = round(duration * sr)
+    buf = array.array("f", (amplitude * math.sin(2.0 * math.pi * 440.0 * i / sr) for i in range(n)))
+    with open(path, "wb") as f:
+        f.write(buf.tobytes())
+    return path
+
+
+def test_speech_retention_and_mossformer2_fallback(engine, tmp_path, monkeypatch):
+    _patch_audio_io(monkeypatch)
+    raw_file = tmp_path / "tape.mkv"
+    _make_amp_pcm(str(raw_file), 0.25, duration=3.0)
+    with Session(engine, expire_on_commit=False) as s:
+        src, _ = sources.add(s, str(raw_file), probe=answer(TAPE))
+        src.sha256 = "cd" * 32
+        s.commit()
+
+    out_dir = tmp_path / "service_out"
+    out_dir.mkdir()
+    good_speech = _make_amp_pcm(str(out_dir / "good_speech.flac"), 0.20, duration=3.0)
+    bad_speech = _make_amp_pcm(str(out_dir / "bad_speech.flac"), 0.005, duration=3.0)
+    silent_raw = _make_amp_pcm(str(out_dir / "silent_raw.flac"), 0.0, duration=3.0)
+    music_src = _make_amp_pcm(str(out_dir / "music.flac"), 0.25, duration=3.0)
+    sfx_src = _make_amp_pcm(str(out_dir / "sfx.flac"), 0.05, duration=3.0)
+    res_src = _make_amp_pcm(str(out_dir / "residual.flac"), 0.001, duration=3.0)
+
+    turns = [(0.2, 1.0, "S1"), (1.2, 2.0, "S2"), (2.1, 2.8, "S1")]
+
+    # Good speech retention (~-1.9 dB delta) does not trigger fallback
+    good_ret = stems.measure_speech_retention(str(raw_file), good_speech, turns)
+    assert good_ret is not None
+    assert good_ret.active_turns == 3
+    assert good_ret.dropped_turns == 0
+    assert not good_ret.should_fallback
+
+    # Dropped speech (~-34 dB delta) triggers fallback
+    bad_ret = stems.measure_speech_retention(str(raw_file), bad_speech, turns)
+    assert bad_ret is not None
+    assert bad_ret.active_turns == 3
+    assert bad_ret.dropped_turns == 3
+    assert bad_ret.should_fallback
+
+    # Silent raw turns are ignored
+    assert stems.measure_speech_retention(silent_raw, bad_speech, turns) is None
+
+    monkeypatch.setattr(sm, "role_settings", lambda role: None)
+    calls: list[str | None] = []
+
+    def fake_run_with_prov(role, params, app, priority="normal", model=None, timeout=None):
+        assert role == "separate-audio"
+        calls.append(model)
+        if model == stems.FALLBACK_SPEECH_MODEL:
+            return (
+                {
+                    "stems": {"speech": good_speech, "music": res_src, "sfx": sfx_src, "residual": res_src},
+                    "levels_db": {"mix": -15.0, "speech": -17.0, "music": -120.0, "sfx": -29.0, "residual": -120.0},
+                    "duration": 3.0,
+                    "sample_rate": 48000,
+                },
+                sm.Provenance(model=stems.FALLBACK_SPEECH_MODEL, options={}, settings_hash="mf1", job_id=2),
+            )
+        return (
+            {
+                "stems": {"speech": bad_speech, "music": music_src, "sfx": sfx_src, "residual": res_src},
+                "levels_db": {"mix": -15.0, "speech": -49.0, "music": -15.5, "sfx": -29.0, "residual": -60.0},
+                "duration": 3.0,
+                "sample_rate": 48000,
+            },
+            sm.Provenance(model="bandit-v2-multi", options={}, settings_hash="b1", job_id=1),
+        )
+
+    monkeypatch.setattr(sm, "run_with_provenance", fake_run_with_prov)
+
+    with Session(engine) as s:
+        orig, _ = stems.decompose(s, src)
+        assert orig.model == "bandit-v2-multi"
+
+        # ensure_speech_stems detects the drop and supersedes audio-stems with mossformer2-sep
+        upgraded = stems.ensure_speech_stems(s, src, orig, turns)
+        assert upgraded.model == stems.FALLBACK_SPEECH_MODEL
+        assert stems.current(s, src).id == upgraded.id
+        assert calls == [None, stems.FALLBACK_SPEECH_MODEL]
+
+        # Second call sees FALLBACK_SPEECH_MODEL already active and makes no extra model calls
+        again = stems.ensure_speech_stems(s, src, upgraded, turns)
+        assert again.id == upgraded.id
+        assert calls == [None, stems.FALLBACK_SPEECH_MODEL]
+
+        # Graceful degradation when fallback model is unavailable
+        orig2, _ = stems.decompose(s, src, model="bandit-v2-eng")
+        monkeypatch.setattr(
+            sm,
+            "run_with_provenance",
+            lambda *a, **kw: (_ for _ in ()).throw(sm.Unavailable("mossformer2 offline")),
+        )
+        kept = stems.ensure_speech_stems(s, src, orig2, turns)
+        assert kept.id == orig2.id
