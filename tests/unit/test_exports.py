@@ -158,8 +158,19 @@ def test_export_pipeline_caching_invalidation_and_download(
             mode="smart", start_frame=sf, end_frame=ef, rate=render.mediatime.Rate(render.Fraction(25, 1))
         )
 
-    def fake_enhance_video(path: str, app: str, model: str | None = None, **params: Any) -> dict[str, Any]:
-        enhance_calls.append({"path": path, "app": app, "model": model, **params})
+    def fake_models_run(
+        role: str,
+        params: dict[str, Any],
+        app: str,
+        *,
+        model: str | None = None,
+        timeout: float | None = None,
+        **_k: Any,
+    ) -> dict[str, Any]:
+        assert role == "video-enhance"
+        assert timeout is not None
+        assert timeout > 0
+        enhance_calls.append({"app": app, "model": model, **params})
         out_f = tmp_path / f"enh_{len(enhance_calls)}.mp4"
         out_f.write_bytes(f"enhanced-{model or 'default'}".encode())
         w, h = params["size"]
@@ -196,7 +207,7 @@ def test_export_pipeline_caching_invalidation_and_download(
         )
 
     monkeypatch.setattr(render, "smart_cut", fake_smart_cut)
-    monkeypatch.setattr(models_client, "enhance_video", fake_enhance_video)
+    monkeypatch.setattr(models_client, "run", fake_models_run)
     monkeypatch.setattr(render, "render", fake_render)
     monkeypatch.setattr(media, "probe", answer(TAPE))
     monkeypatch.setattr(exports.derive, "interlacing", lambda *_a, **_k: "tff")

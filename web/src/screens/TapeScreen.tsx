@@ -367,6 +367,7 @@ export function TapeScreen() {
               kind="source"
               label="video"
               status={exportItems.source}
+              statusError={exportsLoad.status === 'error' ? exportsLoad.message : undefined}
               onStarted={onExportStarted}
             />
           ) : undefined
