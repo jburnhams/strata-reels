@@ -121,9 +121,8 @@ def test_split_video_creates_second_source_updates_projects_and_reanalyses(
         assert s2 is not None
         planned = clips.resolve(s, s2, "shot", 0)
         assert planned.path == str(f)
-        assert planned.start_frame is not None
-        assert planned.start_frame >= 30012
-        assert planned.span.start >= Fraction(30012, 25)
+        assert planned.start_frame == 30012
+        assert planned.span.start == Fraction(30012, 25)
 
     # Recursive split of the second half at 500s (+12500 frames -> frame 42512 = 1700.48s) with custom name.
     resp2 = client.post(f"/api/sources/{second['id']}/split", json={"at": 500.0, "name": "New Years Eve.mkv"})

@@ -437,7 +437,7 @@ def delete_span(
             return f, round(float(rate.time_of(f)), 6)
         return None, round(base_start + rel_s, 6)
 
-    at_start = (start_frame == 0) if start_frame is not None else (start <= MIN_SPLIT_S)
+    at_start = start <= MIN_SPLIT_S
     at_end = (dur - clamped_end) <= MIN_SPLIT_S
     if at_start and at_end:
         raise ValueError(

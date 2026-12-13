@@ -142,3 +142,47 @@ def test_clip_routes_answer_404_when_source_or_span_is_missing(
     assert client.get(f"/api/sources/{sid}/chapters/99/clip").status_code == 404
     assert client.get(f"/api/sources/{sid}/scenes/99/clip").status_code == 404
     assert client.get(f"/api/sources/{sid}/shots/99/clip").status_code == 404
+
+
+def test_clipped_source_frame_offset_and_open_stream_uses_smart_cut(
+    engine: Engine, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+):
+    from strata_python import render
+
+    sid, _ = _added(engine, tmp_path, raw=H264_AAC, name="clipped.mp4")
+    with Session(engine) as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        src.clip_start = 4.0
+        src.clip_start_frame = 100
+        results.record(
+            s,
+            src,
+            "shots",
+            results.Provenance(role="test"),
+            inputs=["x"],
+            payload={
+                "rate": "25/1",
+                "shots": [{"start": "2/1", "end": "5/1", "start_frame": 50, "end_frame": 125, "black": False}],
+            },
+        )
+        s.commit()
+
+        planned = clips.resolve(s, src, "shot", 0)
+        assert planned.start_frame == 150
+        assert planned.end_frame == 225
+        assert planned.rate is not None
+
+        called: list[tuple[Any, ...]] = []
+
+        def fake_stream_smart_cut(path: Any, sf: int, ef: int, *, rate: Any = None, container: Any = None):
+            called.append((path, sf, ef, rate, container))
+            return render.StreamContainer("mp4", "mp4", "video/mp4"), iter([b"mp4-bytes"])
+
+        monkeypatch.setattr(render, "stream_smart_cut", fake_stream_smart_cut)
+        chunks = clips.open_stream(planned)
+        assert b"".join(chunks) == b"mp4-bytes"
+        assert len(called) == 1
+        assert called[0][1:3] == (150, 225)
+        assert called[0][3] == planned.rate
+        assert called[0][4] == planned.container
