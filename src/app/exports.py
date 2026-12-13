@@ -224,7 +224,10 @@ def _source_context(db: Session, project: Project, source: Source, max_end: Frac
             "strength": round(float(project.grain_strength), 4),
             "size": round(float(project.grain_size), 4),
         }
-    role_info = models_client.role_settings("video-enhance")
+    try:
+        role_info = models_client.role_settings("video-enhance")
+    except models_client.Unavailable:
+        role_info = None
     enhance_role = (
         {"model": role_info.model, "settings_hash": role_info.settings_hash} if role_info is not None else None
     )

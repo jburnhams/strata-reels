@@ -17,7 +17,8 @@ from app.models import Source
 
 
 @pytest.fixture
-def engine(db_env: str) -> Engine:
+def engine(db_env: str, monkeypatch: pytest.MonkeyPatch) -> Engine:
+    monkeypatch.setattr(models_client, "role_settings", lambda _role: None)
     return jobs._records()  # pyright: ignore[reportPrivateUsage]
 
 
@@ -353,6 +354,25 @@ def test_exports_edge_cases_and_error_paths(client: TestClient, engine: Engine, 
         assert exports.list_for_source(s, q, proj, src).items == {}
         with pytest.raises(ValueError, match="not hashed yet"):
             exports.start(s, q, proj, src, "source")
+
+    # Unavailable strata-models during role_settings lookup degrades gracefully
+    with Session(engine) as s:
+        src = s.get(Source, sid)
+        assert src is not None
+        src.sha256 = "ab" * 32
+        s.commit()
+        proj = exports.default_project_for(s, src, pid)
+        monkeypatch_u = pytest.MonkeyPatch()
+        monkeypatch_u.setattr(
+            models_client,
+            "role_settings",
+            lambda _role: (_ for _ in ()).throw(models_client.Unavailable("offline")),
+        )
+        try:
+            snap_offline = exports.snapshot(s, proj, src, "source", None)
+            assert snap_offline.enhance_role is None
+        finally:
+            monkeypatch_u.undo()
 
     assert client.get(f"/api/exports/{missing_id}/file").status_code == 404
     assert client.get("/api/exports/99999/file").status_code == 404
