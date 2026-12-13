@@ -67,7 +67,7 @@ export function ProjectScreen() {
               ) : tab === 'songs' ? (
                 <ProjectSongs project={project} />
               ) : tab === 'colour' ? (
-                <ColourStudio project={project} />
+                <ColourStudio key={project.id} project={project} />
               ) : (
                 <SourcesPanel project={project} />
               )

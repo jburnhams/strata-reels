@@ -306,7 +306,7 @@ export function TapeScreen() {
     queryFn: () => api.get('/api/workflows/tape/subjects/{subject}', { path: { subject: subjectOf(id) } }),
     finished: FINISHED,
     every: FOLLOW,
-    invalidates: [keys.scenes(id), keys.transcript(id), keys.peaks(id)],
+    invalidates: [keys.scenes(id), keys.transcript(id), keys.peaks(id), keys.sourceExports(id, pid)],
   })
   const load = useLoad({
     queryKey: keys.scenes(id),
@@ -328,9 +328,11 @@ export function TapeScreen() {
   })
   const exportItems: Record<string, ExportItem> = exportsLoad.status === 'ready' ? exportsLoad.data.items : {}
   const onExportStarted = useCallback(
-    (item: ExportItem) => {
+    async (item: ExportItem) => {
+      const qk = keys.sourceExports(id, pid)
+      await queryClient.cancelQueries({ queryKey: qk, exact: true })
       queryClient.setQueryData(
-        keys.sourceExports(id, pid),
+        qk,
         (
           prev:
             | { project_id: number; output_height: number | null; grain_method: string | null; items: Record<string, ExportItem> }
@@ -684,7 +686,7 @@ function Tape({
   run: Job<WorkflowRun>
   projectId?: number
   exportItems: Record<string, ExportItem>
-  onExportStarted: (item: ExportItem) => void
+  onExportStarted: (item: ExportItem) => void | Promise<void>
 }) {
   const { projectId } = useParams()
   const { source, scenes, analysis } = data
@@ -955,7 +957,7 @@ function SceneList({
   onSeek: (t: number, play?: boolean) => void
   corrections: Corrections
   exportItems: Record<string, ExportItem>
-  onExportStarted: (item: ExportItem) => void
+  onExportStarted: (item: ExportItem) => void | Promise<void>
 }) {
   const open = useExpanded({ param: 'scene' })
   const list = (label: string, of: Scene[], marking: boolean) => (
@@ -1088,7 +1090,7 @@ function ChapterItem({
   onSeek: (t: number, play?: boolean) => void
   corrections: Corrections
   exportStatus?: ExportItem
-  onExportStarted: (item: ExportItem) => void
+  onExportStarted: (item: ExportItem) => void | Promise<void>
   children: ReactNode
 }) {
   const name = chapterName(chapter)
@@ -1335,7 +1337,7 @@ const SceneItem = memo(function SceneItem({
   onDeleteScene: Corrections['deleteScene']
   onDeleteShot: Corrections['deleteShot']
   exportItems: Record<string, ExportItem>
-  onExportStarted: (item: ExportItem) => void
+  onExportStarted: (item: ExportItem) => void | Promise<void>
 }) {
   const [shotsOpen, setShotsOpen] = useState(false)
   const name = sceneName(scene)
@@ -1464,7 +1466,7 @@ function SceneShots({
   onCutDate: Corrections['cutDate']
   onDeleteShot: Corrections['deleteShot']
   exportItems: Record<string, ExportItem>
-  onExportStarted: (item: ExportItem) => void
+  onExportStarted: (item: ExportItem) => void | Promise<void>
 }) {
   return (
     <ol aria-label={`Shots of ${sceneName(scene).toLowerCase()}`} className="grid gap-3">
