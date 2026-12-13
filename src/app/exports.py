@@ -31,7 +31,7 @@ from strata_python.contracts import ApiModel
 from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
-from app import clips, colour, looks, projects, results, settings
+from app import chapters, clips, colour, looks, projects, results, scenes, settings, shots
 from app import sources as sources_mod
 from app.models import Export, Project, Source
 
@@ -39,6 +39,7 @@ KIND = "export"
 RECIPE = "export-v1"
 OUTPUT = render.Output(crf=18, preset="medium")
 MODEL_TIMEOUT_S = 1800.0
+JOB_TIMEOUT_S = MODEL_TIMEOUT_S * 2 + 1800.0
 _START_LOCK = threading.Lock()
 
 ExportKind = Literal["source", "chapter", "scene", "shot"]
@@ -172,6 +173,7 @@ class ExportSnapshot:
     source_look_key: dict[str, Any] | None
     pieces: list[tuple[Fraction, Fraction, grade.Grade | None]]
     grain: dict[str, Any] | None
+    enhance_role: dict[str, str | None] | None = None
 
 
 def _look_key(look_id: str | None, resolved: grade.Look | None) -> dict[str, Any] | None:
@@ -203,6 +205,7 @@ class _SourceContext:
     source_look_key: dict[str, Any] | None
     grain: dict[str, Any] | None
     all_pieces: list[tuple[Fraction, Fraction, grade.Grade | None]]
+    enhance_role: dict[str, str | None] | None
 
 
 def _source_context(db: Session, project: Project, source: Source, max_end: Fraction) -> _SourceContext:
@@ -221,6 +224,10 @@ def _source_context(db: Session, project: Project, source: Source, max_end: Frac
             "strength": round(float(project.grain_strength), 4),
             "size": round(float(project.grain_size), 4),
         }
+    role_info = models_client.role_settings("video-enhance")
+    enhance_role = (
+        {"model": role_info.model, "settings_hash": role_info.settings_hash} if role_info is not None else None
+    )
     return _SourceContext(
         width=width,
         height=height,
@@ -230,6 +237,7 @@ def _source_context(db: Session, project: Project, source: Source, max_end: Frac
         source_look_key=_look_key(src_look_id, src_look),
         grain=grain,
         all_pieces=all_pieces,
+        enhance_role=enhance_role,
     )
 
 
@@ -246,6 +254,7 @@ def snapshot(db: Session, project: Project, source: Source, kind: ExportKind, it
         source_look_key=ctx.source_look_key,
         pieces=_slice_pieces(ctx.all_pieces, target.local_span.start, target.local_span.end),
         grain=ctx.grain,
+        enhance_role=ctx.enhance_role,
     )
 
 
@@ -255,6 +264,8 @@ def key_of(source: Source, snap: ExportSnapshot) -> str:
         raise ValueError(f"{source.name} is not hashed yet: export after the hash step completes")
     body = {
         "recipe": RECIPE,
+        "render_recipe": render.RECIPE,
+        "enhance_role": snap.enhance_role,
         "source_sha256": source.sha256,
         "start_frame": snap.target.start_frame,
         "end_frame": snap.target.end_frame,
@@ -311,8 +322,6 @@ class SourceExportsOut(ApiModel):
 def _row_state(queue: Queue, row: Export) -> tuple[ExportState, str | None, float | None, str | None]:
     if row.finished is not None and row.file is not None and os.path.isfile(path_of(row)):
         return "done", None, 1.0, None
-    if row.job_id is None and row.finished is None:
-        return "queued", None, None, None
     job = None if row.job_id is None else queue.get(row.job_id)
     if job is None:
         return "failed", "export file is missing", None, None
@@ -382,6 +391,14 @@ def _find_reusable(db: Session, queue: Queue, key: str) -> tuple[Export | None, 
     return None, False
 
 
+def file_of(queue: Queue, row: Export) -> str:
+    """Absolute path of a completed export's file; raises KeyError unless the export is done and present on disk."""
+    state, _, _, _ = _row_state(queue, row)
+    if state != "done" or row.file is None:
+        raise KeyError(f"export {row.id} is not ready")
+    return path_of(row)
+
+
 def start(
     db: Session,
     queue: Queue,
@@ -426,7 +443,7 @@ def start(
             domain=f"export:{key[:12]}",
             resources=["disk"],
             dedupe=True,
-            timeout_s=3600.0,
+            timeout_s=JOB_TIMEOUT_S,
         )
         row.job_id = job_id
         db.commit()
@@ -444,17 +461,17 @@ def list_for_source(db: Session, queue: Queue, project: Project, source: Source)
         return out
 
     targets: list[tuple[ExportKind, int | None]] = [("source", None)]
-    ch_rows = results.current(db, source, "chapters")
-    if ch_rows and ch_rows[0].payload:
-        for i in range(len(ch_rows[0].payload.get("chapters", []))):
+    ch_row = chapters.current(db, source)
+    if ch_row is not None and ch_row.payload:
+        for i in range(len(ch_row.payload.get("chapters", []))):
             targets.append(("chapter", i))
-    sc_rows = results.current(db, source, "scenes")
-    if sc_rows and sc_rows[0].payload:
-        for i in range(len(sc_rows[0].payload.get("scenes", []))):
+    sc_row = scenes.current(db, source)
+    if sc_row is not None and sc_row.payload:
+        for i in range(len(sc_row.payload.get("scenes", []))):
             targets.append(("scene", i))
-    sh_rows = results.current(db, source, "shots")
-    if sh_rows and sh_rows[0].payload:
-        for i in range(len(sh_rows[0].payload.get("shots", []))):
+    sh_row = shots.current(db, source)
+    if sh_row is not None and sh_row.payload:
+        for i in range(len(sh_row.payload.get("shots", []))):
             targets.append(("shot", i))
 
     resolved: list[TargetSpan] = []
@@ -481,6 +498,7 @@ def list_for_source(db: Session, queue: Queue, project: Project, source: Source)
             source_look_key=ctx.source_look_key,
             pieces=_slice_pieces(ctx.all_pieces, t.local_span.start, t.local_span.end),
             grain=ctx.grain,
+            enhance_role=ctx.enhance_role,
         )
         k = key_of(source, snap)
         by_key.setdefault(k, []).append((t.kind, t.item_index, t.filename))
@@ -601,7 +619,7 @@ def run_job(db: Session, job: Job) -> dict[str, Any]:
                 "stills": [],
                 "quality": False,
             },
-            app="reels",
+            app=shots.APP,
             timeout=MODEL_TIMEOUT_S,
         )
         enhanced = models_client.EnhancedVideo.from_json(enh_raw)
@@ -656,7 +674,7 @@ def run_job(db: Session, job: Job) -> dict[str, Any]:
                     "stills": [],
                     "quality": False,
                 },
-                app="reels",
+                app=shots.APP,
                 model=grain_model,
                 timeout=MODEL_TIMEOUT_S,
             )
@@ -672,7 +690,8 @@ def run_job(db: Session, job: Job) -> dict[str, Any]:
         final_bytes = os.path.getsize(dest)
         manifest: dict[str, Any] = {
             "recipe": RECIPE,
-            "key": row.key,
+            "render_recipe": render.RECIPE,
+            "key": actual_key,
             "project_id": row.project_id,
             "source_id": row.source_id,
             "kind": row.kind,

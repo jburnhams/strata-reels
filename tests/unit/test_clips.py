@@ -147,12 +147,23 @@ def test_clip_routes_answer_404_when_source_or_span_is_missing(
 def test_clip_route_streams_download(
     client: TestClient, engine: Engine, tmp_path: Any, tape_models: Any, monkeypatch: pytest.MonkeyPatch
 ):
+    from strata_python import render
+
     sid, _ = _added(engine, tmp_path, raw=H264_AAC, name="streamed.mp4")
     _analysed(engine, sid)
-    monkeypatch.setattr(clips, "open_stream", lambda _c: iter([b"clip-data"]))
+    called: list[tuple[int, int]] = []
+
+    def fake_smart_cut(path: Any, sf: int, ef: int, *, rate: Any = None, container: Any = None):
+        called.append((sf, ef))
+        return container or render.StreamContainer("mp4", "mp4", "video/mp4"), iter([b"clip-data"])
+
+    monkeypatch.setattr(render, "stream_smart_cut", fake_smart_cut)
     r = client.get(f"/api/sources/{sid}/shots/0/clip")
     assert r.status_code == 200
     assert r.content == b"clip-data"
+    assert r.headers["content-type"] == "video/mp4"
+    assert "streamed-shot-1.mp4" in r.headers["content-disposition"]
+    assert len(called) == 1
 
 
 def test_clipped_source_frame_offset_and_open_stream_uses_smart_cut(

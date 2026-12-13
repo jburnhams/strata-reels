@@ -147,12 +147,13 @@ describe('Project resolution, film grain, and full-pipeline exports', () => {
 
     // Expand shots disclosure to verify failed shot retry button & error
     const shotsToggle = screen.getAllByRole('button', { name: /shots/i })[0]
-    if (shotsToggle) await user.click(shotsToggle)
+    expect(shotsToggle).toBeDefined()
+    await user.click(shotsToggle)
     expect(await screen.findByRole('button', { name: 'Retry export shot 1' })).toBeInTheDocument()
     expect(screen.getByText('strata-models unavailable')).toBeInTheDocument()
   })
 
-  it('handles running export without progress metadata, exports load errors, and start errors without a project route', async () => {
+  it('shows export load error and updates optimistically on start without a project route', async () => {
     server.use(http.get('/api/sources/5/exports', () => HttpResponse.json({ detail: 'Exports temporarily offline' }, { status: 400 })))
 
     const { user } = openApp('/sources/5')

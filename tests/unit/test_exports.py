@@ -168,6 +168,7 @@ def test_export_pipeline_caching_invalidation_and_download(
         **_k: Any,
     ) -> dict[str, Any]:
         assert role == "video-enhance"
+        assert app == "strata-reels"
         assert timeout is not None
         assert timeout > 0
         enhance_calls.append({"app": app, "model": model, **params})
@@ -328,8 +329,8 @@ def test_exports_edge_cases_and_error_paths(client: TestClient, engine: Engine, 
         assert exports.download_filename(s, row).endswith("-shot-100-export.mp4")
 
         q = jobs.queue(engine)
-        # Pre-enqueue state is queued, not failed; missing job reports failed; failed job reports error.
-        assert exports._row_state(q, row)[0] == "queued"  # pyright: ignore[reportPrivateUsage]
+        # Jobless unfinished row reads as failed (matching renders.py); missing job reports failed; running reports progress.
+        assert exports._row_state(q, row)[0] == "failed"  # pyright: ignore[reportPrivateUsage]
         row.job_id = 999999
         assert exports._row_state(q, row)[0] == "failed"  # pyright: ignore[reportPrivateUsage]
         jid = q.enqueue(exports.KIND, {"export_id": row.id})
@@ -366,19 +367,18 @@ def test_exports_edge_cases_and_error_paths(client: TestClient, engine: Engine, 
         assert lib.name == projects.LIBRARY
 
 
-def test_exports_remaining_branches(engine: Engine, tmp_path, monkeypatch: pytest.MonkeyPatch):
+def test_exports_remaining_branches(isolated_env: Any, engine: Engine, tmp_path, monkeypatch: pytest.MonkeyPatch):
     from fractions import Fraction
     from types import SimpleNamespace
 
-    from strata_python import mediatime
     from strata_python.contracts import Progress
 
-    from app import settings
+    from app import looks, settings
     from app.models import Export
 
     pid, sid = _seed_source(engine, tmp_path)
 
-    # _video_total_frames fallback when probe has no nb_frames
+    # Probe without nb_frames drives _video_total_frames fallback through resolve_target
     no_frames_tape = {
         "format": {"duration": "10.0", "size": "1000", "format_name": "matroska,webm"},
         "streams": [
@@ -392,15 +392,10 @@ def test_exports_remaining_branches(engine: Engine, tmp_path, monkeypatch: pytes
             }
         ],
     }
-    p_nf = media.Probe.from_json("nf.mkv", no_frames_tape)
-    assert exports._video_total_frames(p_nf, mediatime.Rate(Fraction(25, 1))) == 250  # pyright: ignore[reportPrivateUsage]
+    nf_f = tmp_path / "nf.mkv"
+    nf_f.write_bytes(b"nf" * 100)
 
-    # _look_key with a real Look and _slice_pieces skipping non-overlapping pieces
-    dummy_look = SimpleNamespace(strength=0.75, to_json=lambda: {"sha256": "aa" * 32})
-    lk = exports._look_key("kodak", dummy_look)  # type: ignore[arg-type]  # pyright: ignore[reportPrivateUsage]
-    assert lk is not None
-    assert lk["id"] == "kodak"
-    assert lk["strength"] == 0.75
+    # _slice_pieces skips non-overlapping pieces
     sliced = exports._slice_pieces(  # pyright: ignore[reportPrivateUsage]
         [(Fraction(0), Fraction(5), None), (Fraction(5), Fraction(10), None)],
         Fraction(5),
@@ -418,12 +413,26 @@ def test_exports_remaining_branches(engine: Engine, tmp_path, monkeypatch: pytes
         ],
     }
     with Session(engine) as s:
+        nf_src, _ = sources.add(s, str(nf_f), probe=answer(no_frames_tape))
+        nf_target = exports.resolve_target(s, nf_src, "source", None)
+        assert nf_target.end_frame == 250
+
+        # Real built-in look flows through snapshot -> _look_key -> key_of
+        src = s.get(Source, sid)
+        assert src is not None
+        proj = exports.default_project_for(s, src, pid)
+        first_look = looks.catalogue()[0]
+        projects.set_look(s, proj, first_look.id, 0.75)
+        snap_with_look = exports.snapshot(s, proj, src, "source", None)
+        assert snap_with_look.project_look_key is not None
+        assert snap_with_look.project_look_key["id"] == first_look.id
+        assert snap_with_look.project_look_key["strength"] == 0.75
+        projects.set_look(s, proj, None, 1.0)
+
         audio_src, _ = sources.add(s, str(audio_f), probe=answer(audio_probe))
         with pytest.raises(ValueError, match="not a video"):
             exports.resolve_target(s, audio_src, "source", None)
 
-        src = s.get(Source, sid)
-        assert src is not None
         monkeypatch.setattr(sources, "video_rate", lambda _s: None)
         with pytest.raises(ValueError, match="no video frame rate"):
             exports.resolve_target(s, src, "source", None)
@@ -472,14 +481,17 @@ def test_exports_remaining_branches(engine: Engine, tmp_path, monkeypatch: pytes
         row_done.file = rel
         s.commit()
         assert exports._row_state(q, row_done) == ("done", None, 1.0, None)  # pyright: ignore[reportPrivateUsage]
+        assert exports.file_of(q, row_done).endswith("export.mp4")
 
-        # _find_reusable skips cancelled/failed rows and returns (None, False)
+        # _find_reusable skips cancelled/failed rows and returns (None, False); file_of refuses unfinished rows
         jid_fail = q.enqueue(exports.KIND, {"export_id": 0})
         q.cancel(jid_fail)
         row_fail = Export(project_id=pid, source_id=sid, kind="source", item_index=None, key="22" * 32, job_id=jid_fail)
         s.add(row_fail)
         s.commit()
         assert exports._find_reusable(s, q, "22" * 32) == (None, False)  # pyright: ignore[reportPrivateUsage]
+        with pytest.raises(KeyError, match="not ready"):
+            exports.file_of(q, row_fail)
 
         # list_for_source prefers a completed export over a newer failed export with the same key
         snap = exports.snapshot(s, proj, src, "source", None)

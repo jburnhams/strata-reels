@@ -196,6 +196,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
     await queryClient.invalidateQueries({ queryKey: keys.project(project.id) })
     await queryClient.invalidateQueries({ queryKey: keys.projects })
     await queryClient.invalidateQueries({ queryKey: ['projects', project.id, 'colour-studio'] })
+    await queryClient.invalidateQueries({ queryKey: ['sources'] })
   })
 
   const apply = useAsyncAction(async (ids: number[]) => {
@@ -346,7 +347,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
           {grainMethod !== NONE && (
             <>
               <Field label="Grain strength">
-                <Slider value={grainStrength} onChange={setGrainStrength} min={0.5} max={20} step={0.5} places={1} />
+                <Slider value={grainStrength} onChange={setGrainStrength} min={0} max={25} step={0.5} places={1} />
               </Field>
               <Field label="Grain size">
                 <Slider value={grainSize} onChange={setGrainSize} min={0.25} max={4} step={0.25} places={2} />

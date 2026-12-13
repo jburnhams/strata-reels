@@ -1528,11 +1528,9 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         from app.models import Export
 
         row = s.get(Export, export_id)
-        if row is None or row.file is None:
+        if row is None:
             raise KeyError(f"there is no export {export_id}")
-        path = exports.path_of(row)
-        if not os.path.isfile(path):
-            raise KeyError(f"export {export_id} file is missing")
+        path = exports.file_of(jobs.queue(records.engine()), row)
         return FileResponse(
             path,
             media_type="video/mp4",

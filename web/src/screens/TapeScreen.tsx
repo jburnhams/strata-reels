@@ -296,6 +296,8 @@ export function chapterContents(chapters: Chapter[] | null): MediaContentsItem[]
 /** How often the page reads the tape again while its jobs run. */
 const FOLLOW = 5000
 
+const EMPTY_EXPORTS: Record<string, ExportItem> = {}
+
 export function TapeScreen() {
   const { id: idParam, projectId } = useParams()
   const id = Number(idParam)
@@ -326,7 +328,7 @@ export function TapeScreen() {
       return Object.values(items).some(e => e.state === 'queued' || e.state === 'running') ? 2000 : false
     },
   })
-  const exportItems: Record<string, ExportItem> = exportsLoad.status === 'ready' ? exportsLoad.data.items : {}
+  const exportItems: Record<string, ExportItem> = exportsLoad.status === 'ready' ? exportsLoad.data.items : EMPTY_EXPORTS
   const onExportStarted = useCallback(
     async (item: ExportItem) => {
       const qk = keys.sourceExports(id, pid)

@@ -295,12 +295,12 @@ class Export(Base):
     __table_args__ = (Index("ix_exports_target", "project_id", "source_id", "kind", "item_index"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
-    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id"), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
     kind: Mapped[str] = mapped_column(String(20))  # "source", "chapter", "scene", or "shot"
     item_index: Mapped[int | None] = mapped_column(Integer)  # None for "source", 0-based index otherwise
     key: Mapped[str] = mapped_column(String(64), index=True)
-    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"), default=None)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), default=None)
     file: Mapped[str | None] = mapped_column(String(200), default=None)  # relative to the app's home
     sha256: Mapped[str | None] = mapped_column(String(64), default=None)
     bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
