@@ -90,6 +90,8 @@ export const mock = {
   timelineRenders: {} as Record<number, TimelineRender[]>,
   /** Each tape's 1-5 moment ratings (`GET/POST/PATCH/DELETE /api/sources/:id/ratings`). */
   ratings: {} as Record<number, Array<{ id: number; at: number; rating: number }>>,
+  /** Logical groups of split sources (`POST/GET/PATCH/DELETE /api/source-groups`). */
+  sourceGroups: [] as Array<{ id: number; name: string }>,
 }
 
 type MockProject = {
@@ -139,6 +141,7 @@ export function resetMock() {
   mock.timelines = {}
   mock.timelineRenders = {}
   mock.ratings = {}
+  mock.sourceGroups = []
   nextRatingId = 1
 }
 
@@ -186,6 +189,7 @@ export function correctedScenes(marks = mock.marks, titles = mock.titles): Scene
   })
   return {
     ...tapeScenes,
+    source: mock.sources.find(s => s.id === tapeId) ?? tapeScenes.source,
     analysis: { ...tapeScenes.analysis, named: chapters.filter(c => c.name).length },
     // the person's word on the cuts: shown on each shot; the mock does not regroup, so it says the scenes are being grouped
     scenes: tapeScenes.scenes.map(s => ({
@@ -268,6 +272,12 @@ export const paths = {
   projectSource: '/api/projects/:id/sources/:source',
   source: '/api/sources/:id',
   sourceSplit: '/api/sources/:id/split',
+  deleteChapter: '/api/sources/:id/chapters/:chapter',
+  deleteScene: '/api/sources/:id/scenes/:scene',
+  deleteShot: '/api/sources/:id/shots/:shot',
+  sourceGroups: '/api/source-groups',
+  sourceGroup: '/api/source-groups/:id',
+  sourceGroupMember: '/api/source-groups/:id/members/:source',
   scenes: '/api/sources/:id/scenes',
   transcript: '/api/sources/:id/transcript',
   peaks: '/api/sources/:id/peaks',
@@ -334,19 +344,150 @@ const down = () => new HttpResponse(null, { status: 503, statusText: 'Service Un
 const projectOf = (id: unknown) => mock.projects.find(p => p.id === Number(id))
 const noProject = (id: unknown) => notFound(`there is no project ${String(id)}`)
 /** A project as `projects.detail` answers it: its sources in order, and the counts. */
-const projectOut = (p: MockProject) => ({
-  id: p.id,
-  name: p.name,
-  created: p.created,
-  sources: p.sourceIds.length,
-  reels: mock.reels.filter(r => r.project_id === p.id).length,
-  look: p.look ?? null,
-  look_strength: p.lookStrength ?? 1,
-  neutralise: p.neutralise ?? true,
-  aspect_ratio: p.aspect_ratio ?? null,
-  members: p.sourceIds.flatMap(id => sourceOf(id) ?? []),
-  source_looks: Object.entries(p.sourceLooks ?? {}).map(([id, v]) => ({ source_id: Number(id), look: v.look, look_strength: v.strength })),
+const mockGroupMembers = (gid: number): Source[] =>
+  mock.sources.filter(s => s.group_id === gid).sort((a, b) => (a.clip_start ?? -1) - (b.clip_start ?? -1) || a.id - b.id)
+
+const mockGroupDetail = (g: { id: number; name: string }) => ({
+  id: g.id,
+  name: g.name,
+  members: mockGroupMembers(g.id),
 })
+
+const cleanupMockGroup = (gid: number): boolean => {
+  const remaining = mock.sources.filter(s => s.group_id === gid)
+  if (remaining.length >= 2) return false
+  for (const s of remaining) s.group_id = null
+  const idx = mock.sourceGroups.findIndex(g => g.id === gid)
+  if (idx >= 0) mock.sourceGroups.splice(idx, 1)
+  return true
+}
+
+function nextMockPartName(s: Source): string {
+  const dot = s.name.lastIndexOf('.')
+  const stem = dot > 0 ? s.name.slice(0, dot) : s.name
+  const ext = dot > 0 ? s.name.slice(dot) : ''
+  const m = /^(?<base>.+?) \(Part (?<num>\d+)\)$/.exec(stem)
+  const base = m?.groups?.base ?? stem
+  const used = new Set(mock.sources.filter(x => x.path === s.path).map(x => x.name))
+  let n = m?.groups?.num ? Number(m.groups.num) + 1 : 2
+  while (used.has(`${base} (Part ${n})${ext}`)) n += 1
+  return `${base} (Part ${n})${ext}`
+}
+
+function mockDeleteSegment(rawId: unknown, level: 'chapter' | 'scene' | 'shot', index: number) {
+  const s = sourceOf(rawId)
+  if (!s) return notFound(`there is no source ${String(rawId)}`)
+  if (s.kind !== 'video' || s.duration == null) return refused(`${s.name} is not a video`)
+  const sc = s.id === tapeId ? correctedScenes() : waitingScenes(s.id)
+  let seg: { start: number; end: number } | undefined
+  if (level === 'chapter') seg = sc.chapters?.[index]
+  else if (level === 'scene') seg = sc.scenes[index]
+  else seg = sc.scenes.flatMap(x => x.cuts).find(c => c.shot === index)
+  if (!seg) return notFound(`${s.name} has no ${level} ${index + 1}`)
+
+  const dur = s.duration
+  const baseStart = s.clip_start ?? 0
+  const oldEnd = s.clip_end ?? baseStart + dur
+  const clampedEnd = Math.min(seg.end, dur)
+  const atStart = seg.start <= 0.1
+  const atEnd = dur - clampedEnd <= 0.1
+  if (atStart && atEnd) return refused(`cannot delete ${level} ${index + 1} from ${s.name}: it covers the entire video`)
+
+  const existingGroup = s.group_id != null ? mock.sourceGroups.find(g => g.id === s.group_id) : undefined
+  if (atStart) {
+    const nextStart = Math.round((baseStart + clampedEnd) * 1e6) / 1e6
+    s.clip_start = nextStart
+    s.duration = Math.round((oldEnd - nextStart) * 1e6) / 1e6
+    return HttpResponse.json({
+      action: 'trim_start',
+      source: s,
+      second: null,
+      group: existingGroup
+        ? { id: existingGroup.id, name: existingGroup.name, source_ids: mockGroupMembers(existingGroup.id).map(m => m.id) }
+        : null,
+    })
+  }
+  if (atEnd) {
+    const nextEnd = Math.round((baseStart + seg.start) * 1e6) / 1e6
+    s.clip_end = nextEnd
+    s.duration = Math.round((nextEnd - baseStart) * 1e6) / 1e6
+    return HttpResponse.json({
+      action: 'trim_end',
+      source: s,
+      second: null,
+      group: existingGroup
+        ? { id: existingGroup.id, name: existingGroup.name, source_ids: mockGroupMembers(existingGroup.id).map(m => m.id) }
+        : null,
+    })
+  }
+  let group = existingGroup
+  if (!group) {
+    const gid = Math.max(0, ...mock.sourceGroups.map(g => g.id)) + 1
+    group = { id: gid, name: s.name.replace(/ \(Part \d+\)(\.[^.]+)?$/, '$1') }
+    mock.sourceGroups.push(group)
+    s.group_id = group.id
+  }
+  const firstEnd = Math.round((baseStart + seg.start) * 1e6) / 1e6
+  const secondStart = Math.round((baseStart + clampedEnd) * 1e6) / 1e6
+  const defaultName = nextMockPartName(s)
+  const nextId = Math.max(...mock.sources.map(x => x.id)) + 1
+  const second: Source = {
+    ...s,
+    id: nextId,
+    name: defaultName,
+    duration: Math.round((oldEnd - secondStart) * 1e6) / 1e6,
+    clip_start: secondStart,
+    clip_end: s.clip_end ?? null,
+    group_id: group.id,
+  }
+  s.clip_end = firstEnd
+  s.duration = Math.round((firstEnd - baseStart) * 1e6) / 1e6
+  mock.sources.push(second)
+  for (const p of mock.projects) {
+    const idx = p.sourceIds.indexOf(s.id)
+    if (idx >= 0) p.sourceIds.splice(idx + 1, 0, second.id)
+  }
+  return HttpResponse.json({
+    action: 'split',
+    source: s,
+    second,
+    group: { id: group.id, name: group.name, source_ids: mockGroupMembers(group.id).map(m => m.id) },
+  })
+}
+
+const projectOut = (p: MockProject) => {
+  const members = p.sourceIds.flatMap(id => sourceOf(id) ?? [])
+  const byGroup = new Map<number, number[]>()
+  for (const m of members) {
+    if (m.group_id != null) {
+      const list = byGroup.get(m.group_id) ?? []
+      list.push(m.id)
+      byGroup.set(m.group_id, list)
+    }
+  }
+  const source_groups = [...byGroup.entries()].flatMap(([gid, source_ids]) => {
+    const g = mock.sourceGroups.find(x => x.id === gid)
+    return g ? [{ id: g.id, name: g.name, source_ids }] : []
+  })
+  return {
+    id: p.id,
+    name: p.name,
+    created: p.created,
+    sources: p.sourceIds.length,
+    reels: mock.reels.filter(r => r.project_id === p.id).length,
+    look: p.look ?? null,
+    look_strength: p.lookStrength ?? 1,
+    neutralise: p.neutralise ?? true,
+    aspect_ratio: p.aspect_ratio ?? null,
+    members,
+    source_looks: Object.entries(p.sourceLooks ?? {}).map(([id, v]) => ({
+      source_id: Number(id),
+      look: v.look,
+      look_strength: v.strength,
+    })),
+    source_groups,
+  }
+}
 const reelOf = (id: unknown) => mock.reels.find(r => r.id === Number(id))
 const noReel = (id: unknown) => notFound(`there is no reel ${String(id)}`)
 /** A version among the reel's current and open ones. */
@@ -1096,6 +1237,71 @@ export const handlers = [
       if (idx >= 0) p.sourceIds.splice(idx + 1, 0, second.id)
     }
     return HttpResponse.json({ first: s, second }, { status: 201 })
+  }),
+  http.delete(at(paths.deleteChapter), ({ params }) => mockDeleteSegment(params.id, 'chapter', Number(params.chapter))),
+  http.delete(at(paths.deleteScene), ({ params }) => mockDeleteSegment(params.id, 'scene', Number(params.scene))),
+  http.delete(at(paths.deleteShot), ({ params }) => mockDeleteSegment(params.id, 'shot', Number(params.shot))),
+  http.post(at(paths.sourceGroups), async ({ request }) => {
+    const body = (await request.json()) as { source_ids: number[]; name?: string | null }
+    const ids = [...new Set(body.source_ids)]
+    if (ids.length < 2) return refused('choose at least two sources to group')
+    const chosen: Source[] = []
+    for (const id of ids) {
+      const s = sourceOf(id)
+      if (!s) return notFound(`there is no source ${id}`)
+      if (s.kind !== 'video') return refused(`${s.name} is not a video: only videos can be grouped`)
+      chosen.push(s)
+    }
+    const existingGids = new Set(chosen.map(s => s.group_id).filter((g): g is number => g != null))
+    const cleaned = body.name?.trim() || null
+    let group = existingGids.size === 1 ? mock.sourceGroups.find(g => g.id === [...existingGids][0]) : undefined
+    if (group) {
+      if (cleaned) group.name = cleaned
+    } else {
+      const gid = Math.max(0, ...mock.sourceGroups.map(g => g.id)) + 1
+      group = { id: gid, name: cleaned ?? chosen[0].name.replace(/ \(Part \d+\)(\.[^.]+)?$/, '$1') }
+      mock.sourceGroups.push(group)
+    }
+    for (const s of chosen) s.group_id = group.id
+    for (const oldGid of existingGids) {
+      if (oldGid !== group.id) cleanupMockGroup(oldGid)
+    }
+    return HttpResponse.json(mockGroupDetail(group), { status: 201 })
+  }),
+  http.get(at(paths.sourceGroup), ({ params }) => {
+    const g = mock.sourceGroups.find(x => x.id === Number(params.id))
+    return g ? HttpResponse.json(mockGroupDetail(g)) : notFound(`there is no source group ${String(params.id)}`)
+  }),
+  http.patch(at(paths.sourceGroup), async ({ params, request }) => {
+    const g = mock.sourceGroups.find(x => x.id === Number(params.id))
+    if (!g) return notFound(`there is no source group ${String(params.id)}`)
+    const body = (await request.json()) as { name: string }
+    const cleaned = body.name.trim()
+    if (!cleaned) return refused("a group's name is 1 to 512 characters")
+    g.name = cleaned
+    return HttpResponse.json(mockGroupDetail(g))
+  }),
+  http.delete(at(paths.sourceGroup), ({ params }) => {
+    const gid = Number(params.id)
+    const idx = mock.sourceGroups.findIndex(x => x.id === gid)
+    if (idx < 0) return notFound(`there is no source group ${String(params.id)}`)
+    for (const s of mock.sources) {
+      if (s.group_id === gid) s.group_id = null
+    }
+    mock.sourceGroups.splice(idx, 1)
+    return new HttpResponse(null, { status: 204 })
+  }),
+  http.delete(at(paths.sourceGroupMember), ({ params }) => {
+    const gid = Number(params.id)
+    const sid = Number(params.source)
+    const g = mock.sourceGroups.find(x => x.id === gid)
+    if (!g) return notFound(`there is no source group ${String(params.id)}`)
+    const s = sourceOf(sid)
+    if (!s) return notFound(`there is no source ${String(params.source)}`)
+    if (s.group_id !== gid) return refused(`${s.name} is not in group ${g.name}`)
+    s.group_id = null
+    const dissolved = cleanupMockGroup(gid)
+    return HttpResponse.json({ group: dissolved ? null : mockGroupDetail(g) })
   }),
   // The tape (source 5) has every result; the others are still waiting for their scenes.
   http.get(at(paths.scenes), ({ params }) => {

@@ -12,7 +12,7 @@ import datetime
 import os
 import re
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from strata_python import files, media
 from strata_python.contracts import ApiModel
 
-from app.models import Project, ProjectSource, Source
+from app.models import Project, ProjectSource, Source, SourceGroup
 
 
 class SourceError(ValueError):
@@ -77,6 +77,7 @@ class Described(ApiModel):
     added: datetime.datetime
     clip_start: float | None = None
     clip_end: float | None = None
+    group_id: int | None = None
 
     @classmethod
     def of(cls, s: Source) -> "Described":
@@ -107,7 +108,36 @@ class Described(ApiModel):
             added=added,
             clip_start=s.clip_start,
             clip_end=s.clip_end,
+            group_id=s.group_id,
         )
+
+
+class SourceGroupOut(ApiModel):
+    """A logical group of split sources as shown on a project or after a middle-segment delete."""
+
+    id: int
+    name: str
+    source_ids: list[int]
+
+
+class SourceGroupDetail(ApiModel):
+    """A source group with its member source records in clip order."""
+
+    id: int
+    name: str
+    members: list[Described]
+
+
+DeleteAction = Literal["trim_start", "trim_end", "split"]
+
+
+class DeleteSegmentOut(ApiModel):
+    """Result of deleting a chapter, scene, or shot from a source video."""
+
+    action: DeleteAction
+    source: Described
+    second: Described | None = None
+    group: SourceGroupOut | None = None
 
 
 def is_clipped(s: Source) -> bool:
@@ -193,7 +223,21 @@ def all_by_fingerprint(db: Session, fingerprint: str) -> list[Source]:
 
 
 MIN_SPLIT_S = 0.1
+GROUP_NAME_CHARS = 512
 _PART_RE = re.compile(r"^(?P<base>.+?) \(Part (?P<num>\d+)\)$")
+
+
+def _base_group_name(name: str) -> str:
+    stem, ext = os.path.splitext(name)
+    m = _PART_RE.match(stem)
+    return f"{m.group('base')}{ext}" if m else name
+
+
+def _clean_group_name(name: str) -> str:
+    cleaned = " ".join(name.split())
+    if not cleaned or len(cleaned) > GROUP_NAME_CHARS:
+        raise ValueError(f"a group's name is 1 to {GROUP_NAME_CHARS} characters")
+    return cleaned
 
 
 def _next_part_name(db: Session, source: Source) -> str:
@@ -206,6 +250,35 @@ def _next_part_name(db: Session, source: Source) -> str:
     while f"{base} (Part {n}){ext}" in used:
         n += 1
     return f"{base} (Part {n}){ext}"
+
+
+def _insert_after_in_projects(db: Session, source: Source, second: Source) -> None:
+    """Insert `second` directly after `source` in every project `source` belongs to, preserving its look."""
+    pids = sorted(db.scalars(select(ProjectSource.project_id).where(ProjectSource.source_id == source.id)))
+    if pids:
+        list(db.scalars(select(Project).where(Project.id.in_(pids)).order_by(Project.id).with_for_update()))
+    memberships = list(
+        db.scalars(select(ProjectSource).where(ProjectSource.source_id == source.id).order_by(ProjectSource.project_id))
+    )
+    for m in memberships:
+        later = list(
+            db.scalars(
+                select(ProjectSource)
+                .where(ProjectSource.project_id == m.project_id, ProjectSource.position > m.position)
+                .order_by(ProjectSource.position.desc())
+            )
+        )
+        for row in later:
+            row.position += 1
+        db.add(
+            ProjectSource(
+                project_id=m.project_id,
+                source_id=second.id,
+                position=m.position + 1,
+                look=m.look,
+                look_strength=m.look_strength,
+            )
+        )
 
 
 def split(db: Session, source: Source, at: float, *, name: str | None = None) -> tuple[Source, Source]:
@@ -246,39 +319,212 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
         sha256=source.sha256,
         clip_start=split_file_t,
         clip_end=old_end,
+        group_id=source.group_id,
     )
     db.add(second)
     db.flush()
-
-    # Lock affected projects in stable order (same lock as projects.add_source) before shifting positions.
-    pids = sorted(db.scalars(select(ProjectSource.project_id).where(ProjectSource.source_id == source.id)))
-    if pids:
-        list(db.scalars(select(Project).where(Project.id.in_(pids)).order_by(Project.id).with_for_update()))
-    memberships = list(
-        db.scalars(select(ProjectSource).where(ProjectSource.source_id == source.id).order_by(ProjectSource.project_id))
-    )
-    for m in memberships:
-        later = list(
-            db.scalars(
-                select(ProjectSource)
-                .where(ProjectSource.project_id == m.project_id, ProjectSource.position > m.position)
-                .order_by(ProjectSource.position.desc())
-            )
-        )
-        for row in later:
-            row.position += 1
-        db.add(
-            ProjectSource(
-                project_id=m.project_id,
-                source_id=second.id,
-                position=m.position + 1,
-                look=m.look,
-                look_strength=m.look_strength,
-            )
-        )
-
+    _insert_after_in_projects(db, source, second)
     db.commit()
     return source, second
+
+
+def delete_span(
+    db: Session, source: Source, start: float, end: float, *, label: str = "segment"
+) -> tuple[DeleteAction, Source, Source | None, SourceGroup | None]:
+    """Remove `[start, end]` (seconds relative to `source`) from a video source.
+
+    At the start or end of the source, trims `clip_start` or `clip_end` in place. In the middle, splits `source` around
+    the gap into two clipped source records and ensures both belong to a `SourceGroup` so they can be managed as one
+    item."""
+    locked = db.scalars(select(Source).where(Source.id == source.id).with_for_update()).first()
+    if locked is None:
+        raise KeyError(f"there is no source {source.id}")
+    source = locked
+    if kind(source) != "video":
+        raise ValueError(f"{source.name} is not a video: only videos can have segments deleted")
+    dur = source.duration
+    if dur is None or dur <= MIN_SPLIT_S:
+        raise ValueError(f"{source.name} has no known duration")
+    if start < 0.0 or end <= start or start >= dur:
+        raise ValueError(f"{label} span [{start:.2f}s, {end:.2f}s] is out of range for {source.name}")
+    clamped_end = min(float(end), dur)
+
+    base_start, old_end = clip_bounds(source)
+    raw_dur = raw_duration(source)
+    effective_end = old_end if old_end is not None else (base_start + dur if raw_dur is None else raw_dur)
+
+    at_start = start <= MIN_SPLIT_S
+    at_end = (dur - clamped_end) <= MIN_SPLIT_S
+    if at_start and at_end:
+        raise ValueError(
+            f"cannot delete {label} from {source.name}: it covers the entire video; remove the source from the project instead"
+        )
+
+    existing_group = db.get(SourceGroup, source.group_id) if source.group_id is not None else None
+    if at_start:
+        new_start = round(base_start + clamped_end, 6)
+        source.clip_start = new_start
+        source.duration = round(effective_end - new_start, 6)
+        db.commit()
+        return "trim_start", source, None, existing_group
+
+    if at_end:
+        new_end = round(base_start + float(start), 6)
+        source.clip_end = new_end
+        source.duration = round(new_end - base_start, 6)
+        db.commit()
+        return "trim_end", source, None, existing_group
+
+    first_end = round(base_start + float(start), 6)
+    second_start = round(base_start + clamped_end, 6)
+    first_dur = round(first_end - base_start, 6)
+    second_dur = round(max(0.0, effective_end - second_start), 6)
+
+    group = existing_group
+    if group is None:
+        group = SourceGroup(name=_base_group_name(source.name))
+        db.add(group)
+        db.flush()
+        source.group_id = group.id
+
+    new_name = _next_part_name(db, source)
+    source.clip_end = first_end
+    source.duration = first_dur
+
+    second = Source(
+        fingerprint=source.fingerprint,
+        path=source.path,
+        name=new_name,
+        size=source.size,
+        duration=second_dur,
+        probe=source.probe,
+        sha256=source.sha256,
+        clip_start=second_start,
+        clip_end=old_end,
+        group_id=group.id,
+    )
+    db.add(second)
+    db.flush()
+    _insert_after_in_projects(db, source, second)
+    db.commit()
+    return "split", source, second, group
+
+
+def _lock_group(db: Session, group_id: int) -> SourceGroup:
+    group = db.scalars(select(SourceGroup).where(SourceGroup.id == group_id).with_for_update()).first()
+    if group is None:
+        raise KeyError(f"there is no source group {group_id}")
+    return group
+
+
+def _cleanup_small_group(db: Session, group_id: int) -> bool:
+    """Dissolve `group_id` if fewer than 2 sources remain in it. Returns True if dissolved."""
+    group = db.scalars(select(SourceGroup).where(SourceGroup.id == group_id).with_for_update()).first()
+    remaining = list(
+        db.scalars(select(Source).where(Source.group_id == group_id).order_by(Source.id).with_for_update())
+    )
+    if len(remaining) >= 2:
+        return False
+    for s in remaining:
+        s.group_id = None
+    if group is not None:
+        db.delete(group)
+    return True
+
+
+def get_group(db: Session, group_id: int) -> SourceGroup:
+    group = db.get(SourceGroup, group_id)
+    if group is None:
+        raise KeyError(f"there is no source group {group_id}")
+    return group
+
+
+def group_members(db: Session, group_id: int) -> list[Source]:
+    return list(
+        db.scalars(
+            select(Source)
+            .where(Source.group_id == group_id)
+            .order_by(Source.clip_start.asc().nulls_first(), Source.id.asc())
+        )
+    )
+
+
+def group_out(db: Session, group: SourceGroup) -> SourceGroupOut:
+    return SourceGroupOut(id=group.id, name=group.name, source_ids=[s.id for s in group_members(db, group.id)])
+
+
+def group_detail(db: Session, group: SourceGroup) -> SourceGroupDetail:
+    return SourceGroupDetail(
+        id=group.id, name=group.name, members=[Described.of(s) for s in group_members(db, group.id)]
+    )
+
+
+def group_sources(db: Session, source_ids: list[int], *, name: str | None = None) -> SourceGroup:
+    """Group two or more video sources into a single logical `SourceGroup`."""
+    ids = list(dict.fromkeys(source_ids))
+    if len(ids) < 2:
+        raise ValueError("choose at least two sources to group")
+    rows = list(db.scalars(select(Source).where(Source.id.in_(ids)).order_by(Source.id).with_for_update()))
+    by_id = {r.id: r for r in rows}
+    for sid in ids:
+        if sid not in by_id:
+            raise KeyError(f"there is no source {sid}")
+    chosen = [by_id[sid] for sid in ids]
+    for s in chosen:
+        if kind(s) != "video":
+            raise ValueError(f"{s.name} is not a video: only videos can be grouped")
+
+    cleaned = _clean_group_name(name) if name is not None else None
+    existing_gids = {s.group_id for s in chosen if s.group_id is not None}
+    group: SourceGroup | None = None
+    if len(existing_gids) == 1:
+        gid = next(iter(existing_gids))
+        group = db.scalars(select(SourceGroup).where(SourceGroup.id == gid).with_for_update()).first()
+        if group is not None and cleaned is not None:
+            group.name = cleaned
+    if group is None:
+        group = SourceGroup(name=cleaned or _base_group_name(chosen[0].name))
+        db.add(group)
+        db.flush()
+
+    for s in chosen:
+        s.group_id = group.id
+    db.flush()
+    for old_gid in sorted(existing_gids):
+        if old_gid != group.id:
+            _cleanup_small_group(db, old_gid)
+    db.commit()
+    return group
+
+
+def rename_group(db: Session, group_id: int, name: str) -> SourceGroup:
+    group = _lock_group(db, group_id)
+    group.name = _clean_group_name(name)
+    db.commit()
+    return group
+
+
+def ungroup(db: Session, group_id: int) -> None:
+    group = _lock_group(db, group_id)
+    for s in db.scalars(select(Source).where(Source.group_id == group_id).order_by(Source.id).with_for_update()):
+        s.group_id = None
+    db.delete(group)
+    db.commit()
+
+
+def remove_from_group(db: Session, group_id: int, source_id: int) -> SourceGroup | None:
+    """Remove `source_id` from `group_id`. Dissolves the group if fewer than two members remain."""
+    group = _lock_group(db, group_id)
+    source = db.scalars(select(Source).where(Source.id == source_id).with_for_update()).first()
+    if source is None:
+        raise KeyError(f"there is no source {source_id}")
+    if source.group_id != group_id:
+        raise ValueError(f"{source.name} is not in group {group.name}")
+    source.group_id = None
+    db.flush()
+    dissolved = _cleanup_small_group(db, group_id)
+    db.commit()
+    return None if dissolved else group
 
 
 def all_sources(db: Session) -> list[Source]:

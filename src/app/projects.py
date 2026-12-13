@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from app import looks, sources
-from app.models import Project, ProjectSource, Reel, Source
+from app.models import Project, ProjectSource, Reel, Source, SourceGroup
 
 LIBRARY = "Library"
 NAME_CHARS = 200
@@ -49,6 +49,9 @@ class ProjectDetail(ProjectOut):
 
     members: list[sources.Described]
     source_looks: list[SourceLookOut] = Field(description="the sources that have a look of their own in this project")
+    source_groups: list[sources.SourceGroupOut] = Field(
+        description="logical groups of split sources represented in this project, in project order",
+    )
 
 
 def _utc(t: datetime.datetime) -> datetime.datetime:
@@ -273,4 +276,22 @@ def detail(db: Session, project: Project) -> ProjectDetail:
         SourceLookOut(source_id=i, look=lk, look_strength=st)
         for i, (lk, st) in sorted(source_looks(db, project).items())
     ]
-    return ProjectDetail(**base, members=[sources.Described.of(s) for s in members(db, project)], source_looks=own)
+    rows = members(db, project)
+    by_group: dict[int, list[int]] = {}
+    for s in rows:
+        if s.group_id is not None:
+            by_group.setdefault(s.group_id, []).append(s.id)
+    by_group = {gid: sids for gid, sids in by_group.items() if len(sids) >= 2}
+    groups: list[sources.SourceGroupOut] = []
+    if by_group:
+        group_rows = {g.id: g for g in db.scalars(select(SourceGroup).where(SourceGroup.id.in_(list(by_group.keys()))))}
+        for gid, sids in by_group.items():
+            g = group_rows.get(gid)
+            if g is not None:
+                groups.append(sources.SourceGroupOut(id=g.id, name=g.name, source_ids=sids))
+    return ProjectDetail(
+        **base,
+        members=[sources.Described.of(s) for s in rows],
+        source_looks=own,
+        source_groups=groups,
+    )

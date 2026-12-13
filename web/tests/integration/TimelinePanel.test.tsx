@@ -283,6 +283,7 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        group_id: null,
       },
       {
         id: unknownAudioId,
@@ -295,6 +296,7 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        group_id: null,
       },
     )
     mock.projects[0]!.sourceIds.push(audioId, unknownAudioId)
@@ -345,6 +347,7 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        group_id: null,
       },
       {
         id: clipId,
@@ -357,6 +360,7 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        group_id: null,
       },
     )
     mock.projects[0]!.sourceIds = [audioId, clipId]
@@ -431,6 +435,7 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        group_id: null,
       },
       {
         id: cam2Id,
@@ -443,6 +448,7 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        group_id: null,
       },
     )
     mock.projects[0]!.sourceIds = [5, cam2Id, audioId]

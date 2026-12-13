@@ -13,6 +13,9 @@ import { createTypedApi } from 'strata-react'
 import type { paths, Schema } from './api.generated'
 
 export type Source = Schema<'Described'>
+export type SourceGroup = Schema<'SourceGroupOut'>
+export type SourceGroupDetail = Schema<'SourceGroupDetail'>
+export type DeleteSegment = Schema<'DeleteSegmentOut'>
 export type Rating = Schema<'RatingOut'>
 export type SplitSource = Schema<'SplitSourceOut'>
 export type Video = Schema<'Video'>
@@ -104,6 +107,7 @@ export const isProjectPeople = (key: readonly unknown[]): boolean => key[0] === 
 export const keys = {
   system: ['system'],
   sources: ['sources'],
+  sourceGroup: (id: number) => ['source-groups', id] as const,
   projects: ['projects'],
   project: (id: number) => ['projects', id] as const,
   projectPeople: (id: number) => ['projects', id, 'people'] as const,
