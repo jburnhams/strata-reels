@@ -485,9 +485,6 @@ def list_for_source(db: Session, queue: Queue, project: Project, source: Source)
         k = key_of(source, snap)
         by_key.setdefault(k, []).append((t.kind, t.item_index, t.filename))
 
-    if not by_key:
-        return out
-
     rows = list(db.scalars(select(Export).where(Export.key.in_(list(by_key.keys()))).order_by(Export.id.desc())))
     best_by_key: dict[str, Export] = {}
     for row in rows:

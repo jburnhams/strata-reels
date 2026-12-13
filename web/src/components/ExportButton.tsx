@@ -45,15 +45,14 @@ export function ExportButton({ sourceId, projectId, kind, itemIndex, label, stat
     )
   }
 
+  const error = start.error || status?.error || statusError
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
       <Button size="sm" variant="outline" disabled={start.phase === 'pending'} onClick={() => void start.run()}>
         <Sparkles aria-hidden />
         {start.phase === 'pending' ? `Starting export…` : status?.state === 'failed' ? `Retry export ${label}` : `Export ${label}`}
       </Button>
-      {(start.error || status?.error || statusError) && (
-        <Status tone="warning">{start.error ?? status?.error ?? statusError ?? 'Export failed'}</Status>
-      )}
+      {error && <Status tone="warning">{error}</Status>}
     </span>
   )
 }

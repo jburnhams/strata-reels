@@ -364,3 +364,153 @@ def test_exports_edge_cases_and_error_paths(client: TestClient, engine: Engine, 
         s.commit()
         lib = exports.default_project_for(s, orphan, None)
         assert lib.name == projects.LIBRARY
+
+
+def test_exports_remaining_branches(engine: Engine, tmp_path, monkeypatch: pytest.MonkeyPatch):
+    from fractions import Fraction
+    from types import SimpleNamespace
+
+    from strata_python import mediatime
+    from strata_python.contracts import Progress
+
+    from app import settings
+    from app.models import Export
+
+    pid, sid = _seed_source(engine, tmp_path)
+
+    # _video_total_frames fallback when probe has no nb_frames
+    no_frames_tape = {
+        "format": {"duration": "10.0", "size": "1000", "format_name": "matroska,webm"},
+        "streams": [
+            {
+                "index": 0,
+                "codec_type": "video",
+                "codec_name": "h264",
+                "width": 720,
+                "height": 576,
+                "r_frame_rate": "25/1",
+            }
+        ],
+    }
+    p_nf = media.Probe.from_json("nf.mkv", no_frames_tape)
+    assert exports._video_total_frames(p_nf, mediatime.Rate(Fraction(25, 1))) == 250  # pyright: ignore[reportPrivateUsage]
+
+    # _look_key with a real Look and _slice_pieces skipping non-overlapping pieces
+    dummy_look = SimpleNamespace(strength=0.75, to_json=lambda: {"sha256": "aa" * 32})
+    lk = exports._look_key("kodak", dummy_look)  # type: ignore[arg-type]  # pyright: ignore[reportPrivateUsage]
+    assert lk is not None
+    assert lk["id"] == "kodak"
+    assert lk["strength"] == 0.75
+    sliced = exports._slice_pieces(  # pyright: ignore[reportPrivateUsage]
+        [(Fraction(0), Fraction(5), None), (Fraction(5), Fraction(10), None)],
+        Fraction(5),
+        Fraction(10),
+    )
+    assert sliced == [(Fraction(5), Fraction(10), None)]
+
+    # Audio-only source and zero-fps video source error paths in resolve_target
+    audio_f = tmp_path / "song.wav"
+    audio_f.write_bytes(b"audio" * 50)
+    audio_probe = {
+        "format": {"duration": "5.0", "size": "250", "format_name": "wav"},
+        "streams": [
+            {"index": 0, "codec_type": "audio", "codec_name": "pcm_s16le", "channels": 2, "sample_rate": "48000"}
+        ],
+    }
+    with Session(engine) as s:
+        audio_src, _ = sources.add(s, str(audio_f), probe=answer(audio_probe))
+        with pytest.raises(ValueError, match="not a video"):
+            exports.resolve_target(s, audio_src, "source", None)
+
+        src = s.get(Source, sid)
+        assert src is not None
+        monkeypatch.setattr(sources, "video_rate", lambda _s: None)
+        with pytest.raises(ValueError, match="no video frame rate"):
+            exports.resolve_target(s, src, "source", None)
+        monkeypatch.undo()
+
+        # Empty source span (clip_start_frame >= total) and empty shot span
+        src.clip_start_frame = 600
+        with pytest.raises(ValueError, match="no frames to export"):
+            exports.resolve_target(s, src, "source", None)
+
+        # list_for_source when all targets fail resolve_target -> returns empty items
+        proj = exports.default_project_for(s, src, pid)
+        q = jobs.queue(engine)
+        monkeypatch.setattr(exports, "resolve_target", lambda *_a, **_k: (_ for _ in ()).throw(ValueError("bad")))
+        assert exports.list_for_source(s, q, proj, src).items == {}
+        monkeypatch.undo()
+        src.clip_start_frame = None
+
+        # Empty shot span raises ValueError
+        monkeypatch.setattr(exports.clips, "resolve_frame_span", lambda *_a, **_k: (10, 10, Fraction(0), Fraction(0)))
+        with pytest.raises(ValueError, match="no frames to export"):
+            exports.resolve_target(s, src, "shot", 0)
+        monkeypatch.undo()
+
+        # _row_state with zero-total progress and done-with-existing-file, plus _find_reusable skipping failed
+        row_done = Export(project_id=pid, source_id=sid, kind="source", item_index=None, key="11" * 32)
+        s.add(row_done)
+        s.commit()
+        jid1 = q.enqueue(exports.KIND, {"export_id": row_done.id})
+        j1 = q.claim([exports.KIND])
+        assert j1 is not None
+        q.report(j1, Progress(done=0, total=0, text="Preparing"))
+        row_done.job_id = jid1
+        st, _, prog, ptxt = exports._row_state(q, row_done)  # pyright: ignore[reportPrivateUsage]
+        assert (st, prog, ptxt) == ("running", None, "Preparing")
+        q.finish(j1, {})
+        rel = "exports/done_test/export.mp4"
+        full_p = tmp_path / "done_check.mp4"
+        full_p.write_bytes(b"ok")
+        dest_dir = settings.SETTINGS.home() + "/exports/done_test"
+        import os
+
+        os.makedirs(dest_dir, exist_ok=True)
+        with open(dest_dir + "/export.mp4", "wb") as f:
+            f.write(b"ok")
+        row_done.file = rel
+        s.commit()
+        assert exports._row_state(q, row_done) == ("done", None, 1.0, None)  # pyright: ignore[reportPrivateUsage]
+
+        # _find_reusable skips cancelled/failed rows and returns (None, False)
+        jid_fail = q.enqueue(exports.KIND, {"export_id": 0})
+        q.cancel(jid_fail)
+        row_fail = Export(project_id=pid, source_id=sid, kind="source", item_index=None, key="22" * 32, job_id=jid_fail)
+        s.add(row_fail)
+        s.commit()
+        assert exports._find_reusable(s, q, "22" * 32) == (None, False)  # pyright: ignore[reportPrivateUsage]
+
+        # list_for_source prefers a completed export over a newer failed export with the same key
+        snap = exports.snapshot(s, proj, src, "source", None)
+        k_src = exports.key_of(src, snap)
+        row_done.key = k_src
+        row_newer_fail = Export(
+            project_id=pid, source_id=sid, kind="source", item_index=None, key=k_src, job_id=jid_fail
+        )
+        s.add(row_newer_fail)
+        s.commit()
+        listed = exports.list_for_source(s, q, proj, src)
+        assert listed.items["source"].id == row_done.id
+        assert listed.items["source"].state == "done"
+
+        # list_for_source on a fresh source with no chapters/scenes/shots results
+        plain_f = tmp_path / "plain.mkv"
+        plain_f.write_bytes(b"plain" * 100)
+        plain_src, _ = sources.add(s, str(plain_f), probe=answer(TAPE))
+        plain_src.sha256 = "cd" * 32
+        s.commit()
+        assert exports.list_for_source(s, q, proj, plain_src).items == {}
+
+        # download_filename when source is deleted
+        ghost = Export(project_id=pid, source_id=999999, kind="source", item_index=None, key="33" * 32)
+        ghost.id = 777
+        assert exports.download_filename(s, ghost) == "export-777.mp4"
+
+        # run_job missing export row and missing project/source
+        with pytest.raises(KeyError, match="no export"):
+            exports.run_job(s, SimpleNamespace(options={"export_id": 999999}))  # type: ignore[arg-type]
+        orig_get = s.get
+        monkeypatch.setattr(s, "get", lambda cls, pk: ghost if cls is Export else orig_get(cls, pk))
+        with pytest.raises(KeyError, match="no longer exists"):
+            exports.run_job(s, SimpleNamespace(options={"export_id": 777}))  # type: ignore[arg-type]

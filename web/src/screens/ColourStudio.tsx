@@ -122,8 +122,8 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
   const [strength, setStrength] = useState(project.look_strength)
   const [fix, setFix] = useState(project.neutralise)
   const [grainMethod, setGrainMethod] = useState<string>(project.grain_method ?? NONE)
-  const [grainStrength, setGrainStrength] = useState(project.grain_strength ?? 4)
-  const [grainSize, setGrainSize] = useState(project.grain_size ?? 1)
+  const [grainStrength, setGrainStrength] = useState(project.grain_strength)
+  const [grainSize, setGrainSize] = useState(project.grain_size)
   const [ticked, setTicked] = useState<ReadonlySet<number> | null>(null) // null: every source, until the person ticks one
   const [refId, setRefId] = useState('')
   const [fitted, setFitted] = useState<FittedLook | null>(null)
@@ -172,7 +172,7 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
 
   const grainChanged =
     grainMethod !== (project.grain_method ?? NONE) ||
-    (grainMethod !== NONE && (grainStrength !== (project.grain_strength ?? 4) || grainSize !== (project.grain_size ?? 1)))
+    (grainMethod !== NONE && (grainStrength !== project.grain_strength || grainSize !== project.grain_size))
 
   const saveProjectGrain = useAsyncAction(async () => {
     await api.put('/api/projects/{project_id}/grain', {

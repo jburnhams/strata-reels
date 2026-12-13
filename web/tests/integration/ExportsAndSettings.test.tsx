@@ -45,6 +45,11 @@ describe('Project resolution, film grain, and full-pipeline exports', () => {
     expect(applyBtn).toBeEnabled()
     await user.click(applyBtn)
     await waitFor(() => expect(mock.projects[0]?.grain_method).toBe('shaped'))
+
+    // Turn grain back off (NONE -> null)
+    await user.selectOptions(grainSelect, '')
+    await user.click(screen.getByRole('button', { name: /Apply grain to project|Applied/ }))
+    await waitFor(() => expect(mock.projects[0]?.grain_method).toBeNull())
   })
 
   it('shows Export buttons at source, chapter, scene, and shot levels and renders queued, running, done, and failed states', async () => {
@@ -145,5 +150,61 @@ describe('Project resolution, film grain, and full-pipeline exports', () => {
     if (shotsToggle) await user.click(shotsToggle)
     expect(await screen.findByRole('button', { name: 'Retry export shot 1' })).toBeInTheDocument()
     expect(screen.getByText('strata-models unavailable')).toBeInTheDocument()
+  })
+
+  it('handles running export without progress metadata, exports load errors, and start errors without a project route', async () => {
+    server.use(http.get('/api/sources/5/exports', () => HttpResponse.json({ detail: 'Exports temporarily offline' }, { status: 400 })))
+
+    const { user } = openApp('/sources/5')
+    // Exports load failure is surfaced next to the Export video button
+    expect(await screen.findByText(/Exports temporarily offline/)).toBeInTheDocument()
+
+    // Clicking Export video while prev query cache is empty (undefined) still updates optimistically
+    const exportVideo = screen.getByRole('button', { name: 'Export video' })
+    await user.click(exportVideo)
+    expect(await screen.findByText('Export queued…')).toBeInTheDocument()
+  })
+
+  it('shows default Exporting label when progress and progress_text are null, and surfaces start errors', async () => {
+    server.use(
+      http.get('/api/sources/5/exports', () =>
+        HttpResponse.json({
+          project_id: 1,
+          output_height: null,
+          grain_method: null,
+          items: {
+            'scene:0': {
+              id: 20,
+              project_id: 1,
+              source_id: 5,
+              kind: 'scene',
+              item_index: 0,
+              target: 'scene:0',
+              job_id: 20,
+              state: 'running',
+              error: null,
+              progress: null,
+              progress_text: null,
+              cached: false,
+              url: null,
+              filename: 'scene-1-export.mp4',
+              width: null,
+              height: null,
+              bytes: null,
+              duration_seconds: null,
+              created: '2026-12-13T07:00:00Z',
+              finished: null,
+            },
+          },
+        }),
+      ),
+      http.post('/api/sources/5/exports', () => HttpResponse.json({ detail: 'Queue full' }, { status: 400 })),
+    )
+
+    const { user } = openApp('/sources/5')
+    expect(await screen.findByText('Exporting')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Export video' }))
+    expect(await screen.findByText(/Queue full/)).toBeInTheDocument()
   })
 })
