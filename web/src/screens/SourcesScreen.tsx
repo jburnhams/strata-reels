@@ -19,8 +19,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useMemo, useState } from 'react'
 import {
+  AlertDialog,
   AsyncButton,
   BulkBar,
+  Button,
   type Column,
   DataTable,
   EmptyState,
@@ -336,6 +338,53 @@ function GroupSelectionButton({ sourceIds, canGroup, onGrouped }: { sourceIds: n
   )
 }
 
+function RemoveSelectionButton({
+  projectId,
+  projectName,
+  sourceIds,
+  onRemoved,
+}: {
+  projectId: number
+  projectName: string
+  sourceIds: number[]
+  onRemoved: () => void
+}) {
+  const queryClient = useQueryClient()
+  const countLabel = format.count(sourceIds.length, 'source')
+  const removeSelected = async () => {
+    let removed = 0
+    try {
+      for (const sourceId of sourceIds) {
+        await api.delete('/api/projects/{project_id}/sources/{source_id}', {
+          path: { project_id: projectId, source_id: sourceId },
+        })
+        removed += 1
+      }
+      onRemoved()
+    } finally {
+      if (removed > 0) {
+        await queryClient.invalidateQueries({ queryKey: keys.project(projectId) })
+        await queryClient.invalidateQueries({ queryKey: keys.projects })
+        await queryClient.invalidateQueries({ queryKey: keys.sources })
+        await queryClient.invalidateQueries({ queryKey: keys.runs })
+      }
+    }
+  }
+  return (
+    <AlertDialog
+      title={`Remove ${countLabel} from ${projectName}?`}
+      description="This removes the selected footage from this project. Your media files on disk are not deleted."
+      confirm={`Remove ${countLabel}`}
+      onConfirm={removeSelected}
+      trigger={
+        <Button size="sm" variant="outline">
+          Remove from project
+        </Button>
+      }
+    />
+  )
+}
+
 export function SourcesPanel({ project }: { project: ProjectDetail }) {
   const runs = useRuns()
   const known = runs.status === 'ready' ? runs.data : null
@@ -343,16 +392,21 @@ export function SourcesPanel({ project }: { project: ProjectDetail }) {
   const columns = useMemo(() => columnsFor(known, project.id), [known, project.id])
   const expanded = useExpanded()
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
-  const { activeSelected, selectedIds } = useMemo(() => {
+  const { activeSelected, selectedIds, allSelectedVideo } = useMemo(() => {
     const active = new Set<string>()
     const ids: number[] = []
+    let allVideo = true
     for (const row of rows) {
       if (!selected.has(row.key)) continue
       active.add(row.key)
-      if (row.kind === 'group') ids.push(...row.members.map(m => m.id))
-      else ids.push(row.source.id)
+      if (row.kind === 'group') {
+        ids.push(...row.members.map(m => m.id))
+      } else {
+        ids.push(row.source.id)
+        if (row.source.kind !== 'video') allVideo = false
+      }
     }
-    return { activeSelected: active, selectedIds: ids }
+    return { activeSelected: active, selectedIds: ids, allSelectedVideo: allVideo }
   }, [rows, selected])
   const videoRowCount = rows.filter(r => r.kind === 'group' || r.source.kind === 'video').length
   const hasSelection = activeSelected.size > 0
@@ -371,7 +425,19 @@ export function SourcesPanel({ project }: { project: ProjectDetail }) {
         )}
         {hasSelection && (
           <BulkBar count={selectedIds.length} noun="source" onClear={() => setSelected(new Set())}>
-            <GroupSelectionButton sourceIds={selectedIds} canGroup={activeSelected.size >= 2} onGrouped={() => setSelected(new Set())} />
+            {videoRowCount >= 2 && (
+              <GroupSelectionButton
+                sourceIds={selectedIds}
+                canGroup={activeSelected.size >= 2 && allSelectedVideo}
+                onGrouped={() => setSelected(new Set())}
+              />
+            )}
+            <RemoveSelectionButton
+              projectId={project.id}
+              projectName={project.name}
+              sourceIds={selectedIds}
+              onRemoved={() => setSelected(new Set())}
+            />
           </BulkBar>
         )}
         {project.members.length === 0 ? (
@@ -387,16 +453,11 @@ export function SourcesPanel({ project }: { project: ProjectDetail }) {
             rows={rows}
             rowKey={r => r.key}
             sortParam="sort"
-            selection={
-              videoRowCount >= 2
-                ? {
-                    selected: activeSelected,
-                    onChange: setSelected,
-                    rowLabel: rowName,
-                    isSelectable: r => r.kind === 'group' || r.source.kind === 'video',
-                  }
-                : undefined
-            }
+            selection={{
+              selected: activeSelected,
+              onChange: setSelected,
+              rowLabel: rowName,
+            }}
             expansion={{
               ...expanded,
               rowLabel: r => `Parts of ${rowName(r)}`,

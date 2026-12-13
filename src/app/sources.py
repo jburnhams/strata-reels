@@ -276,8 +276,18 @@ def all_by_fingerprint(db: Session, fingerprint: str) -> list[Source]:
 
 
 MIN_SPLIT_S = 0.1
+MIN_PART_FRAMES = 2
 GROUP_NAME_CHARS = 512
 _PART_RE = re.compile(r"^(?P<base>.+?) \(Part (?P<num>\d+)\)$")
+
+
+def _total_end_frame(source: Source, rate: mediatime.Rate, effective_end: float, old_end_frame: int | None) -> int:
+    if old_end_frame is not None:
+        return old_end_frame
+    v = media.Probe.from_json(source.path, source.probe).video
+    if v is not None and v.frames is not None and v.frames > 0:
+        return int(v.frames)
+    return rate.frame_at(rate.snap(mediatime.rational(f"{effective_end:.6f}")))
 
 
 def _base_group_name(name: str) -> str:
@@ -361,12 +371,23 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
     if rate is not None:
         rel_frame = rate.frame_at(rate.snap(mediatime.rational(f"{float(at):.6f}")))
         split_frame: int | None = base_frame + rel_frame
+        total_end_frame = _total_end_frame(source, rate, effective_end, old_end_frame)
+        if split_frame - base_frame < MIN_PART_FRAMES or total_end_frame - split_frame < MIN_PART_FRAMES:
+            raise ValueError(
+                f"split point {at:.2f}s must leave at least {MIN_PART_FRAMES} frames on each side of {source.name}"
+            )
         split_file_t = round(float(rate.time_of(split_frame)), 6)
         base_exact = float(rate.time_of(base_frame))
+        second_dur = round(float(rate.time_of(total_end_frame - split_frame)), 6)
     else:
         split_frame = None
         split_file_t = round(base_start + float(at), 6)
         base_exact = base_start
+        if (split_file_t - base_exact) < MIN_SPLIT_S or (effective_end - split_file_t) < MIN_SPLIT_S:
+            raise ValueError(
+                f"split point {at:.2f}s must leave at least {MIN_SPLIT_S:.1f}s on each side of {source.name}"
+            )
+        second_dur = round(effective_end - split_file_t, 6)
 
     new_name = name.strip() if name and name.strip() else _next_part_name(db, source)
     source.clip_end = split_file_t
@@ -378,7 +399,7 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
         path=source.path,
         name=new_name,
         size=source.size,
-        duration=round(max(0.0, effective_end - split_file_t), 6),
+        duration=second_dur,
         probe=source.probe,
         sha256=source.sha256,
         clip_start=split_file_t,
@@ -437,36 +458,42 @@ def delete_span(
             return f, round(float(rate.time_of(f)), 6)
         return None, round(base_start + rel_s, 6)
 
-    at_start = start <= MIN_SPLIT_S
-    at_end = (dur - clamped_end) <= MIN_SPLIT_S
-    if at_start and at_end:
+    first_end_frame, first_end = _abs_frame(float(start), start_frame)
+    second_start_frame, second_start = _abs_frame(clamped_end, end_frame)
+    base_exact = float(rate.time_of(base_frame)) if rate is not None else base_start
+
+    if rate is not None and first_end_frame is not None and second_start_frame is not None:
+        total_end_frame = _total_end_frame(source, rate, effective_end, old_end_frame)
+        keep_before = (first_end_frame - base_frame) >= MIN_PART_FRAMES and start > MIN_SPLIT_S
+        keep_after = (total_end_frame - second_start_frame) >= MIN_PART_FRAMES and (dur - clamped_end) > MIN_SPLIT_S
+        after_dur = round(float(rate.time_of(max(0, total_end_frame - second_start_frame))), 6)
+    else:
+        keep_before = start > MIN_SPLIT_S and (first_end - base_exact) >= MIN_SPLIT_S
+        keep_after = (dur - clamped_end) > MIN_SPLIT_S and (effective_end - second_start) >= MIN_SPLIT_S
+        after_dur = round(max(0.0, effective_end - second_start), 6)
+
+    if not keep_before and not keep_after:
         raise ValueError(
             f"cannot delete {label} from {source.name}: it covers the entire video; remove the source from the project instead"
         )
 
     existing_group = db.get(SourceGroup, source.group_id) if source.group_id is not None else None
-    if at_start:
-        new_start_frame, new_start = _abs_frame(clamped_end, end_frame)
-        source.clip_start = new_start
-        source.clip_start_frame = new_start_frame
-        source.duration = round(effective_end - new_start, 6)
+    if not keep_before:
+        source.clip_start = second_start
+        source.clip_start_frame = second_start_frame
+        source.duration = after_dur
         db.commit()
         return "trim_start", source, None, existing_group
 
-    if at_end:
-        new_end_frame, new_end = _abs_frame(float(start), start_frame)
-        base_exact = float(rate.time_of(base_frame)) if rate is not None else base_start
-        source.clip_end = new_end
-        source.clip_end_frame = new_end_frame
-        source.duration = round(new_end - base_exact, 6)
+    if not keep_after:
+        source.clip_end = first_end
+        source.clip_end_frame = first_end_frame
+        source.duration = round(first_end - base_exact, 6)
         db.commit()
         return "trim_end", source, None, existing_group
 
-    first_end_frame, first_end = _abs_frame(float(start), start_frame)
-    second_start_frame, second_start = _abs_frame(clamped_end, end_frame)
-    base_exact = float(rate.time_of(base_frame)) if rate is not None else base_start
     first_dur = round(first_end - base_exact, 6)
-    second_dur = round(max(0.0, effective_end - second_start), 6)
+    second_dur = after_dur
 
     group = existing_group
     if group is None:
