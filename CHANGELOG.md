@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-13
+
+**Frame-exact clip downloads (smart-cut) and frame-based source clip bounds (branch `frame-exact-clips-and-smart-cut`).** Jonathan: make chapter, scene, and shot downloads frame-exact without quality loss on the body of the clip (smart-cut: stream-copy complete middle GOPs and re-encode only partial leading/trailing GOPs) and store exact source frame bounds on split/trimmed sources.
+- `src/app/models.py`, `src/app/migrations/20261213_75e1d4dc2e8f_source_clip_frames.py` **new**, `src/app/sources.py`: added nullable `Source.clip_start_frame` and `Source.clip_end_frame`, `video_rate`, `clip_frame_bounds`, and `clip_exact_bounds`; snapped `sources.split` and `sources.delete_span` to exact source frames; exposed `clip_start_frame` and `clip_end_frame` on `Described`; regenerated `web/openapi.json` and `web/src/api.generated.ts`.
+- `src/app/clips.py`, `src/app/server/app.py`, `src/app/derived.py`, `src/app/renders.py`, `src/app/timeline_render.py`, `src/app/stills.py`, `pyproject.toml`: resolved chapter/scene/shot downloads and deletes by exact integer `start_frame`/`end_frame` offset by `clip_frame_bounds`, switched `clips.open_stream` onto `strata_python.render.stream_smart_cut` (`strata-python>=0.7.20`), cut derived split clips with exact `-frames:v` counts, and switched render/still clip offsets to exact `Fraction` bounds (`clip_exact_bounds`).
+- `tests/unit/test_split_source.py`, `tests/unit/test_delete_segment_and_groups.py`, `web/src/mocks/fixtures.ts`, `web/tests/integration/TimelinePanel.test.tsx`: updated unit/web fixtures and asserted exact frame-snapped split/delete bounds.
+
 ## 2026-12-12
 
 **Delete chapters, scenes, and shots from a source video, and logically group split sources (branch `delete-segments-source-groups`).** Jonathan: add a delete button per chapter, scene, and shot under a source video (trimming `clip_start`/`clip_end` at the start or end, or splitting around a middle gap into two clipped sources) and add logical grouping so split source items can be grouped and viewed as a single expandable source item.

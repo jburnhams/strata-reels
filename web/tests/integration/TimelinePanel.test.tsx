@@ -283,6 +283,8 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
         group_id: null,
       },
       {
@@ -296,6 +298,8 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
         group_id: null,
       },
     )
@@ -347,6 +351,8 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
         group_id: null,
       },
       {
@@ -360,6 +366,8 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
         group_id: null,
       },
     )
@@ -435,6 +443,8 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
         group_id: null,
       },
       {
@@ -448,6 +458,8 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
         group_id: null,
       },
     )

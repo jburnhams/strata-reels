@@ -1238,6 +1238,17 @@
       ],
       "title": "Clip End"
      },
+     "clip_end_frame": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Clip End Frame"
+     },
      "clip_start": {
       "anyOf": [
        {
@@ -1248,6 +1259,17 @@
        }
       ],
       "title": "Clip Start"
+     },
+     "clip_start_frame": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Clip Start Frame"
      },
      "duration": {
       "anyOf": [
@@ -1313,6 +1335,8 @@
      "added",
      "clip_start",
      "clip_end",
+     "clip_start_frame",
+     "clip_end_frame",
      "group_id"
     ],
     "title": "Described",

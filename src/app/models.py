@@ -83,10 +83,12 @@ class Source(Base):
     # a tape of several GB takes a while, so it is filled in by the `hash` stage of the tape's pipeline after the source is added (`jobs`), and is
     # None until then: nothing that needs it may run before it.
     sha256: Mapped[str | None] = mapped_column(String(64), default=None, index=True)
-    # Optional sub-clip bounds (seconds from the start of the underlying file) when a video file has been split into
-    # multiple source records. None means the start / end of the underlying file.
+    # Optional sub-clip bounds (seconds and exact zero-based frame numbers from the start of the underlying file) when
+    # a video file has been split or trimmed into clipped source records. None means the start / end of the file.
     clip_start: Mapped[float | None] = mapped_column(Float, default=None)
     clip_end: Mapped[float | None] = mapped_column(Float, default=None)
+    clip_start_frame: Mapped[int | None] = mapped_column(Integer, default=None)
+    clip_end_frame: Mapped[int | None] = mapped_column(Integer, default=None)
     # Optional logical group connecting split parts of a source video so they can be viewed and managed as one item.
     group_id: Mapped[int | None] = mapped_column(
         ForeignKey("source_groups.id", ondelete="SET NULL"), default=None, index=True

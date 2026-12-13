@@ -2568,8 +2568,12 @@ export interface components {
             added: string;
             /** Clip End */
             clip_end: number | null;
+            /** Clip End Frame */
+            clip_end_frame: number | null;
             /** Clip Start */
             clip_start: number | null;
+            /** Clip Start Frame */
+            clip_start_frame: number | null;
             /** Duration */
             duration: number | null;
             /** Group Id */

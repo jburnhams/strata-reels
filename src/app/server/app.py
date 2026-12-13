@@ -896,9 +896,15 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         source = s.scalars(select(sources.Source).where(sources.Source.id == source_id).with_for_update()).first()
         if source is None:
             raise KeyError(f"there is no source {source_id}")
-        start, end = clips.resolve_span(s, source, level, index)
+        start_frame, end_frame, start, end = clips.resolve_frame_span(s, source, level, index)
         action, first, second, group = sources.delete_span(
-            s, source, float(start), float(end), label=f"{level} {index + 1}"
+            s,
+            source,
+            float(start),
+            float(end),
+            start_frame=start_frame,
+            end_frame=end_frame,
+            label=f"{level} {index + 1}",
         )
         q = jobs.queue(records.engine())
         jobs.ingest_later(q, first)

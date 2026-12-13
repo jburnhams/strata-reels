@@ -51,6 +51,7 @@ from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
 from app import colour, derived, looks, projects, renders, results, settings, timeline_doc, timelines, visionmixer
+from app import sources as sources_mod
 from app.models import Project, Source, TimelineRender, TimelineRevision
 
 KIND = "timeline-render"
@@ -210,7 +211,7 @@ def _plan_mix_audio(
         source = db.get(Source, int(s["source_id"]))
         if source is None:
             raise KeyError(f"source {s['source_id']} is gone")
-        clip_off = mediatime.rational(f"{source.clip_start:.6f}") if source.clip_start else Fraction(0)
+        clip_off, _ = sources_mod.clip_exact_bounds(source)
         tl_at = ca - origin
         s_speed = float(s.get("speed") or 1.0)
         has_audio = media.Probe.from_json(source.path, source.probe).audio is not None
@@ -1004,7 +1005,7 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
             jobs.same_footage(s.path, s.fingerprint)
             sources[it.source_id] = s
         src = sources[it.source_id]
-        clip_off = mediatime.rational(f"{src.clip_start:.6f}") if src.clip_start else Fraction(0)
+        clip_off, _ = sources_mod.clip_exact_bounds(src)
         audio = tuple(render.AudioStem(path, gain_db=g, mute=m) for _, path, g, m in it.stems)
         for name, path, _, _ in it.stems:
             stem_labels[path] = f"stem:{src.id}:{name}"

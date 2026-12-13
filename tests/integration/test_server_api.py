@@ -206,10 +206,10 @@ def test_clip_downloads_stream_stream_copy_over_http(server: str, tmp_path):
             },
         )
 
-    for path, expect_name in [
-        (f"/api/sources/{sid}/chapters/0/clip", "holiday-chapter-1.mp4"),
-        (f"/api/sources/{sid}/scenes/0/clip", "holiday-scene-1.mp4"),
-        (f"/api/sources/{sid}/shots/1/clip", "holiday-shot-2.mp4"),
+    for path, expect_name, expect_frames in [
+        (f"/api/sources/{sid}/chapters/0/clip", "holiday-chapter-1.mp4", 125),
+        (f"/api/sources/{sid}/scenes/0/clip", "holiday-scene-1.mp4", 125),
+        (f"/api/sources/{sid}/shots/1/clip", "holiday-shot-2.mp4", 75),
     ]:
         with urllib.request.urlopen(server + path, timeout=15) as r:  # noqa: S310 - loopback
             assert r.status == 200
@@ -226,6 +226,8 @@ def test_clip_downloads_stream_stream_copy_over_http(server: str, tmp_path):
         )
         codecs = {st["codec_type"]: st["codec_name"] for st in probed["streams"]}
         assert codecs == {"video": "h264", "audio": "aac"}
+        video_st = next(st for st in probed["streams"] if st["codec_type"] == "video")
+        assert int(video_st["nb_frames"]) == expect_frames
         dur = float(probed["format"]["duration"])
         assert dur >= 2.8  # shot 2 is 3s; chapter/scene are 5s
 

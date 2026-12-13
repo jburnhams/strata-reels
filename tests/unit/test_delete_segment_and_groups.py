@@ -54,10 +54,20 @@ def _seed_segments(s: Session, source: Source, *, total: float = 100.0) -> None:
     """Seed three shots, three scenes, and three chapters spanning `[0, total]`."""
     source.duration = total
     source.sha256 = source.sha256 or ("aa" * 32)
-    spans = [("0", "25"), ("25", "70"), ("70", str(int(total)))]
-    shots_payload = {"shots": [{"start": a, "end": b} for a, b in spans]}
-    scenes_payload = {"scenes": [{"start": a, "end": b, "shots": [i]} for i, (a, b) in enumerate(spans)]}
-    chapters_payload = {"chapters": [{"start": a, "end": b, "scenes": [i]} for i, (a, b) in enumerate(spans)]}
+    spans = [("0", "25", 0, 625), ("25", "70", 625, 1750), ("70", str(int(total)), 1750, int(total * 25))]
+    shots_payload = {"shots": [{"start": a, "end": b, "start_frame": fa, "end_frame": fb} for a, b, fa, fb in spans]}
+    scenes_payload = {
+        "scenes": [
+            {"start": a, "end": b, "start_frame": fa, "end_frame": fb, "shots": [i]}
+            for i, (a, b, fa, fb) in enumerate(spans)
+        ]
+    }
+    chapters_payload = {
+        "chapters": [
+            {"start": a, "end": b, "start_frame": fa, "end_frame": fb, "scenes": [i]}
+            for i, (a, b, fa, fb) in enumerate(spans)
+        ]
+    }
     results.record(
         s,
         source=source,
@@ -104,7 +114,9 @@ def test_delete_start_and_end_segments_trim_bounds(client: TestClient, engine: E
     assert d1["second"] is None
     assert d1["group"] is None
     assert d1["source"]["clip_start"] == 25.0
+    assert d1["source"]["clip_start_frame"] == 625
     assert d1["source"]["clip_end"] is None
+    assert d1["source"]["clip_end_frame"] is None
     assert d1["source"]["duration"] == 75.0
 
     # Re-seed relative to the trimmed 75s video and delete the last shot [50, 75] -> trims clip_end to 75.0 (25 + 50).
@@ -128,7 +140,9 @@ def test_delete_start_and_end_segments_trim_bounds(client: TestClient, engine: E
     assert d2["action"] == "trim_end"
     assert d2["second"] is None
     assert d2["source"]["clip_start"] == 25.0
+    assert d2["source"]["clip_start_frame"] == 625
     assert d2["source"]["clip_end"] == 75.0
+    assert d2["source"]["clip_end_frame"] == 1875
     assert d2["source"]["duration"] == 50.0
 
 
@@ -159,9 +173,12 @@ def test_delete_middle_segment_splits_and_groups(
     assert out["action"] == "split"
     assert out["source"]["clip_start"] is None
     assert out["source"]["clip_end"] == 25.0
+    assert out["source"]["clip_end_frame"] == 625
     assert out["source"]["duration"] == 25.0
     assert out["second"]["clip_start"] == 70.0
+    assert out["second"]["clip_start_frame"] == 1750
     assert out["second"]["clip_end"] is None
+    assert out["second"]["clip_end_frame"] is None
     assert out["second"]["duration"] == 30.0
     assert out["second"]["name"] == "christmas-1996 (Part 2).mkv"
 
