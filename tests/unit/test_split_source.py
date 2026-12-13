@@ -315,3 +315,89 @@ def test_split_and_delete_span_enforce_two_frame_minimum(engine: Engine, tmp_pat
         assert head3.clip_end_frame == 2
         assert tail3 is not None
         assert tail3.clip_start_frame == 30
+
+
+def test_sources_frame_rate_and_clip_bounds_edge_cases(engine: Engine, tmp_path):
+    from fractions import Fraction
+
+    zero_fps = {
+        "format": {"duration": "20.0", "size": "1000", "format_name": "matroska,webm"},
+        "streams": [
+            {
+                "index": 0,
+                "codec_type": "video",
+                "codec_name": "h264",
+                "width": 720,
+                "height": 576,
+                "r_frame_rate": "0/0",
+                "avg_frame_rate": "0/0",
+            }
+        ],
+    }
+    with Session(engine) as s:
+        a_f = tmp_path / "audio.wav"
+        a_f.write_bytes(b"a" * 500)
+        a_src, _ = sources.add(s, str(a_f), probe=answer(AUDIO))
+        assert sources.video_rate(a_src) is None
+
+        z_f = tmp_path / "zero.mkv"
+        z_f.write_bytes(b"z" * 500)
+        z_src, _ = sources.add(s, str(z_f), probe=answer(zero_fps))
+        assert sources.video_rate(z_src) is None
+
+        # clip_exact_bounds without frame rate
+        assert sources.clip_exact_bounds(z_src) == (Fraction(0), None)
+        z_src.clip_start = 2.5
+        z_src.clip_end = 10.0
+        assert sources.clip_exact_bounds(z_src) == (Fraction(5, 2), Fraction(10))
+
+        # split without frame rate falls back to float times
+        z_src.clip_start = None
+        z_src.clip_end = None
+        z_src.duration = 20.0
+        s.commit()
+        p1, p2 = sources.split(s, z_src, 8.0)
+        assert p1.clip_end == 8.0
+        assert p1.clip_end_frame is None
+        assert p2.clip_start == 8.0
+        assert p2.clip_start_frame is None
+
+        # delete_span without frame rate falls back to float times
+        action, trimmed, _, _ = sources.delete_span(s, p2, 0.0, 2.0, label="shot")
+        assert action == "trim_start"
+        assert trimmed.clip_start == 10.0
+        assert trimmed.clip_start_frame is None
+
+        # clip_exact_bounds with frame rate on clipped video
+        v_f = tmp_path / "pal.mkv"
+        v_f.write_bytes(b"v" * 500)
+        v_src, _ = sources.add(s, str(v_f), probe=answer(TAPE))
+        v_src.clip_start = 4.0
+        v_src.clip_end = 10.0
+        assert sources.clip_exact_bounds(v_src) == (Fraction(4), Fraction(10))
+
+        # Missing duration and missing source errors in split & delete_span
+        v_src.duration = None
+        s.commit()
+        with pytest.raises(ValueError, match="no known duration"):
+            sources.split(s, v_src, 5.0)
+        with pytest.raises(ValueError, match="no known duration"):
+            sources.delete_span(s, v_src, 0.0, 2.0, label="shot")
+
+        ghost = Source(fingerprint="ff", path="/nope", name="nope.mkv", size=1, duration=10.0, probe={})
+        ghost.id = 999999
+        with pytest.raises(KeyError, match="no source"):
+            sources.split(s, ghost, 5.0)
+        with pytest.raises(KeyError, match="no source"):
+            sources.delete_span(s, ghost, 0.0, 2.0, label="shot")
+
+        # _next_part_name skips existing part numbers; _lock_group raises on missing group
+        assert sources._next_part_name(s, z_src).endswith("(Part 3).mkv")  # pyright: ignore[reportPrivateUsage]
+        with pytest.raises(KeyError, match="no source group"):
+            sources._lock_group(s, 999999)  # pyright: ignore[reportPrivateUsage]
+
+        # projects.contains and _link KeyError when source is not in project
+        proj = projects.create(s, "Check")
+        assert projects.contains(s, proj, v_src) is False
+        with pytest.raises(KeyError, match="not in the project"):
+            projects.set_source_look(s, proj, v_src, None, 1.0)

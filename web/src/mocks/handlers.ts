@@ -103,6 +103,10 @@ type MockProject = {
   lookStrength?: number
   neutralise?: boolean
   aspect_ratio?: string | null
+  output_height?: number | null
+  grain_method?: string | null
+  grain_strength?: number
+  grain_size?: number
   sourceLooks?: Record<number, { look: string; strength: number }>
 }
 function initialProjects(): MockProject[] {
@@ -116,11 +120,15 @@ export function startNaming() {
 }
 
 const mockMotion = new Map<number, Record<string, unknown>>()
+const mockExports = new Map<string, Record<string, unknown>>()
 let nextRatingId = 1
+let nextExportId = 1
 
 /** Back to the healthy state: call between tests and stories. */
 export function resetMock() {
   mockMotion.clear()
+  mockExports.clear()
+  nextExportId = 1
   mock.sources = structuredClone(initialSources)
   mock.projects = initialProjects()
   mock.jobs = structuredClone(jobsPage.items)
@@ -260,6 +268,10 @@ export const paths = {
   lookVideoPreview: '/api/looks/video-previews/:key.mp4',
   projectLook: '/api/projects/:id/look',
   projectAspect: '/api/projects/:id/aspect',
+  projectResolution: '/api/projects/:id/resolution',
+  projectGrain: '/api/projects/:id/grain',
+  sourceExports: '/api/sources/:id/exports',
+  exportFile: '/api/exports/:id/file',
   lookSamples: '/api/projects/:id/look/samples',
   lookSample: '/api/projects/:id/look/samples/:n',
   colourStudio: '/api/projects/:id/colour-studio',
@@ -479,6 +491,10 @@ const projectOut = (p: MockProject) => {
     look_strength: p.lookStrength ?? 1,
     neutralise: p.neutralise ?? true,
     aspect_ratio: p.aspect_ratio ?? null,
+    output_height: p.output_height ?? null,
+    grain_method: p.grain_method ?? null,
+    grain_strength: p.grain_strength ?? 4,
+    grain_size: p.grain_size ?? 1,
     members,
     source_looks: Object.entries(p.sourceLooks ?? {}).map(([id, v]) => ({
       source_id: Number(id),
@@ -995,6 +1011,82 @@ export const handlers = [
     p.aspect_ratio = `${parts[0]?.trim()}:${parts[1]?.trim()}`
     return HttpResponse.json(projectOut(p))
   }),
+  http.put(at(paths.projectResolution), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const body = (await request.json()) as { output_height?: number | null }
+    const h = body.output_height ?? null
+    if (h !== null && (!Number.isInteger(h) || h < 144 || h > 4320 || h % 2 !== 0)) {
+      return HttpResponse.json({ detail: 'output_height must be an even integer between 144 and 4320' }, { status: 400 })
+    }
+    p.output_height = h
+    return HttpResponse.json(projectOut(p))
+  }),
+  http.put(at(paths.projectGrain), async ({ params, request }) => {
+    const p = projectOf(params.id)
+    if (!p) return noProject(params.id)
+    const body = (await request.json()) as {
+      grain_method?: string | null
+      grain_strength?: number
+      grain_size?: number
+    }
+    p.grain_method = body.grain_method ?? null
+    p.grain_strength = body.grain_strength ?? 4
+    p.grain_size = body.grain_size ?? 1
+    return HttpResponse.json(projectOut(p))
+  }),
+  http.get(at(paths.sourceExports), ({ params, request }) => {
+    const url = new URL(request.url)
+    const pid = Number(url.searchParams.get('project_id') ?? 1)
+    const p = projectOf(pid) ?? mock.projects[0]
+    const sid = Number(params.id)
+    const key = `${p?.id ?? 1}:${sid}`
+    return HttpResponse.json({
+      project_id: p?.id ?? 1,
+      output_height: p?.output_height ?? null,
+      grain_method: p?.grain_method ?? null,
+      items: mockExports.get(key) ?? {},
+    })
+  }),
+  http.post(at(paths.sourceExports), async ({ params, request }) => {
+    const sid = Number(params.id)
+    const body = (await request.json()) as {
+      kind: 'source' | 'chapter' | 'scene' | 'shot'
+      item_index?: number | null
+      project_id?: number | null
+    }
+    const pid = body.project_id ?? 1
+    const target = body.kind === 'source' ? 'source' : `${body.kind}:${body.item_index ?? 0}`
+    const id = nextExportId++
+    const item = {
+      id,
+      project_id: pid,
+      source_id: sid,
+      kind: body.kind,
+      item_index: body.item_index ?? null,
+      target,
+      job_id: id,
+      state: 'queued' as const,
+      error: null,
+      progress: 0,
+      progress_text: 'Queued',
+      cached: false,
+      url: null,
+      filename: `export-${id}.mp4`,
+      width: 1440,
+      height: 1080,
+      bytes: null,
+      duration_seconds: null,
+      created: '2026-12-13T07:00:00Z',
+      finished: null,
+    }
+    const key = `${pid}:${sid}`
+    const existing = mockExports.get(key) ?? {}
+    existing[target] = item
+    mockExports.set(key, existing)
+    return HttpResponse.json(item, { status: 201 })
+  }),
+  http.get(at(paths.exportFile), () => new HttpResponse(new Uint8Array([0, 1, 2]), { headers: { 'Content-Type': 'video/mp4' } })),
   http.get(at(paths.timelineVisionMixer), ({ params }) => {
     const p = projectOf(params.id)
     if (!p) return noProject(params.id)

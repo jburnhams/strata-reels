@@ -3,6 +3,23 @@
 // regenerate with `strata-api-types <schema> -o <this file>`; CI runs it with --check.
 
 export interface paths {
+    "/api/exports/{export_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Export File */
+        get: operations["get_export_file_api_exports__export_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/filter-kinds": {
         parameters: {
             query?: never;
@@ -396,6 +413,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/grain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Project Grain */
+        put: operations["put_project_grain_api_projects__project_id__grain_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/look": {
         parameters: {
             query?: never;
@@ -474,6 +508,23 @@ export interface paths {
         /** Get Project People */
         get: operations["get_project_people_api_projects__project_id__people_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Project Resolution */
+        put: operations["put_project_resolution_api_projects__project_id__resolution_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1303,6 +1354,24 @@ export interface paths {
         /** Put Colour */
         put: operations["put_colour_api_sources__source_id__colour__start_frame__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Source Exports */
+        get: operations["get_source_exports_api_sources__source_id__exports_get"];
+        put?: never;
+        /** Post Source Export */
+        post: operations["post_source_export_api_sources__source_id__exports_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2644,6 +2713,92 @@ export interface components {
              */
             source: string;
         };
+        /**
+         * ExportOut
+         * @description Status and download handle for one full-pipeline export.
+         */
+        ExportOut: {
+            /** Bytes */
+            bytes: number | null;
+            /**
+             * Cached
+             * @description True when served directly from an already-completed cache entry
+             * @default false
+             */
+            cached: boolean;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Duration Seconds */
+            duration_seconds: number | null;
+            /**
+             * Error
+             * @description why the job failed, if failed
+             */
+            error: string | null;
+            /** Filename */
+            filename: string;
+            /** Finished */
+            finished: string | null;
+            /** Height */
+            height: number | null;
+            /** Id */
+            id: number;
+            /** Item Index */
+            item_index: number | null;
+            /** Job Id */
+            job_id: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "source" | "chapter" | "scene" | "shot";
+            /**
+             * Progress
+             * @description 0..1 job progress while running
+             */
+            progress: number | null;
+            /**
+             * Progress Text
+             * @description current stage label while running
+             */
+            progress_text: string | null;
+            /** Project Id */
+            project_id: number;
+            /** Source Id */
+            source_id: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "done" | "failed" | "cancelled";
+            /**
+             * Target
+             * @description key matching the UI slot: "source", "chapter:0", "scene:0", "shot:0"
+             */
+            target: string;
+            /**
+             * Url
+             * @description download URL once done
+             */
+            url: string | null;
+            /** Width */
+            width: number | null;
+        };
+        /** ExportRequestIn */
+        ExportRequestIn: {
+            /** Item Index */
+            item_index?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "source" | "chapter" | "scene" | "shot";
+            /** Project Id */
+            project_id?: number | null;
+        };
         /** FilterKindOut */
         FilterKindOut: {
             /** Domain */
@@ -3486,6 +3641,23 @@ export interface components {
              * Format: date-time
              */
             created: string;
+            /**
+             * Grain Method
+             * @description film grain renderer applied to exports ("shaped", "gauss", "boolean"), or None for off
+             */
+            grain_method: string | null;
+            /**
+             * Grain Size
+             * @description film grain size/radius (0.25 to 4, default 1)
+             * @default 1
+             */
+            grain_size: number;
+            /**
+             * Grain Strength
+             * @description film grain strength (0 to 25, default 4)
+             * @default 4
+             */
+            grain_strength: number;
             /** Id */
             id: number;
             /**
@@ -3507,6 +3679,11 @@ export interface components {
              * @description whether renders get each shot's colour fix (`colour`)
              */
             neutralise: boolean;
+            /**
+             * Output Height
+             * @description target output resolution in vertical lines (e.g. 720, 1080, 2160), or None to match source
+             */
+            output_height: number | null;
             /** Reels */
             reels: number;
             /**
@@ -3521,6 +3698,21 @@ export interface components {
             source_looks: components["schemas"]["SourceLookOut"][];
             /** Sources */
             sources: number;
+        };
+        /** ProjectGrainIn */
+        ProjectGrainIn: {
+            /** Grain Method */
+            grain_method?: string | null;
+            /**
+             * Grain Size
+             * @default 1
+             */
+            grain_size: number;
+            /**
+             * Grain Strength
+             * @default 4
+             */
+            grain_strength: number;
         };
         /** ProjectIn */
         ProjectIn: {
@@ -3542,6 +3734,23 @@ export interface components {
              * Format: date-time
              */
             created: string;
+            /**
+             * Grain Method
+             * @description film grain renderer applied to exports ("shaped", "gauss", "boolean"), or None for off
+             */
+            grain_method: string | null;
+            /**
+             * Grain Size
+             * @description film grain size/radius (0.25 to 4, default 1)
+             * @default 1
+             */
+            grain_size: number;
+            /**
+             * Grain Strength
+             * @description film grain strength (0 to 25, default 4)
+             * @default 4
+             */
+            grain_strength: number;
             /** Id */
             id: number;
             /**
@@ -3561,6 +3770,11 @@ export interface components {
              * @description whether renders get each shot's colour fix (`colour`)
              */
             neutralise: boolean;
+            /**
+             * Output Height
+             * @description target output resolution in vertical lines (e.g. 720, 1080, 2160), or None to match source
+             */
+            output_height: number | null;
             /** Reels */
             reels: number;
             /** Sources */
@@ -3606,6 +3820,11 @@ export interface components {
             tapes: components["schemas"]["PersonOnTape"][];
             /** Tracks */
             tracks: number;
+        };
+        /** ProjectResolutionIn */
+        ProjectResolutionIn: {
+            /** Output Height */
+            output_height?: number | null;
         };
         /**
          * ProjectSongOut
@@ -4156,6 +4375,25 @@ export interface components {
             ready: boolean;
             /** Songs */
             songs: components["schemas"]["SongOut"][];
+        };
+        /**
+         * SourceExportsOut
+         * @description All cached or in-progress exports for a source video under a project's current settings.
+         */
+        SourceExportsOut: {
+            /** Grain Method */
+            grain_method: string | null;
+            /**
+             * Items
+             * @description map from target key ("source", "chapter:0", "scene:0", "shot:0") to current ExportOut
+             */
+            items: {
+                [key: string]: components["schemas"]["ExportOut"];
+            };
+            /** Output Height */
+            output_height: number | null;
+            /** Project Id */
+            project_id: number;
         };
         /**
          * SourceGroupDetail
@@ -5008,6 +5246,35 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_export_file_api_exports__export_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_filter_kinds_api_filter_kinds_get: {
         parameters: {
             query?: never;
@@ -5784,6 +6051,41 @@ export interface operations {
             };
         };
     };
+    put_project_grain_api_projects__project_id__grain_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectGrainIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     put_project_look_api_projects__project_id__look_put: {
         parameters: {
             query?: never;
@@ -5933,6 +6235,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectPeople"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_project_resolution_api_projects__project_id__resolution_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectResolutionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
                 };
             };
             /** @description Validation Error */
@@ -7673,6 +8010,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShotColour"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_exports_api_sources__source_id__exports_get: {
+        parameters: {
+            query?: {
+                project_id?: number | null;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceExportsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_source_export_api_sources__source_id__exports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportOut"];
                 };
             };
             /** @description Validation Error */
