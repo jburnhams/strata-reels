@@ -7,6 +7,7 @@ import { useParams } from 'react-router'
 import { DataView, EmptyState, PageHeader, Tabs, TextLink, useLoad } from 'strata-react'
 import { api, keys } from '../api'
 import { ProjectAspectSelect } from '../components/ProjectAspectSelect'
+import { ProjectResolutionSelect } from '../components/ProjectResolutionSelect'
 import { ColourStudio } from './ColourStudio'
 import { ProjectPeople } from './ProjectPeople'
 import { ProjectSongs } from './ProjectSongs'
@@ -28,7 +29,14 @@ export function ProjectScreen() {
             ? { text: describeSources(load.data.members, runs.status === 'ready' ? runs.data : undefined) }
             : undefined
         }
-        actions={load.status === 'ready' ? <ProjectAspectSelect key={load.data.id} project={load.data} /> : undefined}
+        actions={
+          load.status === 'ready' ? (
+            <div className="flex flex-wrap items-center gap-4">
+              <ProjectAspectSelect key={`aspect-${load.data.id}`} project={load.data} />
+              <ProjectResolutionSelect key={`res-${load.data.id}`} project={load.data} />
+            </div>
+          ) : undefined
+        }
       />
       <DataView
         state={load}
@@ -59,7 +67,7 @@ export function ProjectScreen() {
               ) : tab === 'songs' ? (
                 <ProjectSongs project={project} />
               ) : tab === 'colour' ? (
-                <ColourStudio project={project} />
+                <ColourStudio key={project.id} project={project} />
               ) : (
                 <SourcesPanel project={project} />
               )

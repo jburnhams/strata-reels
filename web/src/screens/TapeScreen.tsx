@@ -119,6 +119,7 @@ import {
   type Chapter,
   type DeleteSegment,
   type EffectiveDate,
+  type ExportItem,
   FINISHED,
   keys,
   type Scene,
@@ -129,6 +130,7 @@ import {
   type Transcript,
   type WorkflowRun,
 } from '../api'
+import { ExportButton } from '../components/ExportButton'
 import { ExportStillButton } from '../components/ExportStillButton'
 import { framesPerSecond } from './SourcesScreen'
 import { TapePeople } from './TapePeople'
@@ -294,21 +296,59 @@ export function chapterContents(chapters: Chapter[] | null): MediaContentsItem[]
 /** How often the page reads the tape again while its jobs run. */
 const FOLLOW = 5000
 
+const EMPTY_EXPORTS: Record<string, ExportItem> = {}
+
 export function TapeScreen() {
   const { id: idParam, projectId } = useParams()
   const id = Number(idParam)
+  const pid = projectId ? Number(projectId) : undefined
+  const queryClient = useQueryClient()
   const run = useWorkflowRun({
     queryKey: keys.run(id),
     queryFn: () => api.get('/api/workflows/tape/subjects/{subject}', { path: { subject: subjectOf(id) } }),
     finished: FINISHED,
     every: FOLLOW,
-    invalidates: [keys.scenes(id), keys.transcript(id), keys.peaks(id)],
+    invalidates: [keys.scenes(id), keys.transcript(id), keys.peaks(id), keys.sourceExports(id, pid)],
   })
   const load = useLoad({
     queryKey: keys.scenes(id),
     queryFn: () => api.get('/api/sources/{source_id}/scenes', { path: { source_id: id } }),
     refetchInterval: run.running ? FOLLOW : false,
   })
+  const exportsLoad = useLoad({
+    queryKey: keys.sourceExports(id, pid),
+    queryFn: () =>
+      api.get('/api/sources/{source_id}/exports', {
+        path: { source_id: id },
+        query: pid != null ? { project_id: pid } : {},
+      }),
+    refetchInterval: q => {
+      const items = q.state.data?.items
+      if (!items) return false
+      return Object.values(items).some(e => e.state === 'queued' || e.state === 'running') ? 2000 : false
+    },
+  })
+  const exportItems: Record<string, ExportItem> = exportsLoad.status === 'ready' ? exportsLoad.data.items : EMPTY_EXPORTS
+  const onExportStarted = useCallback(
+    async (item: ExportItem) => {
+      const qk = keys.sourceExports(id, pid)
+      await queryClient.cancelQueries({ queryKey: qk, exact: true })
+      queryClient.setQueryData(
+        qk,
+        (
+          prev:
+            | { project_id: number; output_height: number | null; grain_method: string | null; items: Record<string, ExportItem> }
+            | undefined,
+        ) => ({
+          project_id: prev?.project_id ?? item.project_id,
+          output_height: prev?.output_height ?? null,
+          grain_method: prev?.grain_method ?? null,
+          items: { ...(prev?.items ?? {}), [item.target]: item },
+        }),
+      )
+    },
+    [id, pid, queryClient],
+  )
   const failed = run.status === 'ready' ? describeFailed(run.data) : null
   return (
     <>
@@ -321,6 +361,19 @@ export function TapeScreen() {
         title={load.status === 'ready' ? load.data.source.name : 'Tape'}
         scope="The tape's chapters and scenes, with what each shows and says"
         finding={load.status === 'ready' ? { text: [describeScenes(load.data), failed].filter(Boolean).join(' ') } : undefined}
+        actions={
+          load.status === 'ready' && load.data.source.kind === 'video' ? (
+            <ExportButton
+              sourceId={id}
+              projectId={pid}
+              kind="source"
+              label="video"
+              status={exportItems.source}
+              statusError={exportsLoad.status === 'error' ? exportsLoad.message : undefined}
+              onStarted={onExportStarted}
+            />
+          ) : undefined
+        }
       />
       <DataView
         state={load}
@@ -335,7 +388,7 @@ export function TapeScreen() {
           </div>
         }
       >
-        {d => <Tape data={d} run={run} />}
+        {d => <Tape data={d} run={run} projectId={pid} exportItems={exportItems} onExportStarted={onExportStarted} />}
       </DataView>
     </>
   )
@@ -625,7 +678,19 @@ function SourceGroupBar({
   )
 }
 
-function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
+function Tape({
+  data,
+  run,
+  projectId: exportProjectId,
+  exportItems,
+  onExportStarted,
+}: {
+  data: Scenes
+  run: Job<WorkflowRun>
+  projectId?: number
+  exportItems: Record<string, ExportItem>
+  onExportStarted: (item: ExportItem) => void | Promise<void>
+}) {
   const { projectId } = useParams()
   const { source, scenes, analysis } = data
   const [splitCreated, setSplitCreated] = useState<Source | null>(null)
@@ -826,6 +891,7 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
               {data.chapters?.length ? <ChaptersCheck id={source.id} run={run} regrouping={data.regrouping} /> : null}
               <SceneList
                 sourceId={source.id}
+                projectId={exportProjectId}
                 sourceDuration={source.duration}
                 scenes={scenes}
                 chapters={data.chapters}
@@ -833,6 +899,8 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
                 time={time}
                 onSeek={seek}
                 corrections={corrections}
+                exportItems={exportItems}
+                onExportStarted={onExportStarted}
               />
             </div>
           )
@@ -871,6 +939,7 @@ function TapeSound({
 
 function SceneList({
   sourceId,
+  projectId,
   sourceDuration,
   scenes,
   chapters,
@@ -878,8 +947,11 @@ function SceneList({
   time,
   onSeek,
   corrections,
+  exportItems,
+  onExportStarted,
 }: {
   sourceId: number
+  projectId?: number
   sourceDuration: number | null
   scenes: Scene[]
   chapters: Chapter[] | null
@@ -887,6 +959,8 @@ function SceneList({
   time: number
   onSeek: (t: number, play?: boolean) => void
   corrections: Corrections
+  exportItems: Record<string, ExportItem>
+  onExportStarted: (item: ExportItem) => void | Promise<void>
 }) {
   const open = useExpanded({ param: 'scene' })
   const list = (label: string, of: Scene[], marking: boolean) => (
@@ -895,6 +969,7 @@ function SceneList({
         <SceneItem
           key={s.index}
           sourceId={sourceId}
+          projectId={projectId}
           sourceDuration={sourceDuration}
           scene={s}
           time={s.index === playing ? time : undefined}
@@ -908,6 +983,8 @@ function SceneList({
           onCutDate={corrections.cutDate}
           onDeleteScene={corrections.deleteScene}
           onDeleteShot={corrections.deleteShot}
+          exportItems={exportItems}
+          onExportStarted={onExportStarted}
         />
       ))}
     </ol>
@@ -919,11 +996,14 @@ function SceneList({
         <ChapterItem
           key={c.index}
           sourceId={sourceId}
+          projectId={projectId}
           sourceDuration={sourceDuration}
           chapter={c}
           onSeek={onSeek}
           first={scenes[c.scenes[0]]}
           corrections={corrections}
+          exportStatus={exportItems[`chapter:${c.index}`]}
+          onExportStarted={onExportStarted}
         >
           {list(`Scenes of ${chapterName(c).toLowerCase()}`, c.scenes.map(i => scenes[i]).filter(Boolean), true)}
         </ChapterItem>
@@ -994,20 +1074,26 @@ function ChaptersCheck({ id, run, regrouping }: { id: number; run: Job<WorkflowR
 /** A chapter: its name, span and summary, what the namer guessed and why, a doubt where there is one, then its scenes. */
 function ChapterItem({
   sourceId,
+  projectId,
   sourceDuration,
   chapter,
   first,
   onSeek,
   corrections,
+  exportStatus,
+  onExportStarted,
   children,
 }: {
   sourceId: number
+  projectId?: number
   sourceDuration: number | null
   chapter: Chapter
   /** Its first scene, where joining it to the chapter before is marked. */
   first: Scene | undefined
   onSeek: (t: number, play?: boolean) => void
   corrections: Corrections
+  exportStatus?: ExportItem
+  onExportStarted: (item: ExportItem) => void | Promise<void>
   children: ReactNode
 }) {
   const name = chapterName(chapter)
@@ -1047,6 +1133,15 @@ function ChapterItem({
           >
             {`Download chapter ${chapter.index + 1}`}
           </ButtonLink>
+          <ExportButton
+            sourceId={sourceId}
+            projectId={projectId}
+            kind="chapter"
+            itemIndex={chapter.index}
+            label={`chapter ${chapter.index + 1}`}
+            status={exportStatus}
+            onStarted={onExportStarted}
+          />
           <RenameChapter chapter={chapter} rename={corrections.rename} />
           <DatePopover
             label={`Date of chapter ${chapter.index + 1}`}
@@ -1212,6 +1307,7 @@ function DatePopover({
 // Memoised: only the scene being played gets a `time`, so the playhead re-draws one scene.
 const SceneItem = memo(function SceneItem({
   sourceId,
+  projectId,
   sourceDuration,
   scene,
   time,
@@ -1224,8 +1320,11 @@ const SceneItem = memo(function SceneItem({
   onCutDate,
   onDeleteScene,
   onDeleteShot,
+  exportItems,
+  onExportStarted,
 }: {
   sourceId: number
+  projectId?: number
   sourceDuration: number | null
   scene: Scene
   time: number | undefined
@@ -1240,6 +1339,8 @@ const SceneItem = memo(function SceneItem({
   onCutDate: Corrections['cutDate']
   onDeleteScene: Corrections['deleteScene']
   onDeleteShot: Corrections['deleteShot']
+  exportItems: Record<string, ExportItem>
+  onExportStarted: (item: ExportItem) => void | Promise<void>
 }) {
   const [shotsOpen, setShotsOpen] = useState(false)
   const name = sceneName(scene)
@@ -1284,6 +1385,15 @@ const SceneItem = memo(function SceneItem({
         >
           {`Download ${name.toLowerCase()}`}
         </ButtonLink>
+        <ExportButton
+          sourceId={sourceId}
+          projectId={projectId}
+          kind="scene"
+          itemIndex={scene.index}
+          label={name.toLowerCase()}
+          status={exportItems[`scene:${scene.index}`]}
+          onStarted={onExportStarted}
+        />
         <DatePopover
           label={`Date of ${name.toLowerCase()}`}
           triggerLabel={`Date ${name.toLowerCase()}`}
@@ -1317,12 +1427,15 @@ const SceneItem = memo(function SceneItem({
       <Disclosure summary={`The shots of ${name.toLowerCase()}`} open={shotsOpen} onOpenChange={setShotsOpen}>
         <SceneShots
           sourceId={sourceId}
+          projectId={projectId}
           sourceDuration={sourceDuration}
           scene={scene}
           onSeek={onSeek}
           onSplit={onSplit}
           onCutDate={onCutDate}
           onDeleteShot={onDeleteShot}
+          exportItems={exportItems}
+          onExportStarted={onExportStarted}
         />
       </Disclosure>
       <Disclosure summary={`What ${name.toLowerCase()} shows, and why`} open={open} onOpenChange={onOpenChange}>
@@ -1337,20 +1450,26 @@ const SceneItem = memo(function SceneItem({
  *  scene before. */
 function SceneShots({
   sourceId,
+  projectId,
   sourceDuration,
   scene,
   onSeek,
   onSplit,
   onCutDate,
   onDeleteShot,
+  exportItems,
+  onExportStarted,
 }: {
   sourceId: number
+  projectId?: number
   sourceDuration: number | null
   scene: Scene
   onSeek: (t: number, play?: boolean) => void
   onSplit: Corrections['split']
   onCutDate: Corrections['cutDate']
   onDeleteShot: Corrections['deleteShot']
+  exportItems: Record<string, ExportItem>
+  onExportStarted: (item: ExportItem) => void | Promise<void>
 }) {
   return (
     <ol aria-label={`Shots of ${sceneName(scene).toLowerCase()}`} className="grid gap-3">
@@ -1382,6 +1501,15 @@ function SceneShots({
             >
               {`Download ${label.toLowerCase()}`}
             </ButtonLink>
+            <ExportButton
+              sourceId={sourceId}
+              projectId={projectId}
+              kind="shot"
+              itemIndex={c.shot}
+              label={label.toLowerCase()}
+              status={exportItems[`shot:${c.shot}`]}
+              onStarted={onExportStarted}
+            />
             <DatePopover
               label={`Date of ${label.toLowerCase()} in ${sceneName(scene).toLowerCase()}`}
               triggerLabel={`Date ${label.toLowerCase()}`}

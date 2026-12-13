@@ -1462,6 +1462,256 @@
     "title": "EffectiveDate",
     "type": "object"
    },
+   "ExportOut": {
+    "description": "Status and download handle for one full-pipeline export.",
+    "properties": {
+     "bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bytes"
+     },
+     "cached": {
+      "default": false,
+      "description": "True when served directly from an already-completed cache entry",
+      "title": "Cached",
+      "type": "boolean"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "duration_seconds": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration Seconds"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "why the job failed, if failed",
+      "title": "Error"
+     },
+     "filename": {
+      "title": "Filename",
+      "type": "string"
+     },
+     "finished": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished"
+     },
+     "height": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Height"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "item_index": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Item Index"
+     },
+     "job_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Job Id"
+     },
+     "kind": {
+      "enum": [
+       "source",
+       "chapter",
+       "scene",
+       "shot"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "progress": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "0..1 job progress while running",
+      "title": "Progress"
+     },
+     "progress_text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "current stage label while running",
+      "title": "Progress Text"
+     },
+     "project_id": {
+      "title": "Project Id",
+      "type": "integer"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     },
+     "state": {
+      "enum": [
+       "queued",
+       "running",
+       "done",
+       "failed",
+       "cancelled"
+      ],
+      "title": "State",
+      "type": "string"
+     },
+     "target": {
+      "description": "key matching the UI slot: \"source\", \"chapter:0\", \"scene:0\", \"shot:0\"",
+      "title": "Target",
+      "type": "string"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "download URL once done",
+      "title": "Url"
+     },
+     "width": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Width"
+     }
+    },
+    "required": [
+     "id",
+     "project_id",
+     "source_id",
+     "kind",
+     "item_index",
+     "target",
+     "job_id",
+     "state",
+     "error",
+     "progress",
+     "progress_text",
+     "cached",
+     "url",
+     "filename",
+     "width",
+     "height",
+     "bytes",
+     "duration_seconds",
+     "created",
+     "finished"
+    ],
+    "title": "ExportOut",
+    "type": "object"
+   },
+   "ExportRequestIn": {
+    "additionalProperties": false,
+    "properties": {
+     "item_index": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Item Index"
+     },
+     "kind": {
+      "enum": [
+       "source",
+       "chapter",
+       "scene",
+       "shot"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "project_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Project Id"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "title": "ExportRequestIn",
+    "type": "object"
+   },
    "FilterKindOut": {
     "properties": {
      "domain": {
@@ -3362,6 +3612,30 @@
       "title": "Created",
       "type": "string"
      },
+     "grain_method": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "film grain renderer applied to exports (\"shaped\", \"gauss\", \"boolean\"), or None for off",
+      "title": "Grain Method"
+     },
+     "grain_size": {
+      "default": 1.0,
+      "description": "film grain size/radius (0.25 to 4, default 1)",
+      "title": "Grain Size",
+      "type": "number"
+     },
+     "grain_strength": {
+      "default": 4.0,
+      "description": "film grain strength (0 to 25, default 4)",
+      "title": "Grain Strength",
+      "type": "number"
+     },
      "id": {
       "title": "Id",
       "type": "integer"
@@ -3399,6 +3673,18 @@
       "title": "Neutralise",
       "type": "boolean"
      },
+     "output_height": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "target output resolution in vertical lines (e.g. 720, 1080, 2160), or None to match source",
+      "title": "Output Height"
+     },
      "reels": {
       "title": "Reels",
       "type": "integer"
@@ -3434,11 +3720,43 @@
      "look_strength",
      "neutralise",
      "aspect_ratio",
+     "output_height",
+     "grain_method",
+     "grain_strength",
+     "grain_size",
      "members",
      "source_looks",
      "source_groups"
     ],
     "title": "ProjectDetail",
+    "type": "object"
+   },
+   "ProjectGrainIn": {
+    "additionalProperties": false,
+    "properties": {
+     "grain_method": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Grain Method"
+     },
+     "grain_size": {
+      "default": 1.0,
+      "title": "Grain Size",
+      "type": "number"
+     },
+     "grain_strength": {
+      "default": 4.0,
+      "title": "Grain Strength",
+      "type": "number"
+     }
+    },
+    "title": "ProjectGrainIn",
     "type": "object"
    },
    "ProjectIn": {
@@ -3474,6 +3792,30 @@
       "title": "Created",
       "type": "string"
      },
+     "grain_method": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "film grain renderer applied to exports (\"shaped\", \"gauss\", \"boolean\"), or None for off",
+      "title": "Grain Method"
+     },
+     "grain_size": {
+      "default": 1.0,
+      "description": "film grain size/radius (0.25 to 4, default 1)",
+      "title": "Grain Size",
+      "type": "number"
+     },
+     "grain_strength": {
+      "default": 4.0,
+      "description": "film grain strength (0 to 25, default 4)",
+      "title": "Grain Strength",
+      "type": "number"
+     },
      "id": {
       "title": "Id",
       "type": "integer"
@@ -3504,6 +3846,18 @@
       "title": "Neutralise",
       "type": "boolean"
      },
+     "output_height": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "target output resolution in vertical lines (e.g. 720, 1080, 2160), or None to match source",
+      "title": "Output Height"
+     },
      "reels": {
       "title": "Reels",
       "type": "integer"
@@ -3522,7 +3876,11 @@
      "look",
      "look_strength",
      "neutralise",
-     "aspect_ratio"
+     "aspect_ratio",
+     "output_height",
+     "grain_method",
+     "grain_strength",
+     "grain_size"
     ],
     "title": "ProjectOut",
     "type": "object"
@@ -3621,6 +3979,24 @@
      "tapes"
     ],
     "title": "ProjectPerson",
+    "type": "object"
+   },
+   "ProjectResolutionIn": {
+    "additionalProperties": false,
+    "properties": {
+     "output_height": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Output Height"
+     }
+    },
+    "title": "ProjectResolutionIn",
     "type": "object"
    },
    "ProjectSongOut": {
@@ -5035,6 +5411,53 @@
      "songs"
     ],
     "title": "SongsOut",
+    "type": "object"
+   },
+   "SourceExportsOut": {
+    "description": "All cached or in-progress exports for a source video under a project's current settings.",
+    "properties": {
+     "grain_method": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Grain Method"
+     },
+     "items": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/ExportOut"
+      },
+      "description": "map from target key (\"source\", \"chapter:0\", \"scene:0\", \"shot:0\") to current ExportOut",
+      "title": "Items",
+      "type": "object"
+     },
+     "output_height": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Output Height"
+     },
+     "project_id": {
+      "title": "Project Id",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "project_id",
+     "output_height",
+     "grain_method",
+     "items"
+    ],
+    "title": "SourceExportsOut",
     "type": "object"
    },
    "SourceGroupDetail": {
@@ -7417,6 +7840,38 @@
  },
  "openapi": "3.1.0",
  "paths": {
+  "/api/exports/{export_id}/file": {
+   "get": {
+    "operationId": "get_export_file_api_exports__export_id__file_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "export_id",
+      "required": true,
+      "schema": {
+       "title": "Export Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Export File"
+   }
+  },
   "/api/filter-kinds": {
    "get": {
     "operationId": "get_filter_kinds_api_filter_kinds_get",
@@ -8631,6 +9086,55 @@
     "summary": "Get Colour Studio Picture"
    }
   },
+  "/api/projects/{project_id}/grain": {
+   "put": {
+    "operationId": "put_project_grain_api_projects__project_id__grain_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProjectGrainIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Project Grain"
+   }
+  },
   "/api/projects/{project_id}/look": {
    "put": {
     "operationId": "put_project_look_api_projects__project_id__look_put",
@@ -8880,6 +9384,55 @@
      }
     },
     "summary": "Get Project People"
+   }
+  },
+  "/api/projects/{project_id}/resolution": {
+   "put": {
+    "operationId": "put_project_resolution_api_projects__project_id__resolution_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProjectResolutionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Project Resolution"
    }
   },
   "/api/projects/{project_id}/songs": {
@@ -11409,6 +11962,108 @@
      }
     },
     "summary": "Put Colour"
+   }
+  },
+  "/api/sources/{source_id}/exports": {
+   "get": {
+    "operationId": "get_source_exports_api_sources__source_id__exports_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "project_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Project Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SourceExportsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Source Exports"
+   },
+   "post": {
+    "operationId": "post_source_export_api_sources__source_id__exports_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ExportRequestIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExportOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Source Export"
    }
   },
   "/api/sources/{source_id}/keyframes/{name}": {
