@@ -84,23 +84,32 @@ def _info(source: Source) -> media.Probe:
 
 def clip_parameters(source: Source) -> dict[str, Any]:
     start, end = sources.clip_bounds(source)
-    return {**CLIP, "clip_start": start, "clip_end": end}
+    sf, ef = sources.clip_frame_bounds(source)
+    return {**CLIP, "clip_start": start, "clip_end": end, "clip_start_frame": sf, "clip_end_frame": ef}
 
 
 def make_clip_file(source: Source, key: str) -> Made:
     """Cut a frame-accurate sub-clip for a split source (used by analysis & proxies; final renders still read the
     original untouched master file at `clip_start + span`)."""
     start, end = sources.clip_bounds(source)
+    sf, ef = sources.clip_frame_bounds(source)
+    rate = sources.video_rate(source)
     info = _info(source)
     rel = os.path.join(folder(key), "clip.mp4")
     out = os.path.join(settings.SETTINGS.home(), rel)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     tmp = f"{out}.part.mp4"
     cmd: list[str] = [media.tool("ffmpeg"), "-nostdin", "-v", "error", "-y"]
-    if start > 0:
+    if rate is not None and sf > 0:
+        v_seek = max(0.0, float(rate.time_of(sf) - rate.frame_s / 2))
+        cmd += ["-ss", f"{v_seek:.6f}"]
+    elif start > 0:
         cmd += ["-ss", f"{start:.6f}"]
     cmd += ["-i", source.path]
-    if end is not None:
+    if rate is not None and ef is not None:
+        cmd += ["-vf", "setpts=PTS-STARTPTS", "-frames:v", str(max(1, ef - sf))]
+        cmd += ["-t", f"{float(rate.time_of(max(1, ef - sf))):.6f}"]
+    elif end is not None:
         cmd += ["-t", f"{max(0.0, end - start):.6f}"]
     cmd += ["-c:v", "libx264", "-crf", str(CLIP["crf"]), "-preset", str(CLIP["preset"]), "-pix_fmt", "yuv420p"]
     if info.audio is not None:
@@ -120,6 +129,8 @@ def make_clip_file(source: Source, key: str) -> Made:
             "probe": probed.raw,
             "clip_start": start,
             "clip_end": end,
+            "clip_start_frame": sf,
+            "clip_end_frame": ef,
         },
     )
 

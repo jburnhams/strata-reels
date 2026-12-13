@@ -72,22 +72,26 @@ def test_split_video_creates_second_source_updates_projects_and_reanalyses(
         pid, v1_id, v2_id = p.id, v1.id, v2.id
         orig_dur = float(v1.duration or 0.0)
 
-    # Split v1 at 1200.5 seconds.
+    # Split v1 at 1200.5 seconds (snaps to exact 25fps frame 30012 = 1200.48s).
     resp = client.post(f"/api/sources/{v1_id}/split", json={"at": 1200.5})
     assert resp.status_code == 201, resp.text
     out = resp.json()
     first, second = out["first"], out["second"]
     assert first["id"] == v1_id
     assert first["clip_start"] is None
-    assert first["clip_end"] == 1200.5
-    assert abs(first["duration"] - 1200.5) < 1e-4
+    assert first["clip_start_frame"] is None
+    assert first["clip_end"] == 1200.48
+    assert first["clip_end_frame"] == 30012
+    assert abs(first["duration"] - 1200.48) < 1e-4
 
     assert second["id"] != v1_id
     assert second["name"] == "christmas-1996 (Part 2).mkv"
     assert second["path"] == first["path"]
-    assert second["clip_start"] == 1200.5
+    assert second["clip_start"] == 1200.48
+    assert second["clip_start_frame"] == 30012
     assert second["clip_end"] is None
-    assert abs(second["duration"] - (orig_dur - 1200.5)) < 1e-4
+    assert second["clip_end_frame"] is None
+    assert abs(second["duration"] - (orig_dur - 1200.48)) < 1e-4
 
     # Second source was inserted directly after first in the project, preserving look and shifting v2 down.
     with Session(engine) as s:
@@ -105,28 +109,32 @@ def test_split_video_creates_second_source_updates_projects_and_reanalyses(
     ran = jobs.work(q)
     assert len(ran) == 2
     assert all(j.state == "done" for j in ran)
-    assert sorted(clip_calls) == sorted([(v1_id, 0.0, 1200.5), (second["id"], 1200.5, None)])
+    assert sorted(clip_calls) == sorted([(v1_id, 0.0, 1200.48), (second["id"], 1200.48, None)])
 
     # Browser asset lookup (proxy/peaks/thumbnails) resolves the derived-clip hash for both split parts.
     assert client.get(f"/api/sources/{v1_id}/proxy").status_code == 200
     assert client.get(f"/api/sources/{second['id']}/proxy").status_code == 200
 
-    # Direct clip download from the second source shifts the span by +clip_start on the untouched master file.
+    # Direct clip download from the second source shifts the span by +clip_start_frame on the untouched master file.
     with Session(engine) as s:
         s2 = s.get(Source, second["id"])
         assert s2 is not None
         planned = clips.resolve(s, s2, "shot", 0)
         assert planned.path == str(f)
-        assert planned.span.start >= Fraction(12005, 10)
+        assert planned.start_frame is not None
+        assert planned.start_frame >= 30012
+        assert planned.span.start >= Fraction(30012, 25)
 
-    # Recursive split of the second half at 500s (into the second half -> 1700.5s in file time) with custom name.
+    # Recursive split of the second half at 500s (+12500 frames -> frame 42512 = 1700.48s) with custom name.
     resp2 = client.post(f"/api/sources/{second['id']}/split", json={"at": 500.0, "name": "New Years Eve.mkv"})
     assert resp2.status_code == 201, resp2.text
     out2 = resp2.json()
-    assert (out2["first"]["clip_start"], out2["first"]["clip_end"]) == (1200.5, 1700.5)
+    assert (out2["first"]["clip_start"], out2["first"]["clip_end"]) == (1200.48, 1700.48)
+    assert (out2["first"]["clip_start_frame"], out2["first"]["clip_end_frame"]) == (30012, 42512)
     assert out2["first"]["duration"] == 500.0
     assert out2["second"]["name"] == "New Years Eve.mkv"
-    assert out2["second"]["clip_start"] == 1700.5
+    assert out2["second"]["clip_start"] == 1700.48
+    assert out2["second"]["clip_start_frame"] == 42512
     assert out2["second"]["clip_end"] is None
 
     # Moving the underlying file and re-adding updates `path` on all split parts without creating a duplicate.

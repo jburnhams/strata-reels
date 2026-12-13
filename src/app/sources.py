@@ -12,12 +12,13 @@ import datetime
 import os
 import re
 from collections.abc import Callable
+from fractions import Fraction
 from typing import Any, Literal, cast
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from strata_python import files, media
+from strata_python import files, media, mediatime
 from strata_python.contracts import ApiModel
 
 from app.models import Project, ProjectSource, Source, SourceGroup
@@ -77,6 +78,8 @@ class Described(ApiModel):
     added: datetime.datetime
     clip_start: float | None = None
     clip_end: float | None = None
+    clip_start_frame: int | None = None
+    clip_end_frame: int | None = None
     group_id: int | None = None
 
     @classmethod
@@ -108,6 +111,8 @@ class Described(ApiModel):
             added=added,
             clip_start=s.clip_start,
             clip_end=s.clip_end,
+            clip_start_frame=s.clip_start_frame,
+            clip_end_frame=s.clip_end_frame,
             group_id=s.group_id,
         )
 
@@ -142,12 +147,60 @@ class DeleteSegmentOut(ApiModel):
 
 def is_clipped(s: Source) -> bool:
     """Whether `s` represents a sub-clip (`[clip_start, clip_end]`) of its underlying file."""
-    return s.clip_start is not None or s.clip_end is not None
+    return (
+        s.clip_start is not None
+        or s.clip_end is not None
+        or s.clip_start_frame is not None
+        or s.clip_end_frame is not None
+    )
+
+
+def video_rate(s: Source) -> mediatime.Rate | None:
+    """Exact rational frame rate of a video source from its stored probe, or None if unavailable."""
+    v = media.Probe.from_json(s.path, s.probe).video
+    if v is None:
+        return None
+    said = v.raw.get("r_frame_rate") or v.raw.get("avg_frame_rate")
+    if not said or str(said).startswith("0"):
+        return None
+    return mediatime.Rate.parse(str(said))
 
 
 def clip_bounds(s: Source) -> tuple[float, float | None]:
     """`(start_s, end_s)` in underlying-file seconds (`end_s` is None for the file's end)."""
     return (0.0 if s.clip_start is None else float(s.clip_start)), (None if s.clip_end is None else float(s.clip_end))
+
+
+def clip_frame_bounds(s: Source) -> tuple[int, int | None]:
+    """`(start_frame, end_frame)` in zero-based underlying-file frames (`end_frame` is None for the file's end).
+
+    Uses stored `clip_start_frame` / `clip_end_frame` when present, falling back to snapping legacy float
+    `clip_start` / `clip_end` against the source's exact frame rate."""
+    rate = video_rate(s)
+    if s.clip_start_frame is not None:
+        sf = int(s.clip_start_frame)
+    elif s.clip_start is not None and rate is not None:
+        sf = rate.frame_at(rate.snap(mediatime.rational(f"{s.clip_start:.6f}")))
+    else:
+        sf = 0
+    if s.clip_end_frame is not None:
+        ef: int | None = int(s.clip_end_frame)
+    elif s.clip_end is not None and rate is not None:
+        ef = rate.frame_at(rate.snap(mediatime.rational(f"{s.clip_end:.6f}")))
+    else:
+        ef = None
+    return sf, ef
+
+
+def clip_exact_bounds(s: Source) -> tuple[Fraction, Fraction | None]:
+    """Exact rational `(start_s, end_s)` in underlying-file seconds, derived from exact frame bounds when available."""
+    rate = video_rate(s)
+    if rate is not None and is_clipped(s):
+        sf, ef = clip_frame_bounds(s)
+        return rate.time_of(sf), (None if ef is None else rate.time_of(ef))
+    start = mediatime.rational(f"{s.clip_start:.6f}") if s.clip_start else Fraction(0)
+    end = mediatime.rational(f"{s.clip_end:.6f}") if s.clip_end is not None else None
+    return start, end
 
 
 def raw_duration(s: Source) -> float | None:
@@ -303,11 +356,22 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
     base_start, old_end = clip_bounds(source)
     raw_dur = raw_duration(source)
     effective_end = old_end if old_end is not None else (base_start + dur if raw_dur is None else raw_dur)
-    split_file_t = round(base_start + float(at), 6)
+    rate = video_rate(source)
+    base_frame, old_end_frame = clip_frame_bounds(source)
+    if rate is not None:
+        rel_frame = rate.frame_at(rate.snap(mediatime.rational(f"{float(at):.6f}")))
+        split_frame: int | None = base_frame + rel_frame
+        split_file_t = round(float(rate.time_of(split_frame)), 6)
+        base_exact = float(rate.time_of(base_frame))
+    else:
+        split_frame = None
+        split_file_t = round(base_start + float(at), 6)
+        base_exact = base_start
 
     new_name = name.strip() if name and name.strip() else _next_part_name(db, source)
     source.clip_end = split_file_t
-    source.duration = round(split_file_t - base_start, 6)
+    source.clip_end_frame = split_frame
+    source.duration = round(split_file_t - base_exact, 6)
 
     second = Source(
         fingerprint=source.fingerprint,
@@ -319,6 +383,8 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
         sha256=source.sha256,
         clip_start=split_file_t,
         clip_end=old_end,
+        clip_start_frame=split_frame,
+        clip_end_frame=old_end_frame,
         group_id=source.group_id,
     )
     db.add(second)
@@ -329,13 +395,21 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
 
 
 def delete_span(
-    db: Session, source: Source, start: float, end: float, *, label: str = "segment"
+    db: Session,
+    source: Source,
+    start: float,
+    end: float,
+    *,
+    start_frame: int | None = None,
+    end_frame: int | None = None,
+    label: str = "segment",
 ) -> tuple[DeleteAction, Source, Source | None, SourceGroup | None]:
-    """Remove `[start, end]` (seconds relative to `source`) from a video source.
+    """Remove `[start, end]` (seconds relative to `source`, or exact `[start_frame, end_frame)` when given) from a
+    video source.
 
-    At the start or end of the source, trims `clip_start` or `clip_end` in place. In the middle, splits `source` around
-    the gap into two clipped source records and ensures both belong to a `SourceGroup` so they can be managed as one
-    item."""
+    At the start or end of the source, trims `clip_start`/`clip_start_frame` or `clip_end`/`clip_end_frame` in place.
+    In the middle, splits `source` around the gap into two clipped source records and ensures both belong to a
+    `SourceGroup` so they can be managed as one item."""
     locked = db.scalars(select(Source).where(Source.id == source.id).with_for_update()).first()
     if locked is None:
         raise KeyError(f"there is no source {source.id}")
@@ -352,8 +426,18 @@ def delete_span(
     base_start, old_end = clip_bounds(source)
     raw_dur = raw_duration(source)
     effective_end = old_end if old_end is not None else (base_start + dur if raw_dur is None else raw_dur)
+    rate = video_rate(source)
+    base_frame, old_end_frame = clip_frame_bounds(source)
 
-    at_start = start <= MIN_SPLIT_S
+    def _abs_frame(rel_s: float, rel_f: int | None) -> tuple[int | None, float]:
+        if rate is not None:
+            f = base_frame + (
+                rel_f if rel_f is not None else rate.frame_at(rate.snap(mediatime.rational(f"{rel_s:.6f}")))
+            )
+            return f, round(float(rate.time_of(f)), 6)
+        return None, round(base_start + rel_s, 6)
+
+    at_start = (start_frame == 0) if start_frame is not None else (start <= MIN_SPLIT_S)
     at_end = (dur - clamped_end) <= MIN_SPLIT_S
     if at_start and at_end:
         raise ValueError(
@@ -362,22 +446,26 @@ def delete_span(
 
     existing_group = db.get(SourceGroup, source.group_id) if source.group_id is not None else None
     if at_start:
-        new_start = round(base_start + clamped_end, 6)
+        new_start_frame, new_start = _abs_frame(clamped_end, end_frame)
         source.clip_start = new_start
+        source.clip_start_frame = new_start_frame
         source.duration = round(effective_end - new_start, 6)
         db.commit()
         return "trim_start", source, None, existing_group
 
     if at_end:
-        new_end = round(base_start + float(start), 6)
+        new_end_frame, new_end = _abs_frame(float(start), start_frame)
+        base_exact = float(rate.time_of(base_frame)) if rate is not None else base_start
         source.clip_end = new_end
-        source.duration = round(new_end - base_start, 6)
+        source.clip_end_frame = new_end_frame
+        source.duration = round(new_end - base_exact, 6)
         db.commit()
         return "trim_end", source, None, existing_group
 
-    first_end = round(base_start + float(start), 6)
-    second_start = round(base_start + clamped_end, 6)
-    first_dur = round(first_end - base_start, 6)
+    first_end_frame, first_end = _abs_frame(float(start), start_frame)
+    second_start_frame, second_start = _abs_frame(clamped_end, end_frame)
+    base_exact = float(rate.time_of(base_frame)) if rate is not None else base_start
+    first_dur = round(first_end - base_exact, 6)
     second_dur = round(max(0.0, effective_end - second_start), 6)
 
     group = existing_group
@@ -389,6 +477,7 @@ def delete_span(
 
     new_name = _next_part_name(db, source)
     source.clip_end = first_end
+    source.clip_end_frame = first_end_frame
     source.duration = first_dur
 
     second = Source(
@@ -401,6 +490,8 @@ def delete_span(
         sha256=source.sha256,
         clip_start=second_start,
         clip_end=old_end,
+        clip_start_frame=second_start_frame,
+        clip_end_frame=old_end_frame,
         group_id=group.id,
     )
     db.add(second)
