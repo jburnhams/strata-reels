@@ -287,3 +287,31 @@ def test_split_and_delete_span_enforce_two_frame_minimum(engine: Engine, tmp_pat
         # Deleting the entire remaining 2-frame clip is refused (never leaves a 0-length source).
         with pytest.raises(ValueError, match="covers the entire video"):
             sources.delete_span(s, trimmed2, 0.0, 1.0, start_frame=0, end_frame=2, label="chapter")
+
+        # At 30 fps, 2 frames is ~0.067s (< MIN_SPLIT_S=0.1s), but the frame-based path keeps a valid 2-frame head.
+        fast_probe = {
+            "format": {"duration": "2.0", "size": "1000", "format_name": "matroska,webm"},
+            "streams": [
+                {
+                    "index": 0,
+                    "codec_type": "video",
+                    "codec_name": "h264",
+                    "width": 720,
+                    "height": 576,
+                    "r_frame_rate": "30/1",
+                    "avg_frame_rate": "30/1",
+                    "nb_frames": "60",
+                }
+            ],
+        }
+        ff = tmp_path / "fast30.mkv"
+        ff.write_bytes(b"f" * 500)
+        fast_src, _ = sources.add(s, str(ff), probe=answer(fast_probe))
+        s.commit()
+        action3, head3, tail3, _ = sources.delete_span(
+            s, fast_src, 2 / 30, 1.0, start_frame=2, end_frame=30, label="shot"
+        )
+        assert action3 == "split"
+        assert head3.clip_end_frame == 2
+        assert tail3 is not None
+        assert tail3.clip_start_frame == 30

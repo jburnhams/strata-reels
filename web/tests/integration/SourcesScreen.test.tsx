@@ -332,7 +332,10 @@ describe('Sending footage to a project', () => {
     await user.click(screen.getByRole('button', { name: 'Remove from project' }))
     const okDialog = await screen.findByRole('alertdialog')
     await user.click(within(okDialog).getByRole('button', { name: /Remove 2\ssources/ }))
-    await waitFor(() => expect(screen.queryByRole('link', { name: 'interview.wav' })).not.toBeInTheDocument())
-    expect(screen.queryByRole('link', { name: 'beach.mp4' })).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'interview.wav' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'beach.mp4' })).not.toBeInTheDocument()
+    })
   })
 })

@@ -464,8 +464,8 @@ def delete_span(
 
     if rate is not None and first_end_frame is not None and second_start_frame is not None:
         total_end_frame = _total_end_frame(source, rate, effective_end, old_end_frame)
-        keep_before = (first_end_frame - base_frame) >= MIN_PART_FRAMES and start > MIN_SPLIT_S
-        keep_after = (total_end_frame - second_start_frame) >= MIN_PART_FRAMES and (dur - clamped_end) > MIN_SPLIT_S
+        keep_before = (first_end_frame - base_frame) >= MIN_PART_FRAMES
+        keep_after = (total_end_frame - second_start_frame) >= MIN_PART_FRAMES
         after_dur = round(float(rate.time_of(max(0, total_end_frame - second_start_frame))), 6)
     else:
         keep_before = start > MIN_SPLIT_S and (first_end - base_exact) >= MIN_SPLIT_S
