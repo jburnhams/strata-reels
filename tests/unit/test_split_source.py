@@ -234,6 +234,89 @@ def test_make_clip_file_and_media_info_coverage(engine: Engine, tmp_path, monkey
         assert clip_sha == r_silent.payload["sha256"]
 
 
+def test_split_and_delete_span_enforce_two_frame_minimum(engine: Engine, tmp_path):
+    # 2 fps video (0.5s/frame, 10 frames = 5.0s) so 1 frame = 0.5s > MIN_SPLIT_S (0.1s),
+    # isolating the 2-frame minimum from the 0.1s minimum.
+    slow_probe = {
+        "format": {"duration": "5.0", "size": "1000", "format_name": "matroska,webm"},
+        "streams": [
+            {
+                "index": 0,
+                "codec_type": "video",
+                "codec_name": "h264",
+                "width": 720,
+                "height": 576,
+                "r_frame_rate": "2/1",
+                "avg_frame_rate": "2/1",
+                "nb_frames": "10",
+            }
+        ],
+    }
+    with Session(engine) as s:
+        f = tmp_path / "slow.mkv"
+        f.write_bytes(b"s" * 500)
+        src, _ = sources.add(s, str(f), probe=answer(slow_probe))
+        s.commit()
+
+        # Splitting at 0.5s (frame 1) or 4.5s (frame 9) would leave only 1 frame -> rejected.
+        with pytest.raises(ValueError, match="at least 2 frames"):
+            sources.split(s, src, 0.5)
+        with pytest.raises(ValueError, match="at least 2 frames"):
+            sources.split(s, src, 4.5)
+
+        # Deleting [0.5s, 4.5s] leaves only 1 frame at each end -> refused as covering entire video.
+        with pytest.raises(ValueError, match="covers the entire video"):
+            sources.delete_span(s, src, 0.5, 4.5, start_frame=1, end_frame=9, label="chapter")
+
+        # Deleting [0.5s, 2.0s] leaves 1 frame before (< 2) and 6 frames after (>= 2) -> trims start cleanly (no 1-frame stub).
+        action, trimmed, second, _ = sources.delete_span(s, src, 0.5, 2.0, start_frame=1, end_frame=4, label="chapter")
+        assert action == "trim_start"
+        assert second is None
+        assert trimmed.clip_start_frame == 4
+        assert trimmed.duration == 3.0
+
+        # Deleting [1.0s, 2.5s] on the remaining 6 frames (frames 4..10) leaves 2 frames before and 1 frame after (< 2) -> trims end cleanly.
+        action2, trimmed2, second2, _ = sources.delete_span(
+            s, trimmed, 1.0, 2.5, start_frame=2, end_frame=5, label="chapter"
+        )
+        assert action2 == "trim_end"
+        assert second2 is None
+        assert trimmed2.clip_end_frame == 6
+        assert trimmed2.duration == 1.0
+
+        # Deleting the entire remaining 2-frame clip is refused (never leaves a 0-length source).
+        with pytest.raises(ValueError, match="covers the entire video"):
+            sources.delete_span(s, trimmed2, 0.0, 1.0, start_frame=0, end_frame=2, label="chapter")
+
+        # At 30 fps, 2 frames is ~0.067s (< MIN_SPLIT_S=0.1s), but the frame-based path keeps a valid 2-frame head.
+        fast_probe = {
+            "format": {"duration": "2.0", "size": "1000", "format_name": "matroska,webm"},
+            "streams": [
+                {
+                    "index": 0,
+                    "codec_type": "video",
+                    "codec_name": "h264",
+                    "width": 720,
+                    "height": 576,
+                    "r_frame_rate": "30/1",
+                    "avg_frame_rate": "30/1",
+                    "nb_frames": "60",
+                }
+            ],
+        }
+        ff = tmp_path / "fast30.mkv"
+        ff.write_bytes(b"f" * 500)
+        fast_src, _ = sources.add(s, str(ff), probe=answer(fast_probe))
+        s.commit()
+        action3, head3, tail3, _ = sources.delete_span(
+            s, fast_src, 2 / 30, 1.0, start_frame=2, end_frame=30, label="shot"
+        )
+        assert action3 == "split"
+        assert head3.clip_end_frame == 2
+        assert tail3 is not None
+        assert tail3.clip_start_frame == 30
+
+
 def test_sources_frame_rate_and_clip_bounds_edge_cases(engine: Engine, tmp_path):
     from fractions import Fraction
 
