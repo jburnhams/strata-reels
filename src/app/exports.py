@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 from fractions import Fraction
 from typing import Any, Literal, cast
 
@@ -37,6 +38,8 @@ from app.models import Export, Project, Source
 KIND = "export"
 RECIPE = "export-v1"
 OUTPUT = render.Output(crf=18, preset="medium")
+MODEL_TIMEOUT_S = 1800.0
+_START_LOCK = threading.Lock()
 
 ExportKind = Literal["source", "chapter", "scene", "shot"]
 ExportState = Literal["queued", "running", "done", "failed", "cancelled"]
@@ -177,16 +180,40 @@ def _look_key(look_id: str | None, resolved: grade.Look | None) -> dict[str, Any
     return {"id": look_id, "sha256": resolved.to_json()["sha256"], "strength": resolved.strength}
 
 
-def snapshot(db: Session, project: Project, source: Source, kind: ExportKind, item_index: int | None) -> ExportSnapshot:
-    target = resolve_target(db, source, kind, item_index)
+def _slice_pieces(
+    all_pieces: list[tuple[Fraction, Fraction, grade.Grade | None]],
+    start: Fraction,
+    end: Fraction,
+) -> list[tuple[Fraction, Fraction, grade.Grade | None]]:
+    out: list[tuple[Fraction, Fraction, grade.Grade | None]] = []
+    for ps, pe, g in all_pieces:
+        if pe <= start or ps >= end:
+            continue
+        out.append((max(ps, start), min(pe, end), g))
+    return out or [(start, end, None)]
+
+
+@dataclasses.dataclass(frozen=True)
+class _SourceContext:
+    width: int
+    height: int
+    output: render.Output
+    project_look_key: dict[str, Any] | None
+    source_look: grade.Look | None
+    source_look_key: dict[str, Any] | None
+    grain: dict[str, Any] | None
+    all_pieces: list[tuple[Fraction, Fraction, grade.Grade | None]]
+
+
+def _source_context(db: Session, project: Project, source: Source, max_end: Fraction) -> _SourceContext:
     width, height = target_size(source, project.output_height)
     proj_look = looks.resolve(project.look, project.look_strength)
     output = dataclasses.replace(OUTPUT, look=proj_look)
     own_looks = projects.source_looks(db, project)
     src_look_id = own_looks[source.id][0] if source.id in own_looks else None
     src_look = looks.resolve(*own_looks[source.id]) if source.id in own_looks else None
-    found = colour.spans(db, source, target.local_span.start, target.local_span.end, fix=project.neutralise)
-    pieces = [(p.start, p.end, p.grade) for p in found]
+    found = colour.spans(db, source, Fraction(0), max_end, fix=project.neutralise)
+    all_pieces = [(p.start, p.end, p.grade) for p in found]
     grain: dict[str, Any] | None = None
     if project.grain_method is not None:
         grain = {
@@ -194,16 +221,31 @@ def snapshot(db: Session, project: Project, source: Source, kind: ExportKind, it
             "strength": round(float(project.grain_strength), 4),
             "size": round(float(project.grain_size), 4),
         }
-    return ExportSnapshot(
-        target=target,
+    return _SourceContext(
         width=width,
         height=height,
         output=output,
         project_look_key=_look_key(project.look, proj_look),
         source_look=src_look,
         source_look_key=_look_key(src_look_id, src_look),
-        pieces=pieces,
         grain=grain,
+        all_pieces=all_pieces,
+    )
+
+
+def snapshot(db: Session, project: Project, source: Source, kind: ExportKind, item_index: int | None) -> ExportSnapshot:
+    target = resolve_target(db, source, kind, item_index)
+    ctx = _source_context(db, project, source, target.local_span.end)
+    return ExportSnapshot(
+        target=target,
+        width=ctx.width,
+        height=ctx.height,
+        output=ctx.output,
+        project_look_key=ctx.project_look_key,
+        source_look=ctx.source_look,
+        source_look_key=ctx.source_look_key,
+        pieces=_slice_pieces(ctx.all_pieces, target.local_span.start, target.local_span.end),
+        grain=ctx.grain,
     )
 
 
@@ -353,41 +395,42 @@ def start(
 
     snap = snapshot(db, project, source, kind, item_index)
     key = key_of(source, snap)
-    found, is_done = _find_reusable(db, queue, key)
-    if found is not None:
-        return describe(
-            queue,
-            found,
-            snap.target.filename,
-            cached=is_done,
+    with _START_LOCK:
+        found, is_done = _find_reusable(db, queue, key)
+        if found is not None:
+            return describe(
+                queue,
+                found,
+                snap.target.filename,
+                cached=is_done,
+                kind=kind,
+                item_index=item_index,
+                use_requested_target=True,
+            )
+
+        jobs.same_footage(source.path, source.fingerprint)
+        row = Export(
+            project_id=project.id,
+            source_id=source.id,
             kind=kind,
             item_index=item_index,
-            use_requested_target=True,
+            key=key,
+            width=snap.width,
+            height=snap.height,
         )
-
-    jobs.same_footage(source.path, source.fingerprint)
-    row = Export(
-        project_id=project.id,
-        source_id=source.id,
-        kind=kind,
-        item_index=item_index,
-        key=key,
-        width=snap.width,
-        height=snap.height,
-    )
-    db.add(row)
-    db.commit()  # release the write transaction before queue.enqueue opens its own connection (SQLite)
-    job_id = queue.enqueue(
-        KIND,
-        {"export_id": row.id},
-        domain=f"export:{key[:12]}",
-        resources=["disk"],
-        dedupe=True,
-        timeout_s=3600.0,
-    )
-    row.job_id = job_id
-    db.commit()
-    return describe(queue, row, snap.target.filename, cached=False)
+        db.add(row)
+        db.commit()  # release the write transaction before queue.enqueue opens its own connection (SQLite)
+        job_id = queue.enqueue(
+            KIND,
+            {"export_id": row.id},
+            domain=f"export:{key[:12]}",
+            resources=["disk"],
+            dedupe=True,
+            timeout_s=3600.0,
+        )
+        row.job_id = job_id
+        db.commit()
+        return describe(queue, row, snap.target.filename, cached=False)
 
 
 def list_for_source(db: Session, queue: Queue, project: Project, source: Source) -> SourceExportsOut:
@@ -414,14 +457,33 @@ def list_for_source(db: Session, queue: Queue, project: Project, source: Source)
         for i in range(len(sh_rows[0].payload.get("shots", []))):
             targets.append(("shot", i))
 
-    by_key: dict[str, list[tuple[ExportKind, int | None, str]]] = {}
+    resolved: list[TargetSpan] = []
     for kind, idx in targets:
         try:
-            snap = snapshot(db, project, source, kind, idx)
-            k = key_of(source, snap)
+            resolved.append(resolve_target(db, source, kind, idx))
         except (KeyError, ValueError):
             continue
-        by_key.setdefault(k, []).append((kind, idx, snap.target.filename))
+    if not resolved:
+        return out
+
+    max_end = max(t.local_span.end for t in resolved)
+    ctx = _source_context(db, project, source, max_end)
+
+    by_key: dict[str, list[tuple[ExportKind, int | None, str]]] = {}
+    for t in resolved:
+        snap = ExportSnapshot(
+            target=t,
+            width=ctx.width,
+            height=ctx.height,
+            output=ctx.output,
+            project_look_key=ctx.project_look_key,
+            source_look=ctx.source_look,
+            source_look_key=ctx.source_look_key,
+            pieces=_slice_pieces(ctx.all_pieces, t.local_span.start, t.local_span.end),
+            grain=ctx.grain,
+        )
+        k = key_of(source, snap)
+        by_key.setdefault(k, []).append((t.kind, t.item_index, t.filename))
 
     if not by_key:
         return out
@@ -531,15 +593,19 @@ def run_job(db: Session, job: Job) -> dict[str, Any]:
 
         # 2. Upscale / deinterlace / restore via strata-models `video-enhance`.
         report_progress(20, 100, "Enhancing & upscaling")
-        enh_raw = models_client.enhance_video(
-            slice_path,
+        enh_raw = models_client.run(
+            "video-enhance",
+            {
+                "path": os.path.abspath(slice_path),
+                "deinterlace": deinterlace,
+                "field_order": field_order,
+                "prep_size": [src_w, src_h],
+                "size": [snap.width, snap.height],
+                "stills": [],
+                "quality": False,
+            },
             app="reels",
-            deinterlace=deinterlace,
-            field_order=field_order,
-            prep_size=[src_w, src_h],
-            size=[snap.width, snap.height],
-            stills=[],
-            quality=False,
+            timeout=MODEL_TIMEOUT_S,
         )
         enhanced = models_client.EnhancedVideo.from_json(enh_raw)
 
@@ -583,15 +649,19 @@ def run_job(db: Session, job: Job) -> dict[str, Any]:
         if snap.grain is not None:
             report_progress(85, 100, "Applying film grain")
             grain_model = "video-grain-gpu" if snap.grain["method"] == "boolean" else "video-grain"
-            grain_raw = models_client.enhance_video(
-                coloured_path,
+            grain_raw = models_client.run(
+                "video-enhance",
+                {
+                    "path": os.path.abspath(coloured_path),
+                    "sources": [coloured_path],
+                    "grain": snap.grain,
+                    "size": [snap.width, snap.height],
+                    "stills": [],
+                    "quality": False,
+                },
                 app="reels",
                 model=grain_model,
-                sources=[coloured_path],
-                grain=snap.grain,
-                size=[snap.width, snap.height],
-                stills=[],
-                quality=False,
+                timeout=MODEL_TIMEOUT_S,
             )
             grained = models_client.EnhancedVideo.from_json(grain_raw)
             final_src = grained.path

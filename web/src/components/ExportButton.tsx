@@ -9,6 +9,7 @@ export interface ExportButtonProps {
   itemIndex?: number
   label: string
   status?: ExportItem
+  statusError?: string
   onStarted: (item: ExportItem) => void | Promise<void>
 }
 
@@ -18,7 +19,7 @@ function progressLabel(item: ExportItem): string {
   return `${item.progress_text ?? 'Exporting'}${pct}`
 }
 
-export function ExportButton({ sourceId, projectId, kind, itemIndex, label, status, onStarted }: ExportButtonProps) {
+export function ExportButton({ sourceId, projectId, kind, itemIndex, label, status, statusError, onStarted }: ExportButtonProps) {
   const start = useAsyncAction(async () => {
     const res = await api.post('/api/sources/{source_id}/exports', {
       path: { source_id: sourceId },
@@ -50,7 +51,9 @@ export function ExportButton({ sourceId, projectId, kind, itemIndex, label, stat
         <Sparkles aria-hidden />
         {start.phase === 'pending' ? `Starting export…` : status?.state === 'failed' ? `Retry export ${label}` : `Export ${label}`}
       </Button>
-      {(start.error || status?.error) && <Status tone="warning">{start.error ?? status?.error ?? 'Export failed'}</Status>}
+      {(start.error || status?.error || statusError) && (
+        <Status tone="warning">{start.error ?? status?.error ?? statusError ?? 'Export failed'}</Status>
+      )}
     </span>
   )
 }
