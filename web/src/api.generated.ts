@@ -3,6 +3,163 @@
 // regenerate with `strata-api-types <schema> -o <this file>`; CI runs it with --check.
 
 export interface paths {
+    "/api/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Health */
+        get: operations["get_health_api_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_settings_get"];
+        /** Put Settings */
+        put: operations["put_settings_api_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get System */
+        get: operations["get_system_api_system_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Sources */
+        get: operations["get_sources_api_sources_get"];
+        put?: never;
+        /** Post Source */
+        post: operations["post_source_api_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Projects */
+        get: operations["get_projects_api_projects_get"];
+        put?: never;
+        /** Post Project */
+        post: operations["post_project_api_projects_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project */
+        get: operations["get_project_api_projects__project_id__get"];
+        /** Put Project */
+        put: operations["put_project_api_projects__project_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/aspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Project Aspect */
+        put: operations["put_project_aspect_api_projects__project_id__aspect_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Project Resolution */
+        put: operations["put_project_resolution_api_projects__project_id__resolution_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/grain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Project Grain */
+        put: operations["put_project_grain_api_projects__project_id__grain_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/filter-kinds": {
         parameters: {
             query?: never;
@@ -20,15 +177,1765 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/health": {
+    "/api/projects/{project_id}/timeline": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Health */
-        get: operations["get_health_api_health_get"];
+        /** Get Timeline */
+        get: operations["get_timeline_api_projects__project_id__timeline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Timeline Revisions */
+        get: operations["get_timeline_revisions_api_projects__project_id__timeline_revisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Timeline Add */
+        post: operations["post_timeline_add_api_projects__project_id__timeline_add_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/add-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Timeline Add All */
+        post: operations["post_timeline_add_all_api_projects__project_id__timeline_add_all_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/align": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Timeline Align */
+        post: operations["post_timeline_align_api_projects__project_id__timeline_align_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Timeline Edit */
+        post: operations["post_timeline_edit_api_projects__project_id__timeline_edit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/subtracted/{shot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Timeline Subtracted
+         * @description Stream one half (`clean` or `bleed`) of a shot's main audio or stem split against the timeline's reference backing track.
+         */
+        get: operations["get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Timeline Levels
+         * @description Per-track perceived loudness (integrated LUFS) for every audio track and stem on the timeline.
+         */
+        get: operations["get_timeline_levels_api_projects__project_id__timeline_levels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/visionmixer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Timeline Visionmixer
+         * @description Compute the active visionmixer filter's layout plan, or full-screen pan-and-scan when project aspect_ratio is set.
+         */
+        get: operations["get_timeline_visionmixer_api_projects__project_id__timeline_visionmixer_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/still": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Timeline Still
+         * @description Export a full-resolution, full-pipeline PNG still of the project's timeline at `at` seconds.
+         */
+        get: operations["get_timeline_still_api_projects__project_id__timeline_still_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/songs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Songs */
+        get: operations["get_project_songs_api_projects__project_id__songs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project People */
+        get: operations["get_project_people_api_projects__project_id__people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/motion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Motion */
+        get: operations["get_project_motion_api_projects__project_id__motion_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/motion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Source Motion */
+        get: operations["get_source_motion_api_sources__source_id__motion_get"];
+        put?: never;
+        /** Post Source Motion */
+        post: operations["post_source_motion_api_sources__source_id__motion_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/looks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Looks */
+        get: operations["get_looks_api_looks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/looks/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Look Export */
+        get: operations["get_look_export_api_looks_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/looks/video-previews/{key}.mp4": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Look Video Preview */
+        get: operations["get_look_video_preview_api_looks_video_previews__key__mp4_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Project Look */
+        put: operations["put_project_look_api_projects__project_id__look_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/sources/{source_id}/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Source Look */
+        put: operations["put_source_look_api_projects__project_id__sources__source_id__look_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Colour Studio */
+        get: operations["get_colour_studio_api_projects__project_id__colour_studio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio/{source_id}/{way}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Colour Studio Picture */
+        get: operations["get_colour_studio_picture_api_projects__project_id__colour_studio__source_id___way__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio/{source_id}/preview-video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Colour Studio Preview Video */
+        post: operations["post_colour_studio_preview_video_api_projects__project_id__colour_studio__source_id__preview_video_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Colour Studio Apply */
+        put: operations["put_colour_studio_apply_api_projects__project_id__colour_studio_apply_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio/fit-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Colour Studio Fit Reference */
+        post: operations["post_colour_studio_fit_reference_api_projects__project_id__colour_studio_fit_reference_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio/match-set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Colour Studio Match Set */
+        post: operations["post_colour_studio_match_set_api_projects__project_id__colour_studio_match_set_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/colour-studio/apply-set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Colour Studio Apply Set */
+        put: operations["put_colour_studio_apply_set_api_projects__project_id__colour_studio_apply_set_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/look/samples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Look Samples */
+        get: operations["get_look_samples_api_projects__project_id__look_samples_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/look/samples/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Look Sample */
+        get: operations["get_look_sample_api_projects__project_id__look_samples__n__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Project Source */
+        post: operations["post_project_source_api_projects__project_id__sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Upload
+         * @description A file sent from the browser as the request body: streamed to the project's folder, then added to the project as a
+         *     source (201; 200 when its content was already a source). 400 for a file that is not footage, 404 for no such project.
+         */
+        put: operations["put_upload_api_projects__project_id__uploads_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Project Source */
+        delete: operations["delete_project_source_api_projects__project_id__sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Split Source */
+        post: operations["post_split_source_api_sources__source_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/chapters/{chapter}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Chapter Segment */
+        delete: operations["delete_chapter_segment_api_sources__source_id__chapters__chapter__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/scenes/{scene}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Scene Segment */
+        delete: operations["delete_scene_segment_api_sources__source_id__scenes__scene__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/shots/{shot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Shot Segment */
+        delete: operations["delete_shot_segment_api_sources__source_id__shots__shot__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/source-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Source Group */
+        post: operations["post_source_group_api_source_groups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/source-groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Source Group */
+        get: operations["get_source_group_api_source_groups__group_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Source Group */
+        delete: operations["delete_source_group_api_source_groups__group_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Source Group */
+        patch: operations["patch_source_group_api_source_groups__group_id__patch"];
+        trace?: never;
+    };
+    "/api/source-groups/{group_id}/members/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Source Group Member */
+        delete: operations["delete_source_group_member_api_source_groups__group_id__members__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Source */
+        get: operations["get_source_api_sources__source_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/scenes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Scenes */
+        get: operations["get_scenes_api_sources__source_id__scenes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/scenes/{scene}/chapter-mark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Chapter Mark */
+        put: operations["put_chapter_mark_api_sources__source_id__scenes__scene__chapter_mark_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/shots/{shot}/scene-mark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Scene Mark */
+        put: operations["put_scene_mark_api_sources__source_id__shots__shot__scene_mark_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/scenes/{scene}/chapter-title": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Chapter Title */
+        put: operations["put_chapter_title_api_sources__source_id__scenes__scene__chapter_title_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/scenes/{scene}/chapter-capture-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Chapter Capture Date */
+        put: operations["put_chapter_capture_date_api_sources__source_id__scenes__scene__chapter_capture_date_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/scenes/{scene}/capture-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Scene Capture Date */
+        put: operations["put_scene_capture_date_api_sources__source_id__scenes__scene__capture_date_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/shots/{shot}/capture-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Cut Capture Date */
+        put: operations["put_cut_capture_date_api_sources__source_id__shots__shot__capture_date_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get People */
+        get: operations["get_people_api_sources__source_id__people_get"];
+        put?: never;
+        /** Post People */
+        post: operations["post_people_api_sources__source_id__people_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/colour": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Colour */
+        get: operations["get_colour_api_sources__source_id__colour_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/colour/{start_frame}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Colour */
+        put: operations["put_colour_api_sources__source_id__colour__start_frame__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/capture-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Capture Date */
+        get: operations["get_capture_date_api_sources__source_id__capture_date_get"];
+        /** Put Capture Date */
+        put: operations["put_capture_date_api_sources__source_id__capture_date_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/cast-references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cast References */
+        get: operations["get_cast_references_api_sources__source_id__cast_references_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/cast-ages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cast Ages */
+        get: operations["get_cast_ages_api_sources__source_id__cast_ages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/cast-reference-packs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cast Reference Packs */
+        get: operations["get_cast_reference_packs_api_sources__source_id__cast_reference_packs_get"];
+        put?: never;
+        /** Post Cast Reference Packs */
+        post: operations["post_cast_reference_packs_api_sources__source_id__cast_reference_packs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people/{identity_id}/reference-packs/{pack_id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Regenerate Pack Slot */
+        post: operations["post_regenerate_pack_slot_api_people__identity_id__reference_packs__pack_id__regenerate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people/{identity_id}/reference-packs/{pack_id}/images/{pose}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Pack Image */
+        get: operations["get_pack_image_api_people__identity_id__reference_packs__pack_id__images__pose__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Known */
+        get: operations["get_known_api_people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/speakers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Speakers */
+        get: operations["get_speakers_api_sources__source_id__speakers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/speakers/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Speaker Marks */
+        put: operations["put_speaker_marks_api_sources__source_id__speakers_marks_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/speakers/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Speaker Compare */
+        post: operations["post_speaker_compare_api_sources__source_id__speakers_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/speakers/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Speaker Labels */
+        get: operations["get_speaker_labels_api_sources__source_id__speakers_labels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/speakers/{result_id}/tracks/{speaker}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Speaker Track */
+        get: operations["get_speaker_track_api_sources__source_id__speakers__result_id__tracks__speaker__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stems */
+        get: operations["get_stems_api_sources__source_id__stems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems/separate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Stems Separate */
+        post: operations["post_stems_separate_api_sources__source_id__stems_separate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/songs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Songs */
+        get: operations["get_songs_api_sources__source_id__songs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/songs/identify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Songs Identify
+         * @description Ask the recognition service about the music stem. A person's request only: the clips leave this machine.
+         */
+        post: operations["post_songs_identify_api_sources__source_id__songs_identify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems/speakers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Stems Speakers */
+        post: operations["post_stems_speakers_api_sources__source_id__stems_speakers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems/file/{stem_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stem File */
+        get: operations["get_stem_file_api_sources__source_id__stems_file__stem_key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems/peaks/{stem_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stem Peaks */
+        get: operations["get_stem_peaks_api_sources__source_id__stems_peaks__stem_key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems/identify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Stems Identify */
+        post: operations["post_stems_identify_api_sources__source_id__stems_identify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stems/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Stems Confirm */
+        post: operations["post_stems_confirm_api_sources__source_id__stems_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Transcript */
+        get: operations["get_transcript_api_sources__source_id__transcript_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/peaks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Peaks */
+        get: operations["get_peaks_api_sources__source_id__peaks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/proxy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Proxy */
+        get: operations["get_proxy_api_sources__source_id__proxy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/still": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Source Still
+         * @description Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds.
+         */
+        get: operations["get_source_still_api_sources__source_id__still_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Source Ratings
+         * @description List all active 1-5 moment ratings on a source video, sorted by timestamp.
+         */
+        get: operations["get_source_ratings_api_sources__source_id__ratings_get"];
+        put?: never;
+        /**
+         * Post Source Rating
+         * @description Record a 1-5 moment rating at `body.at` seconds on a source video.
+         */
+        post: operations["post_source_rating_api_sources__source_id__ratings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/ratings/{rating_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Source Rating
+         * @description Withdraw an existing moment rating on a source video.
+         */
+        delete: operations["delete_source_rating_api_sources__source_id__ratings__rating_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Patch Source Rating
+         * @description Change the 1-5 score of an existing moment rating on a source video.
+         */
+        patch: operations["patch_source_rating_api_sources__source_id__ratings__rating_id__patch"];
+        trace?: never;
+    };
+    "/api/sources/{source_id}/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Audio
+         * @description Stream a source's main audio (the file directly for audio-only sources, or the proxy MP4 for videos).
+         */
+        get: operations["get_audio_api_sources__source_id__audio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/thumbnails/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Thumbnail */
+        get: operations["get_thumbnail_api_sources__source_id__thumbnails__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/keyframes/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Keyframe */
+        get: operations["get_keyframe_api_sources__source_id__keyframes__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/chapters/{chapter}/clip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Chapter Clip */
+        get: operations["get_chapter_clip_api_sources__source_id__chapters__chapter__clip_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/scenes/{scene}/clip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Scene Clip */
+        get: operations["get_scene_clip_api_sources__source_id__scenes__scene__clip_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/shots/{shot}/clip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Shot Clip */
+        get: operations["get_shot_clip_api_sources__source_id__shots__shot__clip_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Reels */
+        get: operations["get_reels_api_reels_get"];
+        put?: never;
+        /** Post Reel */
+        post: operations["post_reel_api_reels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Reel */
+        get: operations["get_reel_api_reels__reel_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/still": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reel Still
+         * @description Export a full-resolution, full-pipeline PNG still of a reel at `at` seconds.
+         */
+        get: operations["get_reel_still_api_reels__reel_id__still_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/revisions/{revision_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Revision */
+        get: operations["get_revision_api_reels__reel_id__revisions__revision_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Plan */
+        post: operations["post_plan_api_reels__reel_id__plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/revisions/{revision_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Accept */
+        post: operations["post_accept_api_reels__reel_id__revisions__revision_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/revisions/{revision_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Reject */
+        post: operations["post_reject_api_reels__reel_id__revisions__revision_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/constraints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Constraint */
+        post: operations["post_constraint_api_reels__reel_id__constraints_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/constraints/{override_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Constraint */
+        delete: operations["delete_constraint_api_reels__reel_id__constraints__override_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/revisions/{revision_id}/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Render */
+        post: operations["post_render_api_reels__reel_id__revisions__revision_id__render_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/renders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Renders */
+        get: operations["get_renders_api_reels__reel_id__renders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/renders/{render_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Render */
+        get: operations["get_render_api_reels__reel_id__renders__render_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reels/{reel_id}/renders/{render_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Render File */
+        get: operations["get_render_file_api_reels__reel_id__renders__render_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Timeline Render */
+        post: operations["post_timeline_render_api_projects__project_id__timeline_render_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/renders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Timeline Renders */
+        get: operations["get_timeline_renders_api_projects__project_id__timeline_renders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/renders/{render_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Timeline Render */
+        get: operations["get_timeline_render_api_projects__project_id__timeline_renders__render_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/renders/{render_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Timeline Render File */
+        get: operations["get_timeline_render_file_api_projects__project_id__timeline_renders__render_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Source Exports */
+        get: operations["get_source_exports_api_sources__source_id__exports_get"];
+        put?: never;
+        /** Post Source Export */
+        post: operations["post_source_export_api_sources__source_id__exports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exports/{export_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Export File */
+        get: operations["get_export_file_api_exports__export_id__file_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -122,1844 +2029,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/looks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Looks */
-        get: operations["get_looks_api_looks_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/looks/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Look Export */
-        get: operations["get_look_export_api_looks_export_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/looks/video-previews/{key}.mp4": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Look Video Preview */
-        get: operations["get_look_video_preview_api_looks_video_previews__key__mp4_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/people": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Known */
-        get: operations["get_known_api_people_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/people/{identity_id}/reference-packs/{pack_id}/images/{pose}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Pack Image */
-        get: operations["get_pack_image_api_people__identity_id__reference_packs__pack_id__images__pose__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/people/{identity_id}/reference-packs/{pack_id}/regenerate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Regenerate Pack Slot */
-        post: operations["post_regenerate_pack_slot_api_people__identity_id__reference_packs__pack_id__regenerate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Projects */
-        get: operations["get_projects_api_projects_get"];
-        put?: never;
-        /** Post Project */
-        post: operations["post_project_api_projects_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project */
-        get: operations["get_project_api_projects__project_id__get"];
-        /** Put Project */
-        put: operations["put_project_api_projects__project_id__put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/aspect": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Project Aspect */
-        put: operations["put_project_aspect_api_projects__project_id__aspect_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/colour-studio": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Colour Studio */
-        get: operations["get_colour_studio_api_projects__project_id__colour_studio_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/colour-studio/apply": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Colour Studio Apply */
-        put: operations["put_colour_studio_apply_api_projects__project_id__colour_studio_apply_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/colour-studio/apply-set": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Colour Studio Apply Set */
-        put: operations["put_colour_studio_apply_set_api_projects__project_id__colour_studio_apply_set_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/colour-studio/fit-reference": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Colour Studio Fit Reference */
-        post: operations["post_colour_studio_fit_reference_api_projects__project_id__colour_studio_fit_reference_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/colour-studio/match-set": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Colour Studio Match Set */
-        post: operations["post_colour_studio_match_set_api_projects__project_id__colour_studio_match_set_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/colour-studio/{source_id}/preview-video": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Colour Studio Preview Video */
-        post: operations["post_colour_studio_preview_video_api_projects__project_id__colour_studio__source_id__preview_video_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/colour-studio/{source_id}/{way}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Colour Studio Picture */
-        get: operations["get_colour_studio_picture_api_projects__project_id__colour_studio__source_id___way__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/look": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Project Look */
-        put: operations["put_project_look_api_projects__project_id__look_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/look/samples": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Look Samples */
-        get: operations["get_look_samples_api_projects__project_id__look_samples_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/look/samples/{n}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Look Sample */
-        get: operations["get_look_sample_api_projects__project_id__look_samples__n__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/motion": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project Motion */
-        get: operations["get_project_motion_api_projects__project_id__motion_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/people": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project People */
-        get: operations["get_project_people_api_projects__project_id__people_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/songs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project Songs */
-        get: operations["get_project_songs_api_projects__project_id__songs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/sources": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Project Source */
-        post: operations["post_project_source_api_projects__project_id__sources_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/sources/{source_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Project Source */
-        delete: operations["delete_project_source_api_projects__project_id__sources__source_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/sources/{source_id}/look": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Source Look */
-        put: operations["put_source_look_api_projects__project_id__sources__source_id__look_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Timeline */
-        get: operations["get_timeline_api_projects__project_id__timeline_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/add": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Timeline Add */
-        post: operations["post_timeline_add_api_projects__project_id__timeline_add_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/add-all": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Timeline Add All */
-        post: operations["post_timeline_add_all_api_projects__project_id__timeline_add_all_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/align": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Timeline Align */
-        post: operations["post_timeline_align_api_projects__project_id__timeline_align_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/edit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Timeline Edit */
-        post: operations["post_timeline_edit_api_projects__project_id__timeline_edit_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/levels": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Timeline Levels
-         * @description Per-track perceived loudness (integrated LUFS) for every audio track and stem on the timeline.
-         */
-        get: operations["get_timeline_levels_api_projects__project_id__timeline_levels_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/render": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Timeline Render */
-        post: operations["post_timeline_render_api_projects__project_id__timeline_render_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/renders": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Timeline Renders */
-        get: operations["get_timeline_renders_api_projects__project_id__timeline_renders_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/renders/{render_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Timeline Render */
-        get: operations["get_timeline_render_api_projects__project_id__timeline_renders__render_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/renders/{render_id}/file": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Timeline Render File */
-        get: operations["get_timeline_render_file_api_projects__project_id__timeline_renders__render_id__file_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/revisions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Timeline Revisions */
-        get: operations["get_timeline_revisions_api_projects__project_id__timeline_revisions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/still": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Timeline Still
-         * @description Export a full-resolution, full-pipeline PNG still of the project's timeline at `at` seconds.
-         */
-        get: operations["get_timeline_still_api_projects__project_id__timeline_still_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/subtracted/{shot_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Timeline Subtracted
-         * @description Stream one half (`clean` or `bleed`) of a shot's main audio or stem split against the timeline's reference backing track.
-         */
-        get: operations["get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/timeline/visionmixer": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Timeline Visionmixer
-         * @description Compute the active visionmixer filter's layout plan, or full-screen pan-and-scan when project aspect_ratio is set.
-         */
-        get: operations["get_timeline_visionmixer_api_projects__project_id__timeline_visionmixer_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/projects/{project_id}/uploads": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Put Upload
-         * @description A file sent from the browser as the request body: streamed to the project's folder, then added to the project as a
-         *     source (201; 200 when its content was already a source). 400 for a file that is not footage, 404 for no such project.
-         */
-        put: operations["put_upload_api_projects__project_id__uploads_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Reels */
-        get: operations["get_reels_api_reels_get"];
-        put?: never;
-        /** Post Reel */
-        post: operations["post_reel_api_reels_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Reel */
-        get: operations["get_reel_api_reels__reel_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}/constraints": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Constraint */
-        post: operations["post_constraint_api_reels__reel_id__constraints_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}/constraints/{override_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Constraint */
-        delete: operations["delete_constraint_api_reels__reel_id__constraints__override_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}/plan": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Plan */
-        post: operations["post_plan_api_reels__reel_id__plan_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}/renders": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Renders */
-        get: operations["get_renders_api_reels__reel_id__renders_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}/renders/{render_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Render */
-        get: operations["get_render_api_reels__reel_id__renders__render_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}/renders/{render_id}/file": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Render File */
-        get: operations["get_render_file_api_reels__reel_id__renders__render_id__file_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}/revisions/{revision_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Revision */
-        get: operations["get_revision_api_reels__reel_id__revisions__revision_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}/revisions/{revision_id}/accept": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Accept */
-        post: operations["post_accept_api_reels__reel_id__revisions__revision_id__accept_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}/revisions/{revision_id}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Reject */
-        post: operations["post_reject_api_reels__reel_id__revisions__revision_id__reject_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}/revisions/{revision_id}/render": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Render */
-        post: operations["post_render_api_reels__reel_id__revisions__revision_id__render_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/reels/{reel_id}/still": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Reel Still
-         * @description Export a full-resolution, full-pipeline PNG still of a reel at `at` seconds.
-         */
-        get: operations["get_reel_still_api_reels__reel_id__still_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Settings */
-        get: operations["get_settings_api_settings_get"];
-        /** Put Settings */
-        put: operations["put_settings_api_settings_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/source-groups": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Source Group */
-        post: operations["post_source_group_api_source_groups_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/source-groups/{group_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Source Group */
-        get: operations["get_source_group_api_source_groups__group_id__get"];
-        put?: never;
-        post?: never;
-        /** Delete Source Group */
-        delete: operations["delete_source_group_api_source_groups__group_id__delete"];
-        options?: never;
-        head?: never;
-        /** Patch Source Group */
-        patch: operations["patch_source_group_api_source_groups__group_id__patch"];
-        trace?: never;
-    };
-    "/api/source-groups/{group_id}/members/{source_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Source Group Member */
-        delete: operations["delete_source_group_member_api_source_groups__group_id__members__source_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Sources */
-        get: operations["get_sources_api_sources_get"];
-        put?: never;
-        /** Post Source */
-        post: operations["post_source_api_sources_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Source */
-        get: operations["get_source_api_sources__source_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/audio": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Audio
-         * @description Stream a source's main audio (the file directly for audio-only sources, or the proxy MP4 for videos).
-         */
-        get: operations["get_audio_api_sources__source_id__audio_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/capture-date": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Capture Date */
-        get: operations["get_capture_date_api_sources__source_id__capture_date_get"];
-        /** Put Capture Date */
-        put: operations["put_capture_date_api_sources__source_id__capture_date_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/cast-ages": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Cast Ages */
-        get: operations["get_cast_ages_api_sources__source_id__cast_ages_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/cast-reference-packs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Cast Reference Packs */
-        get: operations["get_cast_reference_packs_api_sources__source_id__cast_reference_packs_get"];
-        put?: never;
-        /** Post Cast Reference Packs */
-        post: operations["post_cast_reference_packs_api_sources__source_id__cast_reference_packs_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/cast-references": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Cast References */
-        get: operations["get_cast_references_api_sources__source_id__cast_references_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/chapters/{chapter}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Chapter Segment */
-        delete: operations["delete_chapter_segment_api_sources__source_id__chapters__chapter__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/chapters/{chapter}/clip": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Chapter Clip */
-        get: operations["get_chapter_clip_api_sources__source_id__chapters__chapter__clip_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/colour": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Colour */
-        get: operations["get_colour_api_sources__source_id__colour_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/colour/{start_frame}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Colour */
-        put: operations["put_colour_api_sources__source_id__colour__start_frame__put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/keyframes/{name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Keyframe */
-        get: operations["get_keyframe_api_sources__source_id__keyframes__name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/motion": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Source Motion */
-        get: operations["get_source_motion_api_sources__source_id__motion_get"];
-        put?: never;
-        /** Post Source Motion */
-        post: operations["post_source_motion_api_sources__source_id__motion_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/peaks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Peaks */
-        get: operations["get_peaks_api_sources__source_id__peaks_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/people": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get People */
-        get: operations["get_people_api_sources__source_id__people_get"];
-        put?: never;
-        /** Post People */
-        post: operations["post_people_api_sources__source_id__people_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/proxy": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Proxy */
-        get: operations["get_proxy_api_sources__source_id__proxy_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/ratings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Source Ratings
-         * @description List all active 1-5 moment ratings on a source video, sorted by timestamp.
-         */
-        get: operations["get_source_ratings_api_sources__source_id__ratings_get"];
-        put?: never;
-        /**
-         * Post Source Rating
-         * @description Record a 1-5 moment rating at `body.at` seconds on a source video.
-         */
-        post: operations["post_source_rating_api_sources__source_id__ratings_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/ratings/{rating_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete Source Rating
-         * @description Withdraw an existing moment rating on a source video.
-         */
-        delete: operations["delete_source_rating_api_sources__source_id__ratings__rating_id__delete"];
-        options?: never;
-        head?: never;
-        /**
-         * Patch Source Rating
-         * @description Change the 1-5 score of an existing moment rating on a source video.
-         */
-        patch: operations["patch_source_rating_api_sources__source_id__ratings__rating_id__patch"];
-        trace?: never;
-    };
-    "/api/sources/{source_id}/scenes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Scenes */
-        get: operations["get_scenes_api_sources__source_id__scenes_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/scenes/{scene}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Scene Segment */
-        delete: operations["delete_scene_segment_api_sources__source_id__scenes__scene__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/scenes/{scene}/capture-date": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Scene Capture Date */
-        put: operations["put_scene_capture_date_api_sources__source_id__scenes__scene__capture_date_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/scenes/{scene}/chapter-capture-date": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Chapter Capture Date */
-        put: operations["put_chapter_capture_date_api_sources__source_id__scenes__scene__chapter_capture_date_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/scenes/{scene}/chapter-mark": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Chapter Mark */
-        put: operations["put_chapter_mark_api_sources__source_id__scenes__scene__chapter_mark_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/scenes/{scene}/chapter-title": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Chapter Title */
-        put: operations["put_chapter_title_api_sources__source_id__scenes__scene__chapter_title_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/scenes/{scene}/clip": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Scene Clip */
-        get: operations["get_scene_clip_api_sources__source_id__scenes__scene__clip_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/shots/{shot}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Shot Segment */
-        delete: operations["delete_shot_segment_api_sources__source_id__shots__shot__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/shots/{shot}/capture-date": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Cut Capture Date */
-        put: operations["put_cut_capture_date_api_sources__source_id__shots__shot__capture_date_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/shots/{shot}/clip": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Shot Clip */
-        get: operations["get_shot_clip_api_sources__source_id__shots__shot__clip_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/shots/{shot}/scene-mark": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Scene Mark */
-        put: operations["put_scene_mark_api_sources__source_id__shots__shot__scene_mark_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/songs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Songs */
-        get: operations["get_songs_api_sources__source_id__songs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/songs/identify": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Post Songs Identify
-         * @description Ask the recognition service about the music stem. A person's request only: the clips leave this machine.
-         */
-        post: operations["post_songs_identify_api_sources__source_id__songs_identify_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/speakers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Speakers */
-        get: operations["get_speakers_api_sources__source_id__speakers_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/speakers/compare": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Speaker Compare */
-        post: operations["post_speaker_compare_api_sources__source_id__speakers_compare_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/speakers/labels": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Speaker Labels */
-        get: operations["get_speaker_labels_api_sources__source_id__speakers_labels_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/speakers/marks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Speaker Marks */
-        put: operations["put_speaker_marks_api_sources__source_id__speakers_marks_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/speakers/{result_id}/tracks/{speaker}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Speaker Track */
-        get: operations["get_speaker_track_api_sources__source_id__speakers__result_id__tracks__speaker__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/split": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Split Source */
-        post: operations["post_split_source_api_sources__source_id__split_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/stems": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Stems */
-        get: operations["get_stems_api_sources__source_id__stems_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/stems/confirm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Stems Confirm */
-        post: operations["post_stems_confirm_api_sources__source_id__stems_confirm_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/stems/file/{stem_key}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Stem File */
-        get: operations["get_stem_file_api_sources__source_id__stems_file__stem_key__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/stems/identify": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Stems Identify */
-        post: operations["post_stems_identify_api_sources__source_id__stems_identify_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/stems/peaks/{stem_key}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Stem Peaks */
-        get: operations["get_stem_peaks_api_sources__source_id__stems_peaks__stem_key__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/stems/separate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Stems Separate */
-        post: operations["post_stems_separate_api_sources__source_id__stems_separate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/stems/speakers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Stems Speakers */
-        post: operations["post_stems_speakers_api_sources__source_id__stems_speakers_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/still": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Source Still
-         * @description Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds.
-         */
-        get: operations["get_source_still_api_sources__source_id__still_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/thumbnails/{name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Thumbnail */
-        get: operations["get_thumbnail_api_sources__source_id__thumbnails__name__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sources/{source_id}/transcript": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Transcript */
-        get: operations["get_transcript_api_sources__source_id__transcript_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/system": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get System */
-        get: operations["get_system_api_system_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/workflows/tape/subjects": {
         parameters: {
             query?: never;
@@ -1994,23 +2063,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/workflows/tape/subjects/{subject}/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Run Subject */
-        post: operations["run_subject_api_workflows_tape_subjects__subject__run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/workflows/tape/subjects/{subject}/stages/{stage}": {
         parameters: {
             query?: never;
@@ -2022,6 +2074,23 @@ export interface paths {
         get: operations["stage_history_api_workflows_tape_subjects__subject__stages__stage__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/tape/subjects/{subject}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Subject */
+        post: operations["run_subject_api_workflows_tape_subjects__subject__run_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2071,8 +2140,7 @@ export interface components {
          * @description The updated timeline after aligning clips to a reference track, plus per-clip alignment details.
          */
         AlignTimelineOut: {
-            /** Alignments */
-            alignments: components["schemas"]["AlignmentOut"][];
+            timeline: components["schemas"]["TimelineOut"];
             /** Reference Shot Id */
             reference_shot_id: string;
             /** Reference Source Name */
@@ -2082,37 +2150,14 @@ export interface components {
              * @description seconds the whole timeline was shifted right to preserve pre-roll
              */
             shift_s: number;
-            timeline: components["schemas"]["TimelineOut"];
+            /** Alignments */
+            alignments: components["schemas"]["AlignmentOut"][];
         };
         /**
          * AlignmentOut
          * @description How one shot on the timeline was aligned to the reference track.
          */
         AlignmentOut: {
-            /** Applied */
-            applied: boolean;
-            /**
-             * Confidence
-             * @description signal strength (SNR for gcc-phat, z-score for chroma, matches for transcript)
-             */
-            confidence: number;
-            /** Detail */
-            detail: string | null;
-            /**
-             * Drift Ppm
-             * @default 0
-             */
-            drift_ppm: number;
-            /**
-             * Method
-             * @enum {string}
-             */
-            method: "gcc-phat" | "chroma" | "transcript" | "unchanged";
-            /**
-             * Offset S
-             * @description seconds the clip starts relative to the reference track (negative = pre-roll)
-             */
-            offset_s: number;
             /** Shot Id */
             shot_id: string;
             /** Source Id */
@@ -2120,47 +2165,71 @@ export interface components {
             /** Source Name */
             source_name: string;
             /**
+             * Offset S
+             * @description seconds the clip starts relative to the reference track (negative = pre-roll)
+             */
+            offset_s: number;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "gcc-phat" | "chroma" | "transcript" | "unchanged";
+            /**
+             * Confidence
+             * @description signal strength (SNR for gcc-phat, z-score for chroma, matches for transcript)
+             */
+            confidence: number;
+            /** Applied */
+            applied: boolean;
+            /**
              * Speed
              * @default 1
              */
             speed: number;
             /**
+             * Drift Ppm
+             * @default 0
+             */
+            drift_ppm: number;
+            /**
              * Sync Points Count
              * @default 0
              */
             sync_points_count: number;
+            /** Detail */
+            detail: string | null;
         };
         /**
          * Analysis
          * @description Which of the source's results exist, for the page's finding and its waiting words.
          */
         Analysis: {
-            /**
-             * Cast
-             * @description who is in each scene is known (the people are named, or skipped)
-             */
-            cast: boolean;
-            /** Chapters */
-            chapters: boolean;
-            /** Described */
-            described: number;
-            /** Faces */
-            faces: boolean;
-            /** Named */
-            named: number;
-            /** Peaks */
-            peaks: boolean;
             /** Proxy */
             proxy: boolean;
-            /** Shots */
-            shots: number | null;
             /** Thumbnails */
             thumbnails: boolean;
+            /** Peaks */
+            peaks: boolean;
+            /** Shots */
+            shots: number | null;
             /**
              * Transcript
              * @description None for a source with no sound
              */
             transcript: boolean | null;
+            /** Faces */
+            faces: boolean;
+            /**
+             * Cast
+             * @description who is in each scene is known (the people are named, or skipped)
+             */
+            cast: boolean;
+            /** Described */
+            described: number;
+            /** Chapters */
+            chapters: boolean;
+            /** Named */
+            named: number;
         };
         /**
          * AnswerIn
@@ -2168,6 +2237,8 @@ export interface components {
          *     already), say they are not faces, or skip them.
          */
         AnswerIn: {
+            /** Tracks */
+            tracks: string[];
             /**
              * Answer
              * @enum {string}
@@ -2177,29 +2248,27 @@ export interface components {
             name?: string | null;
             /** Person */
             person?: number | null;
-            /** Tracks */
-            tracks: string[];
         };
         /** AnswerOut */
         AnswerOut: {
-            /** Confusion */
-            confusion: number | null;
-            /** Der */
-            der: number | null;
-            /** False Alarm */
-            false_alarm: number | null;
             /** Id */
             id: string;
-            /** Miss */
-            miss: number | null;
             /** Model */
             model: string | null;
-            /** Tracks */
-            tracks: components["schemas"]["VoiceTrack"][];
-            /** Turns */
-            turns: components["schemas"]["TurnOut"][];
             /** Voices */
             voices: number;
+            /** Turns */
+            turns: components["schemas"]["TurnOut"][];
+            /** Tracks */
+            tracks: components["schemas"]["VoiceTrack"][];
+            /** Der */
+            der: number | null;
+            /** Miss */
+            miss: number | null;
+            /** False Alarm */
+            false_alarm: number | null;
+            /** Confusion */
+            confusion: number | null;
         };
         /**
          * Approval
@@ -2240,6 +2309,10 @@ export interface components {
          * @description Computed ages for named cast members across video, chapters and scenes, plus everyone missing a DOB.
          */
         CastAges: {
+            /** Missing Dob */
+            missing_dob: components["schemas"]["MissingDob"][];
+            /** People */
+            people: components["schemas"]["PersonAgeSummary"][];
             /** By Chapter */
             by_chapter: {
                 [key: string]: components["schemas"]["PersonAgeAt"][];
@@ -2248,10 +2321,6 @@ export interface components {
             by_scene: {
                 [key: string]: components["schemas"]["PersonAgeAt"][];
             };
-            /** Missing Dob */
-            missing_dob: components["schemas"]["MissingDob"][];
-            /** People */
-            people: components["schemas"]["PersonAgeSummary"][];
         };
         /**
          * CastPersonPacks
@@ -2260,34 +2329,34 @@ export interface components {
         CastPersonPacks: {
             /** Identity Id */
             identity_id: number;
-            /** Missing Ages */
-            missing_ages: number[];
+            /** Name */
+            name: string | null;
             /**
              * Missing Dob
              * @default false
              */
             missing_dob: boolean;
-            /** Name */
-            name: string | null;
-            /** Packs */
-            packs: components["schemas"]["ReferencePack"][];
             /** Target Ages */
             target_ages: number[];
+            /** Missing Ages */
+            missing_ages: number[];
+            /** Packs */
+            packs: components["schemas"]["ReferencePack"][];
         };
         /**
          * CastPersonReferences
          * @description One named cast member's consent state and ranked reference bundle from strata-models.
          */
         CastPersonReferences: {
+            /** Identity Id */
+            identity_id: number;
+            /** Name */
+            name: string | null;
             /**
              * Allowed
              * @default true
              */
             allowed: boolean;
-            /** Identity Id */
-            identity_id: number;
-            /** Name */
-            name: string | null;
             /** Reason */
             reason: string | null;
             /** References */
@@ -2298,20 +2367,20 @@ export interface components {
          * @description One selected reference face for restoring a cast member on this tape.
          */
         CastReference: {
-            /** Age Gap Years */
-            age_gap_years: number | null;
-            /** Crop */
-            crop: string;
             /** Face Id */
             face_id: number;
             /** Image Id */
             image_id: number;
+            /** Crop */
+            crop: string;
+            /** Taken At */
+            taken_at: number | null;
+            /** Age Gap Years */
+            age_gap_years: number | null;
             /** Iod Px */
             iod_px: number | null;
             /** Norm */
             norm: number | null;
-            /** Taken At */
-            taken_at: number | null;
             /**
              * Weight
              * @default 1
@@ -2346,40 +2415,40 @@ export interface components {
          *     boundary that starts it is and why, and its name (`None` before the name step has run for it).
          */
         Chapter: {
-            /** @description date override set on this chapter, if any */
-            capture_date: components["schemas"]["EffectiveDate"] | null;
-            /**
-             * Confidence
-             * @description that the boundary before it starts a chapter; None for the first
-             */
-            confidence: number | null;
-            /** @description resolved date for this chapter (chapter -> video) */
-            effective_capture_date: components["schemas"]["EffectiveDate"] | null;
-            /** End */
-            end: number;
             /**
              * Index
              * @description from 0, in time order
              */
             index: number;
-            name: components["schemas"]["ChapterName"] | null;
-            /**
-             * Reasons
-             * @description why the boundary before it is one, in words
-             */
-            reasons: string[];
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
             /**
              * Scenes
              * @description the indexes of its scenes
              */
             scenes: number[];
-            /** Start */
-            start: number;
+            /**
+             * Confidence
+             * @description that the boundary before it starts a chapter; None for the first
+             */
+            confidence: number | null;
+            /**
+             * Reasons
+             * @description why the boundary before it is one, in words
+             */
+            reasons: string[];
+            name: components["schemas"]["ChapterName"] | null;
             /**
              * Title
              * @description the person's title for it, which wins over the name's; None for none
              */
             title: string | null;
+            /** @description date override set on this chapter, if any */
+            capture_date: components["schemas"]["EffectiveDate"] | null;
+            /** @description resolved date for this chapter (chapter -> video) */
+            effective_capture_date: components["schemas"]["EffectiveDate"] | null;
         };
         /**
          * ChapterName
@@ -2387,8 +2456,14 @@ export interface components {
          *     guessed, and whether they look like more than one occasion.
          */
         ChapterName: {
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
             /** Inferred */
             inferred: components["schemas"]["Guess"][];
+            /** Tags */
+            tags: string[];
             /**
              * Mixed
              * @description the scenes look like more than one occasion: the grouping is in doubt
@@ -2399,22 +2474,16 @@ export interface components {
              * @description the model that wrote it
              */
             model: string | null;
-            /** Summary */
-            summary: string;
-            /** Tags */
-            tags: string[];
-            /** Title */
-            title: string;
         };
         /**
          * Clash
          * @description Something the person asked that the plan could not keep; `override` is the constraint, None for the length.
          */
         Clash: {
-            /** Message */
-            message: string;
             /** Override */
             override: number | null;
+            /** Message */
+            message: string;
         };
         /**
          * Clip
@@ -2422,50 +2491,50 @@ export interface components {
          *     seconds beside them are for the page; `at_seconds` is where it starts in the reel.
          */
         Clip: {
-            /** At Seconds */
-            at_seconds: number;
-            /** End */
-            end: string;
-            /** End Seconds */
-            end_seconds: number;
-            /** Gain Db */
-            gain_db: number;
             /**
              * Id
              * @description the occurrence's own id: the same range keeps it from one revision to the next
              */
             id: string;
-            /** Locked */
-            locked: boolean;
-            /** Pinned */
-            pinned: boolean;
-            /** Reasons */
-            reasons: string[];
+            /** Source Id */
+            source_id: number;
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
+            /** Start Seconds */
+            start_seconds: number;
+            /** End Seconds */
+            end_seconds: number;
+            /** At Seconds */
+            at_seconds: number;
             /**
              * Scene
              * @description the start of the scene it was cut from, exact
              */
             scene: string;
+            /** Gain Db */
+            gain_db: number;
             /** Score */
             score: number;
-            /** Source Id */
-            source_id: number;
-            /** Start */
-            start: string;
-            /** Start Seconds */
-            start_seconds: number;
+            /** Reasons */
+            reasons: string[];
+            /** Locked */
+            locked: boolean;
+            /** Pinned */
+            pinned: boolean;
         };
         /**
          * ConfirmSpeakerIn
          * @description Confirm that an anonymous speaker label (e.g. `S1`) belongs to `identity_id`.
          */
         ConfirmSpeakerIn: {
+            /** Speaker Label */
+            speaker_label: string;
             /** Identity Id */
             identity_id: number;
             /** Name */
             name?: string | null;
-            /** Speaker Label */
-            speaker_label: string;
             /** Speaker Stems Key */
             speaker_stems_key?: string | null;
         };
@@ -2474,8 +2543,6 @@ export interface components {
          * @description A pin or ban names a scene (from 0, the tape's scenes now), a lock a clip of one of the reel's revisions.
          */
         ConstraintIn: {
-            /** Clip */
-            clip?: string | null;
             /**
              * Kind
              * @enum {string}
@@ -2485,26 +2552,14 @@ export interface components {
             scene?: number | null;
             /** Source Id */
             source_id?: number | null;
+            /** Clip */
+            clip?: string | null;
         };
         /**
          * ConstraintOut
          * @description A pin, ban or lock that holds: the span it names (a scene's for a pin or ban, the clip's for a lock).
          */
         ConstraintOut: {
-            /** Author */
-            author: string;
-            /**
-             * Clip
-             * @description the locked clip's id; None for a pin or ban
-             */
-            clip: string | null;
-            /**
-             * Created
-             * Format: date-time
-             */
-            created: string;
-            /** End Seconds */
-            end_seconds: number;
             /** Id */
             id: number;
             /**
@@ -2514,6 +2569,20 @@ export interface components {
             kind: "pin" | "ban" | "lock";
             /** Start Seconds */
             start_seconds: number;
+            /** End Seconds */
+            end_seconds: number;
+            /**
+             * Clip
+             * @description the locked clip's id; None for a pin or ban
+             */
+            clip: string | null;
+            /** Author */
+            author: string;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
         };
         /**
          * Cut
@@ -2521,10 +2590,13 @@ export interface components {
          *     on whether a scene starts at it.
          */
         Cut: {
-            /** @description date override set on this cut, if any */
-            capture_date: components["schemas"]["EffectiveDate"] | null;
-            /** @description resolved date for this cut (cut -> scene -> chapter -> video) */
-            effective_capture_date: components["schemas"]["EffectiveDate"] | null;
+            /**
+             * Shot
+             * @description from 0, among all the tape's shots: what a mark names
+             */
+            shot: number;
+            /** Start */
+            start: number;
             /** End */
             end: number;
             /** @description its keyframe; None before the keyframes are made */
@@ -2534,13 +2606,10 @@ export interface components {
              * @description the person's word: True starts a scene at it, False keeps it with the scene before, None leaves it to the grouping
              */
             mark: boolean | null;
-            /**
-             * Shot
-             * @description from 0, among all the tape's shots: what a mark names
-             */
-            shot: number;
-            /** Start */
-            start: number;
+            /** @description date override set on this cut, if any */
+            capture_date: components["schemas"]["EffectiveDate"] | null;
+            /** @description resolved date for this cut (cut -> scene -> chapter -> video) */
+            effective_capture_date: components["schemas"]["EffectiveDate"] | null;
         };
         /**
          * DeleteSegmentOut
@@ -2552,43 +2621,43 @@ export interface components {
              * @enum {string}
              */
             action: "trim_start" | "trim_end" | "split";
-            group: components["schemas"]["SourceGroupOut"] | null;
-            second: components["schemas"]["Described"] | null;
             source: components["schemas"]["Described"];
+            second: components["schemas"]["Described"] | null;
+            group: components["schemas"]["SourceGroupOut"] | null;
         };
         /**
          * Described
          * @description A source as the API and the CLI show it.
          */
         Described: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
+            /** Path */
+            path: string;
+            /** Size */
+            size: number;
+            /** Duration */
+            duration: number | null;
+            video: components["schemas"]["Video"] | null;
             /**
              * Added
              * Format: date-time
              */
             added: string;
-            /** Clip End */
-            clip_end: number | null;
-            /** Clip End Frame */
-            clip_end_frame: number | null;
             /** Clip Start */
             clip_start: number | null;
+            /** Clip End */
+            clip_end: number | null;
             /** Clip Start Frame */
             clip_start_frame: number | null;
-            /** Duration */
-            duration: number | null;
+            /** Clip End Frame */
+            clip_end_frame: number | null;
             /** Group Id */
             group_id: number | null;
-            /** Id */
-            id: number;
-            /** Kind */
-            kind: string;
-            /** Name */
-            name: string;
-            /** Path */
-            path: string;
-            /** Size */
-            size: number;
-            video: components["schemas"]["Video"] | null;
         };
         /**
          * Description
@@ -2596,33 +2665,33 @@ export interface components {
          *     guessed, each guess with its evidence.
          */
         Description: {
-            /** Activity */
-            activity: string;
-            /** Children */
-            children: number;
-            /** Inferred */
-            inferred: components["schemas"]["Guess"][];
-            /**
-             * Model
-             * @description the model that wrote it
-             */
-            model: string | null;
-            /** Observed */
-            observed: string[];
-            /** People */
-            people: number;
-            picture: components["schemas"]["Picture"];
-            /** Setting */
-            setting: string;
             /** Summary */
             summary: string;
-            /** Tags */
-            tags: string[];
+            /** Observed */
+            observed: string[];
+            /** Inferred */
+            inferred: components["schemas"]["Guess"][];
+            /** Setting */
+            setting: string;
+            /** People */
+            people: number;
+            /** Children */
+            children: number;
+            /** Activity */
+            activity: string;
             /**
              * Who
              * @description who does what (preset v3; empty before it)
              */
             who: components["schemas"]["Who"][];
+            /** Tags */
+            tags: string[];
+            picture: components["schemas"]["Picture"];
+            /**
+             * Model
+             * @description the model that wrote it
+             */
+            model: string | null;
         };
         /**
          * EffectiveDate
@@ -2631,11 +2700,6 @@ export interface components {
         EffectiveDate: {
             /** Date */
             date: string;
-            /**
-             * Inherited From
-             * @enum {string}
-             */
-            inherited_from: "video" | "chapter" | "scene" | "cut";
             /** Precision */
             precision: string;
             /**
@@ -2643,13 +2707,104 @@ export interface components {
              * @default human
              */
             source: string;
+            /**
+             * Inherited From
+             * @enum {string}
+             */
+            inherited_from: "video" | "chapter" | "scene" | "cut";
+        };
+        /**
+         * ExportOut
+         * @description Status and download handle for one full-pipeline export.
+         */
+        ExportOut: {
+            /** Id */
+            id: number;
+            /** Project Id */
+            project_id: number;
+            /** Source Id */
+            source_id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "source" | "chapter" | "scene" | "shot";
+            /** Item Index */
+            item_index: number | null;
+            /**
+             * Target
+             * @description key matching the UI slot: "source", "chapter:0", "scene:0", "shot:0"
+             */
+            target: string;
+            /** Job Id */
+            job_id: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "done" | "failed" | "cancelled";
+            /**
+             * Error
+             * @description why the job failed, if failed
+             */
+            error: string | null;
+            /**
+             * Progress
+             * @description 0..1 job progress while running
+             */
+            progress: number | null;
+            /**
+             * Progress Text
+             * @description current stage label while running
+             */
+            progress_text: string | null;
+            /**
+             * Cached
+             * @description True when served directly from an already-completed cache entry
+             * @default false
+             */
+            cached: boolean;
+            /**
+             * Url
+             * @description download URL once done
+             */
+            url: string | null;
+            /** Filename */
+            filename: string;
+            /** Width */
+            width: number | null;
+            /** Height */
+            height: number | null;
+            /** Bytes */
+            bytes: number | null;
+            /** Duration Seconds */
+            duration_seconds: number | null;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Finished */
+            finished: string | null;
+        };
+        /** ExportRequestIn */
+        ExportRequestIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "source" | "chapter" | "scene" | "shot";
+            /** Item Index */
+            item_index?: number | null;
+            /** Project Id */
+            project_id?: number | null;
         };
         /** FilterKindOut */
         FilterKindOut: {
-            /** Domain */
-            domain: string;
             /** Kind */
             kind: string;
+            /** Domain */
+            domain: string;
             /** Settings */
             settings: {
                 [key: string]: unknown;
@@ -2664,19 +2819,29 @@ export interface components {
         };
         /** FilterPresetOut */
         FilterPresetOut: {
-            /** Companions */
-            companions: string[];
-            /** Kind */
-            kind: string;
-            /** Label */
-            label: string;
             /** Name */
             name: string;
+            /** Label */
+            label: string;
+            /** Kind */
+            kind: string;
+            /** Companions */
+            companions: string[];
         };
         /** FitReferenceIn */
         FitReferenceIn: {
-            /** Fix */
-            fix?: boolean | null;
+            /** Reference Source Id */
+            reference_source_id: number;
+            /**
+             * Source Ids
+             * @default []
+             */
+            source_ids: number[];
+            /**
+             * Method
+             * @default mkl
+             */
+            method: string;
             /**
              * Luma
              * @default keep
@@ -2687,18 +2852,8 @@ export interface components {
              * @default 12
              */
             max_shift: number;
-            /**
-             * Method
-             * @default mkl
-             */
-            method: string;
-            /** Reference Source Id */
-            reference_source_id: number;
-            /**
-             * Source Ids
-             * @default []
-             */
-            source_ids: number[];
+            /** Fix */
+            fix?: boolean | null;
         };
         /**
          * FitReferenceOut
@@ -2710,17 +2865,12 @@ export interface components {
              * @description the registered `ref:<hash>` look id, usable anywhere a look id is accepted
              */
             look_id: string;
-            /** Luma */
-            luma: string;
-            /** Method */
-            method: string;
             /** Reference Source Id */
             reference_source_id: number;
-            /**
-             * Scale
-             * @description shift cap scale applied by colour-transfer (1.0 when the cap did not bite)
-             */
-            scale: number;
+            /** Method */
+            method: string;
+            /** Luma */
+            luma: string;
             /**
              * Shift
              * @description mean Lab shift (L, a, b) applied by the fitted cube
@@ -2728,20 +2878,25 @@ export interface components {
             shift: {
                 [key: string]: number;
             };
+            /**
+             * Scale
+             * @description shift cap scale applied by colour-transfer (1.0 when the cap did not bite)
+             */
+            scale: number;
         };
         /**
          * Folder
          * @description A folder the app uses, and the disk it is on (None when the folder does not exist yet).
          */
         Folder: {
-            /** Exists */
-            exists: boolean;
-            /** Free Bytes */
-            free_bytes: number | null;
             /** Name */
             name: string;
             /** Path */
             path: string;
+            /** Exists */
+            exists: boolean;
+            /** Free Bytes */
+            free_bytes: number | null;
             /** Total Bytes */
             total_bytes: number | null;
         };
@@ -2761,17 +2916,19 @@ export interface components {
          * @description Trigger 5-pose target-age reference pack generation for one person/age, or for all missing cast ages.
          */
         GeneratePackIn: {
-            /** Gender */
-            gender?: string | null;
             /** Identity Id */
             identity_id?: number | null;
             /** Target Age */
             target_age?: number | null;
+            /** Gender */
+            gender?: string | null;
         };
         /** GradeOut */
         GradeOut: {
             /** Black */
             black: number;
+            /** White */
+            white: number;
             /**
              * Gain
              * @description red, green and blue multipliers (white balance)
@@ -2779,8 +2936,6 @@ export interface components {
             gain: number[];
             /** Saturation */
             saturation: number;
-            /** White */
-            white: number;
         };
         /**
          * Group
@@ -2788,11 +2943,8 @@ export interface components {
          *     tracks, when it is more than one person.
          */
         Group: {
-            /**
-             * First
-             * @description when its first track starts, seconds into the tape
-             */
-            first: number;
+            /** Tracks */
+            tracks: string[];
             /**
              * Members
              * @description every track of the group, the longest first
@@ -2803,9 +2955,12 @@ export interface components {
              * @description how long its faces are on screen, all its tracks together
              */
             seconds: number;
+            /**
+             * First
+             * @description when its first track starts, seconds into the tape
+             */
+            first: number;
             suggested: components["schemas"]["Suggestion"] | null;
-            /** Tracks */
-            tracks: string[];
         };
         /** GroupMemberRemovedOut */
         GroupMemberRemovedOut: {
@@ -2813,17 +2968,17 @@ export interface components {
         };
         /** GroupSourcesIn */
         GroupSourcesIn: {
-            /** Name */
-            name?: string | null;
             /** Source Ids */
             source_ids: number[];
+            /** Name */
+            name?: string | null;
         };
         /** Guess */
         Guess: {
-            /** Because */
-            because: string;
             /** Guess */
             guess: string;
+            /** Because */
+            because: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2862,12 +3017,12 @@ export interface components {
          * @description A person the face store knows, to add a group to.
          */
         Known: {
-            /** Faces */
-            faces: number;
             /** Id */
             id: number;
             /** Name */
             name: string | null;
+            /** Faces */
+            faces: number;
         };
         /** LeaveIn */
         LeaveIn: {
@@ -2886,25 +3041,10 @@ export interface components {
              */
             cct: number | null;
             /**
-             * Clipped
-             * @description the share of the lit picture that is clipped
+             * Tint
+             * @description green (positive) to magenta (negative)
              */
-            clipped: number;
-            /**
-             * Confidence
-             * @description 0 to 1: lower where one hue fills the picture or few pixels speak of the light
-             */
-            confidence: number;
-            /**
-             * Crushed
-             * @description the share that is crushed to black
-             */
-            crushed: number;
-            /**
-             * Exposure
-             * @description low-key, normal or high-key
-             */
-            exposure: string;
+            tint: number;
             /** Mean Luma */
             mean_luma: number;
             /**
@@ -2913,45 +3053,60 @@ export interface components {
              */
             spread: number;
             /**
-             * Tint
-             * @description green (positive) to magenta (negative)
+             * Clipped
+             * @description the share of the lit picture that is clipped
              */
-            tint: number;
+            clipped: number;
+            /**
+             * Crushed
+             * @description the share that is crushed to black
+             */
+            crushed: number;
             /**
              * Warmth
              * @description warm, neutral, cool or unknown
              */
             warmth: string;
+            /**
+             * Exposure
+             * @description low-key, normal or high-key
+             */
+            exposure: string;
+            /**
+             * Confidence
+             * @description 0 to 1: lower where one hue fills the picture or few pixels speak of the light
+             */
+            confidence: number;
         };
         /** LookIn */
         LookIn: {
             /** Look */
             look?: string | null;
-            /** Neutralise */
-            neutralise?: boolean | null;
             /**
              * Strength
              * @default 1
              */
             strength: number;
+            /** Neutralise */
+            neutralise?: boolean | null;
         };
         /**
          * LookOut
          * @description A look the Look page offers.
          */
         LookOut: {
-            /** About */
-            about: string;
-            /** Group */
-            group: string;
             /** Id */
             id: string;
-            /** Licence */
-            licence: string | null;
             /** Name */
             name: string;
+            /** Group */
+            group: string;
+            /** About */
+            about: string;
             /** Source */
             source: string;
+            /** Licence */
+            licence: string | null;
         };
         /**
          * MarkIn
@@ -2968,91 +3123,88 @@ export interface components {
          *     they started from (its blind name), and the stretch they have been through (None: not said).
          */
         MarksIn: {
-            /** Checked */
-            checked?: [
-                number,
-                number
-            ] | null;
-            /** Drafted From */
-            drafted_from?: string | null;
             /** Turns */
             turns: [
                 number,
                 number,
                 string
             ][];
+            /** Drafted From */
+            drafted_from?: string | null;
+            /** Checked */
+            checked?: [
+                number,
+                number
+            ] | null;
         };
         /** MatchSetIn */
         MatchSetIn: {
-            /**
-             * Exposure
-             * @default 0.7
-             */
-            exposure: number;
-            /** Fix */
-            fix?: boolean | null;
-            /** Look */
-            look?: string | null;
-            /**
-             * Match
-             * @default 0
-             */
-            match: number;
-            /**
-             * Max Shift
-             * @default 12
-             */
-            max_shift: number;
             /**
              * Source Ids
              * @default []
              */
             source_ids: number[];
             /**
+             * Exposure
+             * @default 0.7
+             */
+            exposure: number;
+            /**
+             * Match
+             * @default 0
+             */
+            match: number;
+            /** Look */
+            look?: string | null;
+            /**
              * Strength
              * @default 1
              */
             strength: number;
+            /**
+             * Max Shift
+             * @default 12
+             */
+            max_shift: number;
+            /** Fix */
+            fix?: boolean | null;
         };
         /**
          * MatchSetOut
          * @description Per-source matched looks for a project's chosen sources and their resulting Lab spread.
          */
         MatchSetOut: {
+            /** Members */
+            members: components["schemas"]["MatchedMemberOut"][];
             /** Exposure */
             exposure: number;
             /** Match */
             match: number;
-            /** Members */
-            members: components["schemas"]["MatchedMemberOut"][];
+            /** Target Luma */
+            target_luma: number;
             /**
              * Spread
              * @description mean Lab distance to the set's median after applying each member's matched look, none with < 2 pictures
              */
             spread: number | null;
-            /** Target Luma */
-            target_luma: number;
         };
         /**
          * MatchedMemberOut
          * @description One member's per-source `.cube` produced by `colour-set-match` (exposure roll-off, optional MKL match, optional look).
          */
         MatchedMemberOut: {
-            /**
-             * Distance
-             * @description Lab distance to the matched set's median, none with fewer than two pictures
-             */
-            distance: number | null;
+            /** Source Id */
+            source_id: number;
             /**
              * Look Id
              * @description the registered `ref:<hash>` look id for this source
              */
             look_id: string;
             /**
-             * Scale
-             * @description shift cap scale applied by MKL matching (1.0 when the cap did not bite)
+             * Stops
+             * @description exposure offset applied in stops (bounded to +-0.5, +0.25 for dark shots)
              */
-            scale: number;
+            stops: number;
             /**
              * Shift
              * @description mean Lab chroma shift (L, a, b) from optional set colour matching
@@ -3060,13 +3212,16 @@ export interface components {
             shift: {
                 [key: string]: number;
             };
-            /** Source Id */
-            source_id: number;
             /**
-             * Stops
-             * @description exposure offset applied in stops (bounded to +-0.5, +0.25 for dark shots)
+             * Scale
+             * @description shift cap scale applied by MKL matching (1.0 when the cap did not bite)
              */
-            stops: number;
+            scale: number;
+            /**
+             * Distance
+             * @description Lab distance to the matched set's median, none with fewer than two pictures
+             */
+            distance: number | null;
         };
         /**
          * Member
@@ -3074,16 +3229,18 @@ export interface components {
          *     be split (the answer goes to the tracks chosen, the rest stay a group).
          */
         Member: {
-            /**
-             * Crop
-             * @description that still's crop: a signed link, served from disk (`crop_link`)
-             */
-            crop: string | null;
+            /** Track */
+            track: string;
             /**
              * Face
              * @description the face store's id of the track's first still
              */
             face: number | null;
+            /**
+             * Crop
+             * @description that still's crop: a signed link, served from disk (`crop_link`)
+             */
+            crop: string | null;
             /**
              * Seconds
              * @description how long the track is on screen
@@ -3094,33 +3251,26 @@ export interface components {
              * @description when it starts, seconds into the tape
              */
             start: number;
-            /** Track */
-            track: string;
         };
         /**
          * MemberOut
          * @description One source of the project in the studio.
          */
         MemberOut: {
-            /**
-             * Distance
-             * @description for each way (shot, fixed, look): how far this source's mean colour is from the set's median, in Lab
-             */
-            distance: {
-                [key: string]: number | null;
-            };
-            /**
-             * Has Picture
-             * @description whether the studio has a picture of it to show
-             */
-            has_picture: boolean;
+            /** Source Id */
+            source_id: number;
+            /** Name */
+            name: string;
             /**
              * Kind
              * @description video or image (sound has no picture and is left out)
              */
             kind: string;
-            /** @description the light read from the picture, none until the colour step has run */
-            light: components["schemas"]["LightOut"] | null;
+            /**
+             * Has Picture
+             * @description whether the studio has a picture of it to show
+             */
+            has_picture: boolean;
             /**
              * Look
              * @description the look this source has in the project now, none for none
@@ -3128,10 +3278,15 @@ export interface components {
             look: string | null;
             /** Look Strength */
             look_strength: number;
-            /** Name */
-            name: string;
-            /** Source Id */
-            source_id: number;
+            /** @description the light read from the picture, none until the colour step has run */
+            light: components["schemas"]["LightOut"] | null;
+            /**
+             * Distance
+             * @description for each way (shot, fixed, look): how far this source's mean colour is from the set's median, in Lab
+             */
+            distance: {
+                [key: string]: number | null;
+            };
         };
         /**
          * MissingDob
@@ -3146,38 +3301,36 @@ export interface components {
         /** MotionIn */
         MotionIn: {
             /**
-             * Highpass
-             * @default 1
+             * Start
+             * @default 0
              */
-            highpass: number;
+            start: number;
             /**
              * Seconds
              * @default 30
              */
             seconds: number;
             /**
-             * Start
-             * @default 0
+             * Highpass
+             * @default 1
              */
-            start: number;
+            highpass: number;
         };
         /**
          * MotionOut
          * @description A measured camera motion track stored on a video source, ready to hand to `camera`'s `motion` param.
          */
         MotionOut: {
-            /**
-             * Clipped
-             * @description whether any step was clipped to MotionTrack's limits
-             */
-            clipped: boolean;
+            /** Source Id */
+            source_id: number;
+            /** Source Name */
+            source_name: string;
             /** Frames */
             frames: number;
-            /**
-             * Lost
-             * @description steps where too few features matched and motion held
-             */
-            lost: number;
+            /** Rate */
+            rate: number;
+            /** Seconds */
+            seconds: number;
             /**
              * Peak
              * @description largest absolute dx, dy, zoom and roll in the track
@@ -3185,14 +3338,16 @@ export interface components {
             peak: {
                 [key: string]: number;
             };
-            /** Rate */
-            rate: number;
-            /** Seconds */
-            seconds: number;
-            /** Source Id */
-            source_id: number;
-            /** Source Name */
-            source_name: string;
+            /**
+             * Lost
+             * @description steps where too few features matched and motion held
+             */
+            lost: number;
+            /**
+             * Clipped
+             * @description whether any step was clipped to MotionTrack's limits
+             */
+            clipped: boolean;
             /**
              * Track
              * @description MotionTrack dict {rate, dx, dy, zoom, roll} for the camera filter
@@ -3206,13 +3361,13 @@ export interface components {
          * @description One video source of a project, with its stored motion track if it has been measured.
          */
         MotionSourceOut: {
+            /** Source Id */
+            source_id: number;
+            /** Name */
+            name: string;
             /** Measured */
             measured: boolean;
             motion: components["schemas"]["MotionOut"] | null;
-            /** Name */
-            name: string;
-            /** Source Id */
-            source_id: number;
         };
         /** Page[Task] */
         Page_Task_: {
@@ -3237,12 +3392,12 @@ export interface components {
          * @description The source's sound as the lowest and highest sample of each slice, -1 to 1, over `seconds`.
          */
         Peaks: {
-            /** Max */
-            max: number[];
-            /** Min */
-            min: number[];
             /** Seconds */
             seconds: number;
+            /** Min */
+            min: number[];
+            /** Max */
+            max: number[];
         };
         /**
          * People
@@ -3250,126 +3405,126 @@ export interface components {
          *     none yet; `done` is the person's word that the naming is finished (the gate).
          */
         People: {
-            /** Done */
-            done: boolean;
+            /** Waiting */
+            waiting: string | null;
             /** Groups */
             groups: components["schemas"]["Group"][];
-            /**
-             * Hidden
-             * @description tracks whose faces are all too small or unsure to name
-             */
-            hidden: number;
-            /** Named */
-            named: number;
-            /** Not Faces */
-            not_faces: number;
-            /**
-             * Open
-             * @description tracks nobody has decided about
-             */
-            open: number;
-            /** People */
-            people: components["schemas"]["Person"][];
-            /** Skipped */
-            skipped: number;
             /**
              * Skipped Groups
              * @description groups the person skipped, ready to re-answer
              */
             skipped_groups: components["schemas"]["Group"][];
-            /** Waiting */
-            waiting: string | null;
+            /** People */
+            people: components["schemas"]["Person"][];
+            /**
+             * Open
+             * @description tracks nobody has decided about
+             */
+            open: number;
+            /** Named */
+            named: number;
+            /** Skipped */
+            skipped: number;
+            /** Not Faces */
+            not_faces: number;
+            /**
+             * Hidden
+             * @description tracks whose faces are all too small or unsure to name
+             */
+            hidden: number;
+            /** Done */
+            done: boolean;
         };
         /**
          * Person
          * @description Someone named on this tape.
          */
         Person: {
-            /**
-             * Crop
-             * @description that still's crop, as `Member.crop`
-             */
-            crop: string | null;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string | null;
+            /** Tracks */
+            tracks: number;
+            /** Seconds */
+            seconds: number;
             /**
              * Face
              * @description one of their stills here
              */
             face: number | null;
-            /** Id */
-            id: number;
-            /** Name */
-            name: string | null;
-            /** Seconds */
-            seconds: number;
-            /** Tracks */
-            tracks: number;
+            /**
+             * Crop
+             * @description that still's crop, as `Member.crop`
+             */
+            crop: string | null;
         };
         /**
          * PersonAgeAt
          * @description A cast member's computed age at one chapter or scene of the tape.
          */
         PersonAgeAt: {
-            /** Age Band */
-            age_band: string | null;
-            /** Age Years */
-            age_years: number | null;
-            effective_date: components["schemas"]["EffectiveDate"] | null;
             /** Id */
             id: number;
+            /** Name */
+            name: string | null;
+            /** Age Years */
+            age_years: number | null;
+            /** Age Band */
+            age_band: string | null;
             /**
              * Missing Dob
              * @default false
              */
             missing_dob: boolean;
-            /** Name */
-            name: string | null;
+            effective_date: components["schemas"]["EffectiveDate"] | null;
         };
         /**
          * PersonAgeSummary
          * @description A cast member's DOB status and age range across all dated levels of the tape.
          */
         PersonAgeSummary: {
-            /** Age Band */
-            age_band: string | null;
-            /** Birth Date */
-            birth_date: string | null;
             /** Id */
             id: number;
-            /** Max Age Years */
-            max_age_years: number | null;
-            /** Min Age Years */
-            min_age_years: number | null;
+            /** Name */
+            name: string | null;
+            /** Birth Date */
+            birth_date: string | null;
             /**
              * Missing Dob
              * @default false
              */
             missing_dob: boolean;
-            /** Name */
-            name: string | null;
+            /** Min Age Years */
+            min_age_years: number | null;
+            /** Max Age Years */
+            max_age_years: number | null;
+            /** Age Band */
+            age_band: string | null;
         };
         /**
          * PersonOnTape
          * @description How much of one person a tape of the project holds.
          */
         PersonOnTape: {
-            /** Seconds */
-            seconds: number;
             /** Source Id */
             source_id: number;
             /** Source Name */
             source_name: string;
             /** Tracks */
             tracks: number;
+            /** Seconds */
+            seconds: number;
         };
         /** Picture */
         Picture: {
-            /** Problems */
-            problems: string[];
             /**
              * Quality
              * @enum {string}
              */
             quality: "good" | "fair" | "poor";
+            /** Problems */
+            problems: string[];
         };
         /**
          * PlanIn
@@ -3388,83 +3543,83 @@ export interface components {
         Planned: {
             /** Name */
             name: string;
-            /** Seed */
-            seed: number;
             /** Version */
             version: number;
+            /** Seed */
+            seed: number;
         };
         /**
          * PlayOut
          * @description One stretch of a song on one tape, in seconds into that tape.
          */
         PlayOut: {
-            /** End */
-            end: number;
             /** Source Id */
             source_id: number;
             /** Source Name */
             source_name: string;
             /** Start */
             start: number;
+            /** End */
+            end: number;
         };
         /** PreviewVideoIn */
         PreviewVideoIn: {
-            /** Fix */
-            fix?: boolean | null;
             /** Look */
             look?: string | null;
-            /**
-             * Seconds
-             * @default 5
-             */
-            seconds: number;
             /**
              * Strength
              * @default 1
              */
             strength: number;
+            /** Fix */
+            fix?: boolean | null;
+            /**
+             * Seconds
+             * @default 5
+             */
+            seconds: number;
         };
         /**
          * PreviewVideoOut
          * @description A short preview clip rendered with the chosen colour fix and look.
          */
         PreviewVideoOut: {
-            /**
-             * Duration
-             * @description length of the preview clip in seconds
-             */
-            duration: number;
             /** Key */
             key: string;
+            /** Url */
+            url: string;
             /**
              * Start
              * @description start second in the source tape
              */
             start: number;
-            /** Url */
-            url: string;
+            /**
+             * Duration
+             * @description length of the preview clip in seconds
+             */
+            duration: number;
         };
         /**
          * Progress
          * @description How far a task has got. `total` None means not known yet; `text` is the line a person reads ("Page 3 of 40").
          */
         Progress: {
-            /** At */
-            at: string | null;
             /**
              * Done
              * @default 0
              */
             done: number;
-            /** Stage */
-            stage: string | null;
+            /** Total */
+            total: number | null;
             /**
              * Text
              * @default
              */
             text: string;
-            /** Total */
-            total: number | null;
+            /** Stage */
+            stage: string | null;
+            /** At */
+            at: string | null;
         };
         /** ProjectAspectIn */
         ProjectAspectIn: {
@@ -3476,18 +3631,19 @@ export interface components {
          * @description A project with its sources, in the order it plays them.
          */
         ProjectDetail: {
-            /**
-             * Aspect Ratio
-             * @description target output aspect ratio as "W:H" (e.g. "16:9", "9:16"), or None to match source
-             */
-            aspect_ratio: string | null;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
             /**
              * Created
              * Format: date-time
              */
             created: string;
-            /** Id */
-            id: number;
+            /** Sources */
+            sources: number;
+            /** Reels */
+            reels: number;
             /**
              * Look
              * @description the id of the look applied to every render, None for none (`looks`)
@@ -3498,29 +3654,65 @@ export interface components {
              * @description how much of the look, 0 to 1
              */
             look_strength: number;
-            /** Members */
-            members: components["schemas"]["Described"][];
-            /** Name */
-            name: string;
             /**
              * Neutralise
              * @description whether renders get each shot's colour fix (`colour`)
              */
             neutralise: boolean;
-            /** Reels */
-            reels: number;
             /**
-             * Source Groups
-             * @description logical groups of split sources represented in this project, in project order
+             * Aspect Ratio
+             * @description target output aspect ratio as "W:H" (e.g. "16:9", "9:16"), or None to match source
              */
-            source_groups: components["schemas"]["SourceGroupOut"][];
+            aspect_ratio: string | null;
+            /**
+             * Output Height
+             * @description target output resolution in vertical lines (e.g. 720, 1080, 2160), or None to match source
+             */
+            output_height: number | null;
+            /**
+             * Grain Method
+             * @description film grain renderer applied to exports ("shaped", "gauss", "boolean"), or None for off
+             */
+            grain_method: string | null;
+            /**
+             * Grain Strength
+             * @description film grain strength (0 to 25, default 4)
+             * @default 4
+             */
+            grain_strength: number;
+            /**
+             * Grain Size
+             * @description film grain size/radius (0.25 to 4, default 1)
+             * @default 1
+             */
+            grain_size: number;
+            /** Members */
+            members: components["schemas"]["Described"][];
             /**
              * Source Looks
              * @description the sources that have a look of their own in this project
              */
             source_looks: components["schemas"]["SourceLookOut"][];
-            /** Sources */
-            sources: number;
+            /**
+             * Source Groups
+             * @description logical groups of split sources represented in this project, in project order
+             */
+            source_groups: components["schemas"]["SourceGroupOut"][];
+        };
+        /** ProjectGrainIn */
+        ProjectGrainIn: {
+            /** Grain Method */
+            grain_method?: string | null;
+            /**
+             * Grain Strength
+             * @default 4
+             */
+            grain_strength: number;
+            /**
+             * Grain Size
+             * @default 1
+             */
+            grain_size: number;
         };
         /** ProjectIn */
         ProjectIn: {
@@ -3532,18 +3724,19 @@ export interface components {
          * @description A project in the list.
          */
         ProjectOut: {
-            /**
-             * Aspect Ratio
-             * @description target output aspect ratio as "W:H" (e.g. "16:9", "9:16"), or None to match source
-             */
-            aspect_ratio: string | null;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
             /**
              * Created
              * Format: date-time
              */
             created: string;
-            /** Id */
-            id: number;
+            /** Sources */
+            sources: number;
+            /** Reels */
+            reels: number;
             /**
              * Look
              * @description the id of the look applied to every render, None for none (`looks`)
@@ -3554,17 +3747,38 @@ export interface components {
              * @description how much of the look, 0 to 1
              */
             look_strength: number;
-            /** Name */
-            name: string;
             /**
              * Neutralise
              * @description whether renders get each shot's colour fix (`colour`)
              */
             neutralise: boolean;
-            /** Reels */
-            reels: number;
-            /** Sources */
-            sources: number;
+            /**
+             * Aspect Ratio
+             * @description target output aspect ratio as "W:H" (e.g. "16:9", "9:16"), or None to match source
+             */
+            aspect_ratio: string | null;
+            /**
+             * Output Height
+             * @description target output resolution in vertical lines (e.g. 720, 1080, 2160), or None to match source
+             */
+            output_height: number | null;
+            /**
+             * Grain Method
+             * @description film grain renderer applied to exports ("shaped", "gauss", "boolean"), or None for off
+             */
+            grain_method: string | null;
+            /**
+             * Grain Strength
+             * @description film grain strength (0 to 25, default 4)
+             * @default 4
+             */
+            grain_strength: number;
+            /**
+             * Grain Size
+             * @description film grain size/radius (0.25 to 4, default 1)
+             * @default 1
+             */
+            grain_size: number;
         };
         /**
          * ProjectPeople
@@ -3583,51 +3797,56 @@ export interface components {
          * @description Someone named on at least one tape of a project: the same face-store identity everywhere, so the tapes add up.
          */
         ProjectPerson: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string | null;
+            /** Tracks */
+            tracks: number;
+            /** Seconds */
+            seconds: number;
+            /**
+             * Face
+             * @description one of their stills, from the tape that shows them longest
+             */
+            face: number | null;
             /**
              * Crop
              * @description that still's crop, as `Member.crop`
              */
             crop: string | null;
             /**
-             * Face
-             * @description one of their stills, from the tape that shows them longest
-             */
-            face: number | null;
-            /** Id */
-            id: number;
-            /** Name */
-            name: string | null;
-            /** Seconds */
-            seconds: number;
-            /**
              * Tapes
              * @description where they are, the longest first
              */
             tapes: components["schemas"]["PersonOnTape"][];
-            /** Tracks */
-            tracks: number;
+        };
+        /** ProjectResolutionIn */
+        ProjectResolutionIn: {
+            /** Output Height */
+            output_height?: number | null;
         };
         /**
          * ProjectSongOut
          * @description A song as the project's Songs tab shows it: every tape and stretch where it plays.
          */
         ProjectSongOut: {
+            /** Title */
+            title: string;
             /** Artist */
             artist: string;
-            /**
-             * Plays
-             * @description where it plays: the project's tape order, then time
-             */
-            plays: components["schemas"]["PlayOut"][];
+            /** Url */
+            url: string | null;
             /**
              * Seconds
              * @description how long it plays in all, across the tapes
              */
             seconds: number;
-            /** Title */
-            title: string;
-            /** Url */
-            url: string | null;
+            /**
+             * Plays
+             * @description where it plays: the project's tape order, then time
+             */
+            plays: components["schemas"]["PlayOut"][];
         };
         /**
          * ProjectSongsOut
@@ -3635,18 +3854,18 @@ export interface components {
          *     (clips leave this machine and AudD bills each query), so a tape never asked is named here, not asked for.
          */
         ProjectSongsOut: {
-            /**
-             * No Music
-             * @description tapes whose soundtrack is not split yet, so there is no music to ask about
-             */
-            no_music: string[];
+            /** Songs */
+            songs: components["schemas"]["ProjectSongOut"][];
             /**
              * Not Asked
              * @description tapes whose current music stem has no recognition result: never asked, or split again since
              */
             not_asked: string[];
-            /** Songs */
-            songs: components["schemas"]["ProjectSongOut"][];
+            /**
+             * No Music
+             * @description tapes whose soundtrack is not split yet, so there is no music to ask about
+             */
+            no_music: string[];
         };
         /** ProjectSourceIn */
         ProjectSourceIn: {
@@ -3668,10 +3887,10 @@ export interface components {
         };
         /** RatingOut */
         RatingOut: {
-            /** At */
-            at: number;
             /** Id */
             id: number;
+            /** At */
+            at: number;
             /** Rating */
             rating: number;
         };
@@ -3685,47 +3904,21 @@ export interface components {
          * @description Normalised `[0, 1]` rectangle `(x, y, w, h)`.
          */
         RectOut: {
-            /** H */
-            h: number;
-            /** W */
-            w: number;
             /** X */
             x: number;
             /** Y */
             y: number;
+            /** W */
+            w: number;
+            /** H */
+            h: number;
         };
         /** ReelDetail */
         ReelDetail: {
-            /** Clips */
-            clips: number | null;
-            /** Constraints */
-            constraints: components["schemas"]["ConstraintOut"][];
-            /**
-             * Created
-             * Format: date-time
-             */
-            created: string;
-            current: components["schemas"]["RevisionOut"] | null;
-            /** Current Id */
-            current_id: number | null;
-            /** Duration Seconds */
-            duration_seconds: number | null;
             /** Id */
             id: number;
-            /** Name */
-            name: string;
-            /**
-             * Open
-             * @description proposals not accepted or rejected, newest first (stale ones too)
-             */
-            open: components["schemas"]["RevisionOut"][];
             /** Project Id */
             project_id: number;
-            /**
-             * Proposals
-             * @description proposals that can still be accepted
-             */
-            proposals: number;
             /**
              * Source Id
              * @description the one tape it is cut from; None for a reel across the whole project
@@ -3733,30 +3926,69 @@ export interface components {
             source_id: number | null;
             /** Source Name */
             source_name: string;
+            /** Name */
+            name: string;
             /** Target Seconds */
             target_seconds: number;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Current Id */
+            current_id: number | null;
+            /** Duration Seconds */
+            duration_seconds: number | null;
+            /** Clips */
+            clips: number | null;
+            /**
+             * Proposals
+             * @description proposals that can still be accepted
+             */
+            proposals: number;
+            current: components["schemas"]["RevisionOut"] | null;
+            /**
+             * Open
+             * @description proposals not accepted or rejected, newest first (stale ones too)
+             */
+            open: components["schemas"]["RevisionOut"][];
+            /** Constraints */
+            constraints: components["schemas"]["ConstraintOut"][];
         };
         /**
          * ReelIn
          * @description A new reel of a tape: its length in seconds, and a name (else the tape's and the length).
          */
         ReelIn: {
-            /** Name */
-            name?: string | null;
             /** Project Id */
             project_id: number;
             /** Source Id */
             source_id?: number | null;
             /** Target Seconds */
             target_seconds: number;
+            /** Name */
+            name?: string | null;
         };
         /**
          * ReelOut
          * @description A reel in the list: its current revision's length and clip count (None before one is accepted).
          */
         ReelOut: {
-            /** Clips */
-            clips: number | null;
+            /** Id */
+            id: number;
+            /** Project Id */
+            project_id: number;
+            /**
+             * Source Id
+             * @description the one tape it is cut from; None for a reel across the whole project
+             */
+            source_id: number | null;
+            /** Source Name */
+            source_name: string;
+            /** Name */
+            name: string;
+            /** Target Seconds */
+            target_seconds: number;
             /**
              * Created
              * Format: date-time
@@ -3766,26 +3998,13 @@ export interface components {
             current_id: number | null;
             /** Duration Seconds */
             duration_seconds: number | null;
-            /** Id */
-            id: number;
-            /** Name */
-            name: string;
-            /** Project Id */
-            project_id: number;
+            /** Clips */
+            clips: number | null;
             /**
              * Proposals
              * @description proposals that can still be accepted
              */
             proposals: number;
-            /**
-             * Source Id
-             * @description the one tape it is cut from; None for a reel across the whole project
-             */
-            source_id: number | null;
-            /** Source Name */
-            source_name: string;
-            /** Target Seconds */
-            target_seconds: number;
         };
         /** ReelsSettings */
         ReelsSettings: Record<string, never>;
@@ -3794,12 +4013,14 @@ export interface components {
          * @description A 5-angle target-age reference pack for one identity in strata-models.
          */
         ReferencePack: {
-            /** Gender */
-            gender: string | null;
             /** Id */
             id: string;
             /** Identity Id */
             identity_id: number;
+            /** Target Age */
+            target_age: number;
+            /** Gender */
+            gender: string | null;
             /**
              * Pinned
              * @default false
@@ -3807,26 +4028,24 @@ export interface components {
             pinned: boolean;
             /** Slots */
             slots: components["schemas"]["ReferencePackSlot"][];
-            /** Target Age */
-            target_age: number;
         };
         /**
          * ReferencePackSlot
          * @description One pose angle in a target-age multi-pose reference pack from strata-models.
          */
         ReferencePackSlot: {
+            /** Pose */
+            pose: string;
+            /** Target Yaw */
+            target_yaw: number | null;
+            /** Status */
+            status: string;
+            /** Image Url */
+            image_url: string | null;
             /** Detected Yaw */
             detected_yaw: number | null;
             /** Error */
             error: string | null;
-            /** Image Url */
-            image_url: string | null;
-            /** Pose */
-            pose: string;
-            /** Status */
-            status: string;
-            /** Target Yaw */
-            target_yaw: number | null;
         };
         /**
          * RegenerateSlotIn
@@ -3846,26 +4065,42 @@ export interface components {
          * @description A render of a revision: its job's state while it is made, then its file. `url` downloads it once `done`.
          */
         RenderOut: {
-            /** Bytes */
-            bytes: number | null;
+            /** Id */
+            id: number;
+            /** Reel Id */
+            reel_id: number;
+            /** Revision Id */
+            revision_id: number;
+            /** Job Id */
+            job_id: number | null;
             /**
-             * Created
-             * Format: date-time
+             * State
+             * @enum {string}
              */
-            created: string;
-            /** Duration Seconds */
-            duration_seconds: number | null;
+            state: "queued" | "running" | "done" | "failed" | "cancelled";
             /**
              * Error
              * @description why the job failed, in its words
              */
             error: string | null;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
             /** Finished */
             finished: string | null;
-            /** Id */
-            id: number;
-            /** Job Id */
-            job_id: number | null;
+            /**
+             * Url
+             * @description the file, relative to the app's base; None until it is made
+             */
+            url: string | null;
+            /** Sha256 */
+            sha256: string | null;
+            /** Bytes */
+            bytes: number | null;
+            /** Duration Seconds */
+            duration_seconds: number | null;
             /**
              * Manifest
              * @description what made the file (spec S8); None until it is made
@@ -3873,22 +4108,6 @@ export interface components {
             manifest: {
                 [key: string]: unknown;
             } | null;
-            /** Reel Id */
-            reel_id: number;
-            /** Revision Id */
-            revision_id: number;
-            /** Sha256 */
-            sha256: string | null;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "queued" | "running" | "done" | "failed" | "cancelled";
-            /**
-             * Url
-             * @description the file, relative to the app's base; None until it is made
-             */
-            url: string | null;
         };
         /**
          * RevisionOut
@@ -3896,42 +4115,42 @@ export interface components {
          *     current one: plan again), `current`, `past` (was current) or `rejected`.
          */
         RevisionOut: {
-            /** Accepted */
-            accepted: string | null;
-            /** Accepted By */
-            accepted_by: string | null;
-            /** Author */
-            author: string;
-            /** Base Id */
-            base_id: number | null;
-            /** Clips */
-            clips: components["schemas"]["Clip"][];
-            /** Conflicts */
-            conflicts: components["schemas"]["Clash"][];
-            /**
-             * Created
-             * Format: date-time
-             */
-            created: string;
-            /** Duration Seconds */
-            duration_seconds: number;
             /** Id */
             id: number;
-            planner: components["schemas"]["Planned"];
-            /**
-             * Rate
-             * @description the source's frame rate, exact
-             */
-            rate: string;
             /** Reel Id */
             reel_id: number;
+            /** Base Id */
+            base_id: number | null;
             /**
              * State
              * @enum {string}
              */
             state: "proposal" | "stale" | "current" | "past" | "rejected";
+            /** Author */
+            author: string;
+            planner: components["schemas"]["Planned"];
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Accepted */
+            accepted: string | null;
+            /** Accepted By */
+            accepted_by: string | null;
             /** Target Seconds */
             target_seconds: number;
+            /** Duration Seconds */
+            duration_seconds: number;
+            /**
+             * Rate
+             * @description the source's frame rate, exact
+             */
+            rate: string;
+            /** Clips */
+            clips: components["schemas"]["Clip"][];
+            /** Conflicts */
+            conflicts: components["schemas"]["Clash"][];
         };
         /**
          * SampleOut
@@ -3953,59 +4172,59 @@ export interface components {
          *     where that job has not run yet).
          */
         Scene: {
-            /** @description date override set on this scene, if any */
-            capture_date: components["schemas"]["EffectiveDate"] | null;
+            /**
+             * Index
+             * @description from 0, in time order
+             */
+            index: number;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Shots */
+            shots: number;
+            /**
+             * Cuts
+             * @description its shots, in time order
+             */
+            cuts: components["schemas"]["Cut"][];
             /**
              * Confidence
              * @description that the cut before it starts a scene; None for the first
              */
             confidence: number | null;
             /**
-             * Cuts
-             * @description its shots, in time order
+             * Reasons
+             * @description why the cut before it is a boundary, in words
              */
-            cuts: components["schemas"]["Cut"][];
+            reasons: string[];
+            /** Frames */
+            frames: components["schemas"]["Frame"][];
             description: components["schemas"]["Description"] | null;
-            /** @description resolved date for this scene (scene -> chapter -> video) */
-            effective_capture_date: components["schemas"]["EffectiveDate"] | null;
-            /** End */
-            end: number;
             /**
              * Faces
              * @description the most faces on any one of its keyframes; None before the faces step
              */
             faces: number | null;
-            /** Frames */
-            frames: components["schemas"]["Frame"][];
-            /**
-             * Index
-             * @description from 0, in time order
-             */
-            index: number;
-            /**
-             * Mark
-             * @description the person's word on whether a chapter starts at it: True starts one, False keeps it with the chapter before, None leaves it to the grouping
-             */
-            mark: boolean | null;
             /**
              * People
              * @description the named people seen in it, longest first; None before the cast
              */
             people: components["schemas"]["InScene"][] | null;
             /**
-             * Reasons
-             * @description why the cut before it is a boundary, in words
-             */
-            reasons: string[];
-            /** Shots */
-            shots: number;
-            /**
              * Speech
              * @description what is said in it (doubtful segments left out); None before the transcript
              */
             speech: string | null;
-            /** Start */
-            start: number;
+            /**
+             * Mark
+             * @description the person's word on whether a chapter starts at it: True starts one, False keeps it with the chapter before, None leaves it to the grouping
+             */
+            mark: boolean | null;
+            /** @description date override set on this scene, if any */
+            capture_date: components["schemas"]["EffectiveDate"] | null;
+            /** @description resolved date for this scene (scene -> chapter -> video) */
+            effective_capture_date: components["schemas"]["EffectiveDate"] | null;
         };
         /**
          * Scenes
@@ -4013,9 +4232,12 @@ export interface components {
          *     are none yet.
          */
         Scenes: {
+            source: components["schemas"]["Described"];
             analysis: components["schemas"]["Analysis"];
-            /** @description video-level capture date override, if any */
-            capture_date: components["schemas"]["EffectiveDate"] | null;
+            /** Waiting */
+            waiting: string | null;
+            /** Scenes */
+            scenes: components["schemas"]["Scene"][];
             /**
              * Chapters
              * @description None before the scenes are grouped into chapters
@@ -4031,25 +4253,22 @@ export interface components {
              * @description the person's marks on the cuts are newer than the scenes shown: they are being grouped again
              */
             resplitting: boolean;
-            /** Scenes */
-            scenes: components["schemas"]["Scene"][];
-            source: components["schemas"]["Described"];
-            /** Waiting */
-            waiting: string | null;
+            /** @description video-level capture date override, if any */
+            capture_date: components["schemas"]["EffectiveDate"] | null;
         };
         /** Segment */
         Segment: {
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Text */
+            text: string;
             /**
              * Doubtful
              * @description Whisper itself doubts it is speech
              */
             doubtful: boolean;
-            /** End */
-            end: number;
-            /** Start */
-            start: number;
-            /** Text */
-            text: string;
             /** Words */
             words: components["schemas"]["Word"][];
         };
@@ -4058,67 +4277,67 @@ export interface components {
          * @description Another strata service this app calls, as its health endpoint answered just now.
          */
         ServiceStatus: {
-            /** Detail */
-            detail: string | null;
             /** Name */
             name: string;
-            /** Ok */
-            ok: boolean;
             /** Url */
             url: string;
+            /** Ok */
+            ok: boolean;
             /** Version */
             version: string | null;
+            /** Detail */
+            detail: string | null;
         };
         /**
          * ShotColour
          * @description One shot's colour fix and whether the person has said to leave the shot as it was.
          */
         ShotColour: {
-            /** End */
-            end: number;
+            /** Start Frame */
+            start_frame: number;
             /** End Frame */
             end_frame: number;
-            /**
-             * Frames
-             * @description how many keyframes the estimate was made from
-             */
-            frames: number;
-            grade: components["schemas"]["GradeOut"];
-            /**
-             * Left
-             * @description the person left this shot as it was: the render applies no fix to it
-             */
-            left: boolean;
-            /** @description the light it was taken in; none for a black shot or an older result */
-            light: components["schemas"]["LightOut"] | null;
             /**
              * Start
              * @description seconds on the tape
              */
             start: number;
-            /** Start Frame */
-            start_frame: number;
+            /** End */
+            end: number;
+            grade: components["schemas"]["GradeOut"];
+            /**
+             * Frames
+             * @description how many keyframes the estimate was made from
+             */
+            frames: number;
+            /** @description the light it was taken in; none for a black shot or an older result */
+            light: components["schemas"]["LightOut"] | null;
+            /**
+             * Left
+             * @description the person left this shot as it was: the render applies no fix to it
+             */
+            left: boolean;
         };
         /**
          * SongOut
          * @description One song and where it plays, in seconds into the tape.
          */
         SongOut: {
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Title */
+            title: string;
             /** Artist */
             artist: string;
+            /** Url */
+            url: string | null;
             /**
              * Backend
              * @description the recognition service that named it (audd or shazamio)
              */
             backend: string | null;
-            /** End */
-            end: number;
-            /** Start */
-            start: number;
-            /** Title */
-            title: string;
-            /** Url */
-            url: string | null;
         };
         /**
          * SongsOut
@@ -4130,10 +4349,20 @@ export interface components {
              * @description the soundtrack has been split, so there is a music stem to ask about
              */
             has_music: boolean;
+            /**
+             * Ready
+             * @description songs were asked for this split of the soundtrack
+             */
+            ready: boolean;
             /** Identifying */
             identifying: boolean;
             /** Model */
             model: string | null;
+            /**
+             * Queried
+             * @description how many clips were sent to the service
+             */
+            queried: number | null;
             /**
              * Music S
              * @description seconds of the music stem that sounded like music
@@ -4144,18 +4373,27 @@ export interface components {
              * @description of those, the seconds inside a named song
              */
             named_music_s: number | null;
-            /**
-             * Queried
-             * @description how many clips were sent to the service
-             */
-            queried: number | null;
-            /**
-             * Ready
-             * @description songs were asked for this split of the soundtrack
-             */
-            ready: boolean;
             /** Songs */
             songs: components["schemas"]["SongOut"][];
+        };
+        /**
+         * SourceExportsOut
+         * @description All cached or in-progress exports for a source video under a project's current settings.
+         */
+        SourceExportsOut: {
+            /** Project Id */
+            project_id: number;
+            /** Output Height */
+            output_height: number | null;
+            /** Grain Method */
+            grain_method: string | null;
+            /**
+             * Items
+             * @description map from target key ("source", "chapter:0", "scene:0", "shot:0") to current ExportOut
+             */
+            items: {
+                [key: string]: components["schemas"]["ExportOut"];
+            };
         };
         /**
          * SourceGroupDetail
@@ -4164,10 +4402,10 @@ export interface components {
         SourceGroupDetail: {
             /** Id */
             id: number;
-            /** Members */
-            members: components["schemas"]["Described"][];
             /** Name */
             name: string;
+            /** Members */
+            members: components["schemas"]["Described"][];
         };
         /**
          * SourceGroupOut
@@ -4206,6 +4444,8 @@ export interface components {
          * @description The look a source has in a project (none for the sources with none).
          */
         SourceLookOut: {
+            /** Source Id */
+            source_id: number;
             /**
              * Look
              * @description the id of the look laid on this source's cuts in this project (`looks`)
@@ -4216,20 +4456,18 @@ export interface components {
              * @description how much of it, 0 to 1
              */
             look_strength: number;
-            /** Source Id */
-            source_id: number;
         };
         /**
          * SpeakerIdentityOut
          * @description Human-confirmed speaker-to-identity mapping on the active `speaker-stems` result.
          */
         SpeakerIdentityOut: {
+            /** Speaker */
+            speaker: string;
             /** Identity Id */
             identity_id: number;
             /** Name */
             name: string | null;
-            /** Speaker */
-            speaker: string;
         };
         /**
          * SpeakerStemsIn
@@ -4250,14 +4488,14 @@ export interface components {
          *     could not be measured. The Tracks tab leaves out quiet turns (breath, room noise) by this, not by a fixed level.
          */
         SpeakerTurnOut: {
-            /** End */
-            end: number;
-            /** Level */
-            level: number | null;
-            /** Speaker */
-            speaker: string;
             /** Start */
             start: number;
+            /** End */
+            end: number;
+            /** Speaker */
+            speaker: string;
+            /** Level */
+            level: number | null;
         };
         /**
          * Speakers
@@ -4265,25 +4503,25 @@ export interface components {
          *     how far each is from the marks.
          */
         Speakers: {
-            /** Answers */
-            answers: components["schemas"]["AnswerOut"][];
+            /** Marks */
+            marks: components["schemas"]["TurnOut"][];
+            /** Saved */
+            saved: boolean;
+            /** Drafted From */
+            drafted_from: string | null;
             /** Checked */
             checked: [
                 number,
                 number
             ] | null;
+            /** Answers */
+            answers: components["schemas"]["AnswerOut"][];
             /** Comparing */
             comparing: number;
-            /** Drafted From */
-            drafted_from: string | null;
-            /** Duration */
-            duration: number | null;
-            /** Marks */
-            marks: components["schemas"]["TurnOut"][];
             /** Missing */
             missing: number;
-            /** Saved */
-            saved: boolean;
+            /** Duration */
+            duration: number | null;
             /** Waiting */
             waiting: string | null;
         };
@@ -4305,41 +4543,42 @@ export interface components {
          *     stage's answer (or a gate's value), sent only where one stage's history is asked for.
          */
         StageEvent: {
+            /** Stage */
+            stage: string;
+            /** Status */
+            status: string;
             /**
              * At
              * Format: date-time
              */
             at: string;
-            /** By */
-            by: string | null;
-            /** Data */
-            data: unknown;
             /**
              * Elapsed S
              * @default 0
              */
             elapsed_s: number;
-            /** Error */
-            error: string | null;
             /** Metrics */
             metrics: {
                 [key: string]: unknown;
             };
-            /** Stage */
-            stage: string;
-            /** Status */
-            status: string;
+            /** Error */
+            error: string | null;
+            /** By */
+            by: string | null;
+            /** Data */
+            data: unknown;
         };
         /**
          * StageRun
          * @description A stage of a pipeline as one subject stands: what a step list on screen draws, a row per stage.
          */
         StageRun: {
-            /** Gate */
-            gate: boolean;
-            last: components["schemas"]["StageEvent"] | null;
             /** Name */
             name: string;
+            /** Title */
+            title: string;
+            /** Gate */
+            gate: boolean;
             /** Needs */
             needs: string[];
             /**
@@ -4347,68 +4586,61 @@ export interface components {
              * @enum {string}
              */
             state: "done" | "ready" | "stale" | "failed" | "waiting" | "blocked";
-            /** Title */
-            title: string;
+            last: components["schemas"]["StageEvent"] | null;
         };
         /**
          * StemFileOut
          * @description One downloadable/playable audio stem (`speech`, `music`, `sfx`, `residual`, or `speaker:<label>`).
          */
         StemFileOut: {
-            /** Label */
-            label: string;
-            /** Level Db */
-            level_db: number | null;
             /** Name */
             name: string;
+            /** Label */
+            label: string;
             /** Url */
             url: string;
+            /** Level Db */
+            level_db: number | null;
         };
         /**
          * StemPeaksOut
          * @description A stem's sound as the lowest and highest sample of each slice, -1 to 1, over `seconds`: what the Tracks tab draws.
          */
         StemPeaksOut: {
-            /** Max */
-            max: number[];
-            /** Min */
-            min: number[];
             /** Seconds */
             seconds: number;
+            /** Min */
+            min: number[];
+            /** Max */
+            max: number[];
         };
         /**
          * StemsOut
          * @description Current audio decomposition & per-speaker stem state for a tape.
          */
         StemsOut: {
-            /** Duration */
-            duration: number | null;
-            /** Extracting Speakers */
-            extracting_speakers: boolean;
             /** Has Audio */
             has_audio: boolean;
-            /** Has Turns */
-            has_turns: boolean;
-            /** Identities */
-            identities: components["schemas"]["SpeakerIdentityOut"][];
-            /** Model */
-            model: string | null;
             /** Ready */
             ready: boolean;
+            /** Model */
+            model: string | null;
+            /** Duration */
+            duration: number | null;
             /** Sample Rate */
             sample_rate: number | null;
-            /** Separating */
-            separating: boolean;
-            /** Speaker Stems Key */
-            speaker_stems_key: string | null;
-            /** Speaker Tracks */
-            speaker_tracks: components["schemas"]["StemFileOut"][];
-            /** Speakers Degraded */
-            speakers_degraded: boolean;
-            /** Speakers Ready */
-            speakers_ready: boolean;
             /** Stems */
             stems: components["schemas"]["StemFileOut"][];
+            /** Speakers Ready */
+            speakers_ready: boolean;
+            /** Speaker Stems Key */
+            speaker_stems_key: string | null;
+            /** Speakers Degraded */
+            speakers_degraded: boolean;
+            /** Speaker Tracks */
+            speaker_tracks: components["schemas"]["StemFileOut"][];
+            /** Identities */
+            identities: components["schemas"]["SpeakerIdentityOut"][];
             /** Turns */
             turns: components["schemas"]["SpeakerTurnOut"][];
             /**
@@ -4417,21 +4649,26 @@ export interface components {
              * @default false
              */
             turns_stale: boolean;
+            /** Has Turns */
+            has_turns: boolean;
+            /** Separating */
+            separating: boolean;
+            /** Extracting Speakers */
+            extracting_speakers: boolean;
         };
         /**
          * StepOut
          * @description One saved state of the timeline (named apart from reels' `RevisionOut`: the API schema names must be unique).
          */
         StepOut: {
-            /** Author */
-            author: string;
+            /** Id */
+            id: number;
             /** Base Id */
             base_id: number | null;
-            /**
-             * Created
-             * Format: date-time
-             */
-            created: string;
+            /** Author */
+            author: string;
+            /** Label */
+            label: string;
             /**
              * Duration
              * @description exact seconds (mediatime text)
@@ -4439,43 +4676,44 @@ export interface components {
             duration: string;
             /** Duration Seconds */
             duration_seconds: number;
-            /** Id */
-            id: number;
-            /** Label */
-            label: string;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
         };
         /** StrataReelsSystemInfo */
         StrataReelsSystemInfo: {
-            /** Commit */
-            commit: string | null;
-            /** Folders */
-            folders: components["schemas"]["Folder"][];
-            /** Home Bytes */
-            home_bytes: number;
-            /** Platform */
-            platform: string;
-            /** Python */
-            python: string;
-            /** Services */
-            services: components["schemas"]["ServiceStatus"][];
             /** Sources */
             sources: number;
+            /** Home Bytes */
+            home_bytes: number;
+            /** Version */
+            version: string;
+            /** Commit */
+            commit: string | null;
+            /** Python */
+            python: string;
+            /** Platform */
+            platform: string;
             /**
              * Started At
              * Format: date-time
              */
             started_at: string;
-            /** Version */
-            version: string;
+            /** Folders */
+            folders: components["schemas"]["Folder"][];
+            /** Services */
+            services: components["schemas"]["ServiceStatus"][];
         } & {
             [key: string]: unknown;
         };
         /** StudioApplyIn */
         StudioApplyIn: {
-            /** Look */
-            look?: string | null;
             /** Source Ids */
             source_ids: number[];
+            /** Look */
+            look?: string | null;
             /**
              * Strength
              * @default 1
@@ -4504,10 +4742,10 @@ export interface components {
         };
         /** StudioTagItemIn */
         StudioTagItemIn: {
-            /** Look */
-            look?: string | null;
             /** Source Id */
             source_id: number;
+            /** Look */
+            look?: string | null;
             /**
              * Strength
              * @default 1
@@ -4531,36 +4769,36 @@ export interface components {
          * @description A job or task row as an API answers it.
          */
         Task: {
-            /**
-             * Attempts
-             * @default 0
-             */
-            attempts: number;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Domain */
-            domain: string | null;
-            /** Error */
-            error: string | null;
-            /** Finished At */
-            finished_at: string | null;
             /** Id */
             id: number | string;
             /** Kind */
             kind: string;
-            progress: components["schemas"]["Progress"] | null;
-            /** Result */
-            result: unknown;
-            /** Started At */
-            started_at: string | null;
             /**
              * State
              * @enum {string}
              */
             state: "queued" | "running" | "done" | "failed" | "cancelled";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Error */
+            error: string | null;
+            /** Result */
+            result: unknown;
+            progress: components["schemas"]["Progress"] | null;
+            /**
+             * Attempts
+             * @default 0
+             */
+            attempts: number;
+            /** Domain */
+            domain: string | null;
         };
         /**
          * TimelineAddAllIn
@@ -4580,24 +4818,24 @@ export interface components {
          * @description Add a chapter, scene, shot (numbered from 0 as the browser shows them), or whole source of the project.
          */
         TimelineAddIn: {
-            /** At */
-            at?: string | null;
             /** Base */
             base?: number | null;
-            /**
-             * Index
-             * @default 0
-             */
-            index: number;
+            /** Source Id */
+            source_id: number;
             /**
              * Kind
              * @enum {string}
              */
             kind: "chapter" | "scene" | "shot" | "source";
+            /**
+             * Index
+             * @default 0
+             */
+            index: number;
+            /** At */
+            at?: string | null;
             /** Lane */
             lane?: number | null;
-            /** Source Id */
-            source_id: number;
         };
         /**
          * TimelineAlignIn
@@ -4614,108 +4852,100 @@ export interface components {
          * @description One edit of the timeline, saved as its own revision. Which fields are read depends on `op`.
          */
         TimelineEditIn: {
-            /** Amount */
-            amount?: number | null;
-            /** At */
-            at?: string | null;
-            /** Audio Lane */
-            audio_lane?: number | null;
             /** Base */
             base?: number | null;
-            /** End */
-            end?: string | null;
-            /** Filter */
-            filter?: string | null;
-            /** Filters */
-            filters?: string[] | null;
-            /** Gain Db */
-            gain_db?: number | null;
-            /** Group */
-            group?: string | null;
-            /** Kind */
-            kind?: string | null;
-            /** Label */
-            label?: string | null;
-            /** Lane */
-            lane?: number | null;
-            /** Length */
-            length?: string | null;
-            /** Link */
-            link?: string[] | null;
-            /** Mute */
-            mute?: boolean | null;
-            /**
-             * Name
-             * @default Group
-             */
-            name: string;
-            /** Normalize */
-            normalize?: boolean | null;
             /**
              * Op
              * @enum {string}
              */
             op: "group" | "ungroup" | "move" | "trim" | "delete" | "audio" | "subtract" | "restore" | "filter_add" | "filter_move" | "filter_trim" | "filter_set" | "filter_attach" | "filter_delete" | "filter_preset" | "filter_link" | "filter_unlink";
-            /** Other */
-            other?: string | null;
-            /** Params */
-            params?: {
-                [key: string]: unknown;
-            } | null;
-            /** Preset */
-            preset?: string | null;
-            /** Reference Shot Id */
-            reference_shot_id?: string | null;
-            /** Revision */
-            revision?: number | null;
-            /** Seed */
-            seed?: number | null;
             /**
              * Shots
              * @default []
              */
             shots: string[];
+            /** Group */
+            group?: string | null;
+            /**
+             * Name
+             * @default Group
+             */
+            name: string;
+            /** At */
+            at?: string | null;
             /** Start */
             start?: string | null;
+            /** End */
+            end?: string | null;
+            /** Gain Db */
+            gain_db?: number | null;
             /** Stems */
             stems?: {
                 [key: string]: unknown;
             }[] | null;
+            /** Mute */
+            mute?: boolean | null;
             /** Video Mute */
             video_mute?: boolean | null;
+            /** Normalize */
+            normalize?: boolean | null;
+            /** Reference Shot Id */
+            reference_shot_id?: string | null;
+            /** Amount */
+            amount?: number | null;
+            /** Revision */
+            revision?: number | null;
+            /** Filter */
+            filter?: string | null;
+            /** Filters */
+            filters?: string[] | null;
+            /** Kind */
+            kind?: string | null;
+            /** Length */
+            length?: string | null;
+            /** Lane */
+            lane?: number | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Seed */
+            seed?: number | null;
+            /** Label */
+            label?: string | null;
+            /** Link */
+            link?: string[] | null;
+            /** Other */
+            other?: string | null;
+            /** Preset */
+            preset?: string | null;
+            /** Audio Lane */
+            audio_lane?: number | null;
         };
         /**
          * TimelineLevelsOut
          * @description Per-track perceived loudness (integrated LUFS) for every audio track and stem on the timeline.
          */
         TimelineLevelsOut: {
-            /** Clean Levels */
-            clean_levels: {
-                [key: string]: number;
-            };
-            /** Levels */
-            levels: {
-                [key: string]: number;
-            };
             /**
              * Target Lufs
              * @default -16
              */
             target_lufs: number;
+            /** Levels */
+            levels: {
+                [key: string]: number;
+            };
+            /** Clean Levels */
+            clean_levels: {
+                [key: string]: number;
+            };
         };
         /**
          * TimelineOut
          * @description The timeline as the editor loads it: the newest revision's document, or an empty one before the first edit.
          */
         TimelineOut: {
-            /** Doc */
-            doc: {
-                [key: string]: unknown;
-            };
-            /** Duration Seconds */
-            duration_seconds: number;
-            /** Label */
-            label: string | null;
             /** Project Id */
             project_id: number;
             /**
@@ -4723,14 +4953,20 @@ export interface components {
              * @description the id to name as `base` when saving; None before the first save
              */
             revision: number | null;
+            /** Label */
+            label: string | null;
+            /** Duration Seconds */
+            duration_seconds: number;
+            /** Doc */
+            doc: {
+                [key: string]: unknown;
+            };
         };
         /**
          * TimelineRenderIn
          * @description What to render of the timeline: how (`profile`, the steps `skip`ped in place of its own) and which part (a window).
          */
         TimelineRenderIn: {
-            /** End */
-            end?: string | null;
             /**
              * Profile
              * @default preview
@@ -4741,51 +4977,22 @@ export interface components {
             skip?: ("colour" | "look" | "effects" | "stems")[] | null;
             /** Start */
             start?: string | null;
+            /** End */
+            end?: string | null;
         };
         /**
          * TimelineRenderOut
          * @description A render of the timeline: its job's state while it is made, then its file. `url` plays or downloads it once `done`.
          */
         TimelineRenderOut: {
-            /** Bytes */
-            bytes: number | null;
-            /**
-             * Created
-             * Format: date-time
-             */
-            created: string;
-            /** Duration Seconds */
-            duration_seconds: number | null;
-            /** End */
-            end: string | null;
-            /**
-             * Error
-             * @description why the job failed, in its words
-             */
-            error: string | null;
-            /** Finished */
-            finished: string | null;
             /** Id */
             id: number;
-            /** Job Id */
-            job_id: number | null;
-            /** Manifest */
-            manifest: {
-                [key: string]: unknown;
-            } | null;
-            /**
-             * Origin Seconds
-             * @description where on the timeline the file begins (its first shot)
-             */
-            origin_seconds: number | null;
-            /** Profile */
-            profile: string;
             /** Project Id */
             project_id: number;
             /** Revision Id */
             revision_id: number;
-            /** Sha256 */
-            sha256: string | null;
+            /** Profile */
+            profile: string;
             /**
              * Skip
              * @description the steps this render leaves out
@@ -4796,16 +5003,47 @@ export interface components {
              * @description exact seconds on the timeline where the window begins; None for the beginning
              */
             start: string | null;
+            /** End */
+            end: string | null;
+            /** Job Id */
+            job_id: number | null;
             /**
              * State
              * @enum {string}
              */
             state: "queued" | "running" | "done" | "failed" | "cancelled";
             /**
+             * Error
+             * @description why the job failed, in its words
+             */
+            error: string | null;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Finished */
+            finished: string | null;
+            /**
              * Url
              * @description the file, relative to the app's base; None until it is made
              */
             url: string | null;
+            /** Sha256 */
+            sha256: string | null;
+            /** Bytes */
+            bytes: number | null;
+            /** Duration Seconds */
+            duration_seconds: number | null;
+            /**
+             * Origin Seconds
+             * @description where on the timeline the file begins (its first shot)
+             */
+            origin_seconds: number | null;
+            /** Manifest */
+            manifest: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * TitleIn
@@ -4824,34 +5062,34 @@ export interface components {
             language: string | null;
             /** Model */
             model: string | null;
-            /** Segments */
-            segments: components["schemas"]["Segment"][];
             /** Waiting */
             waiting: string | null;
+            /** Segments */
+            segments: components["schemas"]["Segment"][];
         };
         /** TurnOut */
         TurnOut: {
-            /** End */
-            end: number;
             /** Id */
             id: string;
-            /** Speaker */
-            speaker: string;
             /** Start */
             start: number;
+            /** End */
+            end: number;
+            /** Speaker */
+            speaker: string;
         };
         /** ValidationError */
         ValidationError: {
-            /** Context */
-            ctx?: Record<string, never>;
-            /** Input */
-            input?: unknown;
             /** Location */
             loc: (string | number)[];
             /** Message */
             msg: string;
             /** Error Type */
             type: string;
+            /** Input */
+            input?: unknown;
+            /** Context */
+            ctx?: Record<string, never>;
         };
         /**
          * Video
@@ -4860,26 +5098,26 @@ export interface components {
         Video: {
             /** Codec */
             codec: string | null;
-            /** Field Order */
-            field_order: string | null;
+            /** Width */
+            width: number | null;
             /** Height */
             height: number | null;
             /** Rate */
             rate: string | null;
-            /** Width */
-            width: number | null;
+            /** Field Order */
+            field_order: string | null;
         };
         /**
          * VisionMixPlanOut
          * @description Complete beat-synced vision-mix plan for a timeline.
          */
         VisionMixPlanOut: {
-            /** Beats */
-            beats: number[];
-            /** Bpm */
-            bpm: number;
             /** Filter Id */
             filter_id: string;
+            /** Bpm */
+            bpm: number;
+            /** Beats */
+            beats: number[];
             /** Output Aspect */
             output_aspect: number;
             /** Segments */
@@ -4890,12 +5128,12 @@ export interface components {
          * @description One layout interval `[start, end)` on the timeline.
          */
         VisionSegmentOut: {
+            /** Start */
+            start: number;
             /** End */
             end: number;
             /** Layout */
             layout: string;
-            /** Start */
-            start: number;
             /** Tiles */
             tiles: components["schemas"]["VisionTileOut"][];
         };
@@ -4904,48 +5142,48 @@ export interface components {
          * @description One camera tile shown during a vision-mix segment.
          */
         VisionTileOut: {
-            /** Area Share */
-            area_share: number;
-            /** Boost Db */
-            boost_db: number;
-            crop: components["schemas"]["RectOut"];
-            /** Lane */
-            lane: number;
-            rect: components["schemas"]["RectOut"];
-            /** Score */
-            score: number;
             /** Shot Id */
             shot_id: string;
             /** Source Id */
             source_id: number;
-            /**
-             * Speed
-             * @default 1
-             */
-            speed: number;
+            /** Lane */
+            lane: number;
+            /** Src Start */
+            src_start: number;
+            /** Src End */
+            src_end: number;
+            rect: components["schemas"]["RectOut"];
+            crop: components["schemas"]["RectOut"];
             /**
              * Src Aspect
              * @default 1.7777777777777777
              */
             src_aspect: number;
-            /** Src End */
-            src_end: number;
-            /** Src Start */
-            src_start: number;
+            /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+            /** Area Share */
+            area_share: number;
+            /** Boost Db */
+            boost_db: number;
+            /** Score */
+            score: number;
         };
         /**
          * VoiceSuggestionOut
          * @description One candidate identity match returned by `strata-models`' `/api/voices/identify`.
          */
         VoiceSuggestionOut: {
-            /** Clip Id */
-            clip_id: number | null;
             /** Identity Id */
             identity_id: number | null;
             /** Name */
             name: string | null;
             /** Similarity */
             similarity: number;
+            /** Clip Id */
+            clip_id: number | null;
             /** Source Kind */
             source_kind: string | null;
         };
@@ -4958,46 +5196,46 @@ export interface components {
         };
         /** Who */
         Who: {
-            /** Does */
-            does: string;
             /**
              * Person
              * @description a name the family gave, or who they are (a woman, a boy of about five)
              */
             person: string;
+            /** Does */
+            does: string;
         };
         /** Word */
         Word: {
-            /** End */
-            end: number;
-            /** Probability */
-            probability: number | null;
             /** Start */
             start: number;
+            /** End */
+            end: number;
             /** Word */
             word: string;
+            /** Probability */
+            probability: number | null;
         };
         /**
          * WorkflowRun
          * @description One subject's way through one pipeline, and the queue job advancing it now (or the last one), if any.
          */
         WorkflowRun: {
-            /** Failed */
-            failed: string[];
-            job: components["schemas"]["Task"] | null;
             /** Pipeline */
             pipeline: string;
-            /** Stages */
-            stages: components["schemas"]["StageRun"][];
+            /** Subject */
+            subject: string;
             /**
              * State
              * @enum {string}
              */
             state: "done" | "failed" | "waiting" | "blocked" | "stopped";
-            /** Subject */
-            subject: string;
             /** Waiting */
             waiting: string[];
+            /** Failed */
+            failed: string[];
+            /** Stages */
+            stages: components["schemas"]["StageRun"][];
+            job: components["schemas"]["Task"] | null;
         };
     };
     responses: never;
@@ -5008,26 +5246,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    get_filter_kinds_api_filter_kinds_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FilterKindsOut"];
-                };
-            };
-        };
-    };
     get_health_api_health_get: {
         parameters: {
             query?: never;
@@ -5050,42 +5268,7 @@ export interface operations {
             };
         };
     };
-    list_jobs_api_jobs_get: {
-        parameters: {
-            query?: {
-                state?: ("queued" | "running" | "done" | "failed" | "cancelled")[] | null;
-                kind?: string | null;
-                domain?: string | null;
-                after?: string | null;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_Task_"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    job_counts_api_jobs_counts_get: {
+    get_settings_api_settings_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -5100,267 +5283,23 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: number;
-                    };
+                    "application/json": components["schemas"]["ReelsSettings"];
                 };
             };
         };
     };
-    get_job_api_jobs__job_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                job_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Task"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    cancel_job_api_jobs__job_id__cancel_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                job_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Task"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    retry_job_api_jobs__job_id__retry_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                job_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Task"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_looks_api_looks_get: {
+    put_settings_api_settings_put: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LookOut"][];
-                };
-            };
-        };
-    };
-    get_look_export_api_looks_export_get: {
-        parameters: {
-            query: {
-                look: string;
-                strength?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_look_video_preview_api_looks_video_previews__key__mp4_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_known_api_people_get: {
-        parameters: {
-            query?: {
-                q?: string | null;
-                refresh?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Known"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_pack_image_api_people__identity_id__reference_packs__pack_id__images__pose__get: {
-        parameters: {
-            query?: {
-                variant?: string;
-            };
-            header?: never;
-            path: {
-                identity_id: number;
-                pack_id: string;
-                pose: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_regenerate_pack_slot_api_people__identity_id__reference_packs__pack_id__regenerate_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                identity_id: number;
-                pack_id: string;
-            };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RegenerateSlotIn"];
+                "application/json": {
+                    [key: string]: string | number | string[] | null;
+                };
             };
         };
         responses: {
@@ -5370,7 +5309,80 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReferencePack"];
+                    "application/json": components["schemas"]["ReelsSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_system_api_system_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrataReelsSystemInfo"];
+                };
+            };
+        };
+    };
+    get_sources_api_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Described"][];
+                };
+            };
+        };
+    };
+    post_source_api_sources_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Described"];
                 };
             };
             /** @description Validation Error */
@@ -5538,42 +5550,7 @@ export interface operations {
             };
         };
     };
-    get_colour_studio_api_projects__project_id__colour_studio_get: {
-        parameters: {
-            query?: {
-                look?: string | null;
-                strength?: number;
-                fix?: boolean | null;
-            };
-            header?: never;
-            path: {
-                project_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StudioOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_colour_studio_apply_api_projects__project_id__colour_studio_apply_put: {
+    put_project_resolution_api_projects__project_id__resolution_put: {
         parameters: {
             query?: never;
             header?: never;
@@ -5584,7 +5561,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["StudioApplyIn"];
+                "application/json": components["schemas"]["ProjectResolutionIn"];
             };
         };
         responses: {
@@ -5608,7 +5585,7 @@ export interface operations {
             };
         };
     };
-    put_colour_studio_apply_set_api_projects__project_id__colour_studio_apply_set_put: {
+    put_project_grain_api_projects__project_id__grain_put: {
         parameters: {
             query?: never;
             header?: never;
@@ -5619,7 +5596,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["StudioApplySetIn"];
+                "application/json": components["schemas"]["ProjectGrainIn"];
             };
         };
         responses: {
@@ -5643,189 +5620,11 @@ export interface operations {
             };
         };
     };
-    post_colour_studio_fit_reference_api_projects__project_id__colour_studio_fit_reference_post: {
+    get_filter_kinds_api_filter_kinds_get: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                project_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FitReferenceIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FitReferenceOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_colour_studio_match_set_api_projects__project_id__colour_studio_match_set_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MatchSetIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MatchSetOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_colour_studio_preview_video_api_projects__project_id__colour_studio__source_id__preview_video_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PreviewVideoIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PreviewVideoOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_colour_studio_picture_api_projects__project_id__colour_studio__source_id___way__get: {
-        parameters: {
-            query?: {
-                look?: string | null;
-                strength?: number;
-                fix?: boolean | null;
-            };
-            header?: never;
-            path: {
-                project_id: number;
-                source_id: number;
-                way: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_project_look_api_projects__project_id__look_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LookIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_look_samples_api_projects__project_id__look_samples_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -5836,246 +5635,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SampleOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_look_sample_api_projects__project_id__look_samples__n__get: {
-        parameters: {
-            query?: {
-                look?: string | null;
-                strength?: number;
-                fix?: boolean;
-            };
-            header?: never;
-            path: {
-                project_id: number;
-                n: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_project_motion_api_projects__project_id__motion_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MotionSourceOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_project_people_api_projects__project_id__people_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectPeople"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_project_songs_api_projects__project_id__songs_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectSongsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_project_source_api_projects__project_id__sources_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProjectSourceIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_project_source_api_projects__project_id__sources__source_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_source_look_api_projects__project_id__sources__source_id__look_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SourceLookIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["FilterKindsOut"];
                 };
             };
         };
@@ -6098,6 +5658,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TimelineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_revisions_api_projects__project_id__timeline_revisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepOut"][];
                 };
             };
             /** @description Validation Error */
@@ -6251,6 +5842,41 @@ export interface operations {
             };
         };
     };
+    get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get: {
+        parameters: {
+            query?: {
+                part?: "clean" | "bleed";
+                stem?: string | null;
+                rev?: number | null;
+                sig?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                shot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_timeline_levels_api_projects__project_id__timeline_levels_get: {
         parameters: {
             query?: never;
@@ -6282,42 +5908,7 @@ export interface operations {
             };
         };
     };
-    post_timeline_render_api_projects__project_id__timeline_render_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TimelineRenderIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TimelineRenderOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_timeline_renders_api_projects__project_id__timeline_renders_get: {
+    get_timeline_visionmixer_api_projects__project_id__timeline_visionmixer_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -6334,100 +5925,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TimelineRenderOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_timeline_render_api_projects__project_id__timeline_renders__render_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-                render_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TimelineRenderOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_timeline_render_file_api_projects__project_id__timeline_renders__render_id__file_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-                render_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_timeline_revisions_api_projects__project_id__timeline_revisions_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StepOut"][];
+                    "application/json": components["schemas"]["VisionMixPlanOut"] | null;
                 };
             };
             /** @description Validation Error */
@@ -6475,18 +5973,223 @@ export interface operations {
             };
         };
     };
-    get_timeline_subtracted_api_projects__project_id__timeline_subtracted__shot_id__get: {
+    get_project_songs_api_projects__project_id__songs_get: {
         parameters: {
-            query?: {
-                part?: "clean" | "bleed";
-                stem?: string | null;
-                rev?: number | null;
-                sig?: string | null;
-            };
+            query?: never;
             header?: never;
             path: {
                 project_id: number;
-                shot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSongsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_people_api_projects__project_id__people_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPeople"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_motion_api_projects__project_id__motion_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MotionSourceOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_motion_api_sources__source_id__motion_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MotionOut"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_source_motion_api_sources__source_id__motion_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MotionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MotionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_looks_api_looks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LookOut"][];
+                };
+            };
+        };
+    };
+    get_look_export_api_looks_export_get: {
+        parameters: {
+            query: {
+                look: string;
+                strength?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_look_video_preview_api_looks_video_previews__key__mp4_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
             };
             cookie?: never;
         };
@@ -6510,7 +6213,324 @@ export interface operations {
             };
         };
     };
-    get_timeline_visionmixer_api_projects__project_id__timeline_visionmixer_get: {
+    put_project_look_api_projects__project_id__look_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_source_look_api_projects__project_id__sources__source_id__look_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceLookIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_colour_studio_api_projects__project_id__colour_studio_get: {
+        parameters: {
+            query?: {
+                look?: string | null;
+                strength?: number;
+                fix?: boolean | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_colour_studio_picture_api_projects__project_id__colour_studio__source_id___way__get: {
+        parameters: {
+            query?: {
+                look?: string | null;
+                strength?: number;
+                fix?: boolean | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                source_id: number;
+                way: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_colour_studio_preview_video_api_projects__project_id__colour_studio__source_id__preview_video_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewVideoIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewVideoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_colour_studio_apply_api_projects__project_id__colour_studio_apply_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudioApplyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_colour_studio_fit_reference_api_projects__project_id__colour_studio_fit_reference_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FitReferenceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FitReferenceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_colour_studio_match_set_api_projects__project_id__colour_studio_match_set_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MatchSetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchSetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_colour_studio_apply_set_api_projects__project_id__colour_studio_apply_set_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudioApplySetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_look_samples_api_projects__project_id__look_samples_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -6527,7 +6547,76 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VisionMixPlanOut"] | null;
+                    "application/json": components["schemas"]["SampleOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_look_sample_api_projects__project_id__look_samples__n__get: {
+        parameters: {
+            query?: {
+                look?: string | null;
+                strength?: number;
+                fix?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_project_source_api_projects__project_id__sources_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectSourceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
                 };
             };
             /** @description Validation Error */
@@ -6578,14 +6667,14 @@ export interface operations {
             };
         };
     };
-    get_reels_api_reels_get: {
+    delete_project_source_api_projects__project_id__sources__source_id__delete: {
         parameters: {
-            query?: {
-                source?: number | null;
-                project?: number | null;
-            };
+            query?: never;
             header?: never;
-            path?: never;
+            path: {
+                project_id: number;
+                source_id: number;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -6596,7 +6685,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReelOut"][];
+                    "application/json": components["schemas"]["ProjectDetail"];
                 };
             };
             /** @description Validation Error */
@@ -6610,16 +6699,18 @@ export interface operations {
             };
         };
     };
-    post_reel_api_reels_post: {
+    post_split_source_api_sources__source_id__split_post: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                source_id: number;
+            };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReelIn"];
+                "application/json": components["schemas"]["SplitSourceIn"];
             };
         };
         responses: {
@@ -6629,7 +6720,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReelDetail"];
+                    "application/json": components["schemas"]["SplitSourceOut"];
                 };
             };
             /** @description Validation Error */
@@ -6643,12 +6734,13 @@ export interface operations {
             };
         };
     };
-    get_reel_api_reels__reel_id__get: {
+    delete_chapter_segment_api_sources__source_id__chapters__chapter__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                reel_id: number;
+                source_id: number;
+                chapter: number;
             };
             cookie?: never;
         };
@@ -6660,7 +6752,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReelDetail"];
+                    "application/json": components["schemas"]["DeleteSegmentOut"];
                 };
             };
             /** @description Validation Error */
@@ -6674,48 +6766,13 @@ export interface operations {
             };
         };
     };
-    post_constraint_api_reels__reel_id__constraints_post: {
+    delete_scene_segment_api_sources__source_id__scenes__scene__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                reel_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConstraintIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReelDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_constraint_api_reels__reel_id__constraints__override_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                reel_id: number;
-                override_id: number;
+                source_id: number;
+                scene: number;
             };
             cookie?: never;
         };
@@ -6727,7 +6784,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReelDetail"];
+                    "application/json": components["schemas"]["DeleteSegmentOut"];
                 };
             };
             /** @description Validation Error */
@@ -6741,47 +6798,13 @@ export interface operations {
             };
         };
     };
-    post_plan_api_reels__reel_id__plan_post: {
+    delete_shot_segment_api_sources__source_id__shots__shot__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                reel_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PlanIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RevisionOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_renders_api_reels__reel_id__renders_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                reel_id: number;
+                source_id: number;
+                shot: number;
             };
             cookie?: never;
         };
@@ -6793,286 +6816,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RenderOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_render_api_reels__reel_id__renders__render_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                reel_id: number;
-                render_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RenderOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_render_file_api_reels__reel_id__renders__render_id__file_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                reel_id: number;
-                render_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_revision_api_reels__reel_id__revisions__revision_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                reel_id: number;
-                revision_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RevisionOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_accept_api_reels__reel_id__revisions__revision_id__accept_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                reel_id: number;
-                revision_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RevisionOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_reject_api_reels__reel_id__revisions__revision_id__reject_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                reel_id: number;
-                revision_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RevisionOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_render_api_reels__reel_id__revisions__revision_id__render_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                reel_id: number;
-                revision_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RenderOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_reel_still_api_reels__reel_id__still_get: {
-        parameters: {
-            query?: {
-                at?: number;
-                revision?: number | null;
-            };
-            header?: never;
-            path: {
-                reel_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/png": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_settings_api_settings_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReelsSettings"];
-                };
-            };
-        };
-    };
-    put_settings_api_settings_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: string | number | string[] | null;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReelsSettings"];
+                    "application/json": components["schemas"]["DeleteSegmentOut"];
                 };
             };
             /** @description Validation Error */
@@ -7246,59 +6990,6 @@ export interface operations {
             };
         };
     };
-    get_sources_api_sources_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Described"][];
-                };
-            };
-        };
-    };
-    post_source_api_sources_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SourceIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Described"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_source_api_sources__source_id__get: {
         parameters: {
             query?: never;
@@ -7330,7 +7021,7 @@ export interface operations {
             };
         };
     };
-    get_audio_api_sources__source_id__audio_get: {
+    get_scenes_api_sources__source_id__scenes_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -7346,7 +7037,360 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_chapter_mark_api_sources__source_id__scenes__scene__chapter_mark_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                scene: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_scene_mark_api_sources__source_id__shots__shot__scene_mark_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                shot: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_chapter_title_api_sources__source_id__scenes__scene__chapter_title_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                scene: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TitleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_chapter_capture_date_api_sources__source_id__scenes__scene__chapter_capture_date_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                scene: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureDateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_scene_capture_date_api_sources__source_id__scenes__scene__capture_date_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                scene: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureDateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_cut_capture_date_api_sources__source_id__shots__shot__capture_date_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                shot: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureDateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_people_api_sources__source_id__people_get: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["People"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_people_api_sources__source_id__people_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["People"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_colour_api_sources__source_id__colour_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShotColour"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_colour_api_sources__source_id__colour__start_frame__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                start_frame: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShotColour"][];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -7412,6 +7456,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CaptureDate"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cast_references_api_sources__source_id__cast_references_get: {
+        parameters: {
+            query?: {
+                k?: number;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CastReferences"];
                 };
             };
             /** @description Validation Error */
@@ -7524,10 +7601,113 @@ export interface operations {
             };
         };
     };
-    get_cast_references_api_sources__source_id__cast_references_get: {
+    post_regenerate_pack_slot_api_people__identity_id__reference_packs__pack_id__regenerate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identity_id: number;
+                pack_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegenerateSlotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferencePack"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_pack_image_api_people__identity_id__reference_packs__pack_id__images__pose__get: {
         parameters: {
             query?: {
-                k?: number;
+                variant?: string;
+            };
+            header?: never;
+            path: {
+                identity_id: number;
+                pack_id: string;
+                pose: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_known_api_people_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Known"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_speakers_api_sources__source_id__speakers_get: {
+        parameters: {
+            query?: {
+                reveal?: boolean;
             };
             header?: never;
             path: {
@@ -7543,7 +7723,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CastReferences"];
+                    "application/json": components["schemas"]["Speakers"];
                 };
             };
             /** @description Validation Error */
@@ -7557,13 +7737,82 @@ export interface operations {
             };
         };
     };
-    delete_chapter_segment_api_sources__source_id__chapters__chapter__delete: {
+    put_speaker_marks_api_sources__source_id__speakers_marks_put: {
+        parameters: {
+            query?: {
+                reveal?: boolean;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarksIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Speakers"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_speaker_compare_api_sources__source_id__speakers_compare_post: {
+        parameters: {
+            query?: {
+                reveal?: boolean;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Speakers"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_speaker_labels_api_sources__source_id__speakers_labels_get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 source_id: number;
-                chapter: number;
             };
             cookie?: never;
         };
@@ -7575,7 +7824,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeleteSegmentOut"];
+                    "text/plain": string;
                 };
             };
             /** @description Validation Error */
@@ -7589,13 +7838,14 @@ export interface operations {
             };
         };
     };
-    get_chapter_clip_api_sources__source_id__chapters__chapter__clip_get: {
+    get_speaker_track_api_sources__source_id__speakers__result_id__tracks__speaker__get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 source_id: number;
-                chapter: number;
+                result_id: number;
+                speaker: string;
             };
             cookie?: never;
         };
@@ -7619,7 +7869,7 @@ export interface operations {
             };
         };
     };
-    get_colour_api_sources__source_id__colour_get: {
+    get_stems_api_sources__source_id__stems_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -7636,7 +7886,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ShotColour"][];
+                    "application/json": components["schemas"]["StemsOut"];
                 };
             };
             /** @description Validation Error */
@@ -7650,21 +7900,47 @@ export interface operations {
             };
         };
     };
-    put_colour_api_sources__source_id__colour__start_frame__put: {
+    post_stems_separate_api_sources__source_id__stems_separate_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 source_id: number;
-                start_frame: number;
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LeaveIn"];
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StemsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
+    };
+    get_songs_api_sources__source_id__songs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -7672,7 +7948,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ShotColour"][];
+                    "application/json": components["schemas"]["SongsOut"];
                 };
             };
             /** @description Validation Error */
@@ -7686,13 +7962,79 @@ export interface operations {
             };
         };
     };
-    get_keyframe_api_sources__source_id__keyframes__name__get: {
+    post_songs_identify_api_sources__source_id__songs_identify_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 source_id: number;
-                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SongsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_stems_speakers_api_sources__source_id__stems_speakers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SpeakerStemsIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StemsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stem_file_api_sources__source_id__stems_file__stem_key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                stem_key: string;
             };
             cookie?: never;
         };
@@ -7716,7 +8058,41 @@ export interface operations {
             };
         };
     };
-    get_source_motion_api_sources__source_id__motion_get: {
+    get_stem_peaks_api_sources__source_id__stems_peaks__stem_key__get: {
+        parameters: {
+            query?: {
+                buckets?: number;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+                stem_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StemPeaksOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_stems_identify_api_sources__source_id__stems_identify_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -7733,7 +8109,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MotionOut"] | null;
+                    "application/json": components["schemas"]["IdentifyOut"];
                 };
             };
             /** @description Validation Error */
@@ -7747,7 +8123,7 @@ export interface operations {
             };
         };
     };
-    post_source_motion_api_sources__source_id__motion_post: {
+    post_stems_confirm_api_sources__source_id__stems_confirm_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -7758,7 +8134,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MotionIn"];
+                "application/json": components["schemas"]["ConfirmSpeakerIn"];
             };
         };
         responses: {
@@ -7768,7 +8144,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MotionOut"];
+                    "application/json": components["schemas"]["StemsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_transcript_api_sources__source_id__transcript_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Transcript"];
                 };
             };
             /** @description Validation Error */
@@ -7815,74 +8222,6 @@ export interface operations {
             };
         };
     };
-    get_people_api_sources__source_id__people_get: {
-        parameters: {
-            query?: {
-                refresh?: boolean;
-            };
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["People"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_people_api_sources__source_id__people_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AnswerIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["People"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_proxy_api_sources__source_id__proxy_get: {
         parameters: {
             query?: never;
@@ -7900,6 +8239,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_still_api_sources__source_id__still_get: {
+        parameters: {
+            query?: {
+                at?: number;
+                project_id?: number | null;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                };
             };
             /** @description Validation Error */
             422: {
@@ -8046,220 +8419,12 @@ export interface operations {
             };
         };
     };
-    get_scenes_api_sources__source_id__scenes_get: {
+    get_audio_api_sources__source_id__audio_get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Scenes"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_scene_segment_api_sources__source_id__scenes__scene__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                scene: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeleteSegmentOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_scene_capture_date_api_sources__source_id__scenes__scene__capture_date_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                scene: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CaptureDateIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Scenes"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_chapter_capture_date_api_sources__source_id__scenes__scene__chapter_capture_date_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                scene: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CaptureDateIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Scenes"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_chapter_mark_api_sources__source_id__scenes__scene__chapter_mark_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                scene: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MarkIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Scenes"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_chapter_title_api_sources__source_id__scenes__scene__chapter_title_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                scene: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TitleIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Scenes"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_scene_clip_api_sources__source_id__scenes__scene__clip_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                scene: number;
             };
             cookie?: never;
         };
@@ -8271,663 +8436,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_shot_segment_api_sources__source_id__shots__shot__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                shot: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeleteSegmentOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_cut_capture_date_api_sources__source_id__shots__shot__capture_date_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                shot: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CaptureDateIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Scenes"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_shot_clip_api_sources__source_id__shots__shot__clip_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                shot: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_scene_mark_api_sources__source_id__shots__shot__scene_mark_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                shot: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MarkIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Scenes"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_songs_api_sources__source_id__songs_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SongsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_songs_identify_api_sources__source_id__songs_identify_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SongsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_speakers_api_sources__source_id__speakers_get: {
-        parameters: {
-            query?: {
-                reveal?: boolean;
-            };
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Speakers"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_speaker_compare_api_sources__source_id__speakers_compare_post: {
-        parameters: {
-            query?: {
-                reveal?: boolean;
-            };
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Speakers"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_speaker_labels_api_sources__source_id__speakers_labels_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_speaker_marks_api_sources__source_id__speakers_marks_put: {
-        parameters: {
-            query?: {
-                reveal?: boolean;
-            };
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MarksIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Speakers"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_speaker_track_api_sources__source_id__speakers__result_id__tracks__speaker__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                result_id: number;
-                speaker: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_split_source_api_sources__source_id__split_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SplitSourceIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SplitSourceOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_stems_api_sources__source_id__stems_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StemsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_stems_confirm_api_sources__source_id__stems_confirm_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConfirmSpeakerIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StemsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_stem_file_api_sources__source_id__stems_file__stem_key__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-                stem_key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_stems_identify_api_sources__source_id__stems_identify_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IdentifyOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_stem_peaks_api_sources__source_id__stems_peaks__stem_key__get: {
-        parameters: {
-            query?: {
-                buckets?: number;
-            };
-            header?: never;
-            path: {
-                source_id: number;
-                stem_key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StemPeaksOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_stems_separate_api_sources__source_id__stems_separate_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StemsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_stems_speakers_api_sources__source_id__stems_speakers_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["SpeakerStemsIn"] | null;
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StemsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_source_still_api_sources__source_id__still_get: {
-        parameters: {
-            query?: {
-                at?: number;
-                project_id?: number | null;
-            };
-            header?: never;
-            path: {
-                source_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/png": unknown;
-                };
             };
             /** @description Validation Error */
             422: {
@@ -8970,9 +8478,712 @@ export interface operations {
             };
         };
     };
-    get_transcript_api_sources__source_id__transcript_get: {
+    get_keyframe_api_sources__source_id__keyframes__name__get: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_chapter_clip_api_sources__source_id__chapters__chapter__clip_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                chapter: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_scene_clip_api_sources__source_id__scenes__scene__clip_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                scene: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_shot_clip_api_sources__source_id__shots__shot__clip_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                shot: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reels_api_reels_get: {
+        parameters: {
+            query?: {
+                source?: number | null;
+                project?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReelOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_reel_api_reels_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReelIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReelDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reel_api_reels__reel_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reel_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReelDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reel_still_api_reels__reel_id__still_get: {
+        parameters: {
+            query?: {
+                at?: number;
+                revision?: number | null;
+            };
+            header?: never;
+            path: {
+                reel_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_revision_api_reels__reel_id__revisions__revision_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reel_id: number;
+                revision_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_plan_api_reels__reel_id__plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reel_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_accept_api_reels__reel_id__revisions__revision_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reel_id: number;
+                revision_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_reject_api_reels__reel_id__revisions__revision_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reel_id: number;
+                revision_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_constraint_api_reels__reel_id__constraints_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reel_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConstraintIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReelDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_constraint_api_reels__reel_id__constraints__override_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reel_id: number;
+                override_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReelDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_render_api_reels__reel_id__revisions__revision_id__render_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reel_id: number;
+                revision_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_renders_api_reels__reel_id__renders_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reel_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_render_api_reels__reel_id__renders__render_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reel_id: number;
+                render_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_render_file_api_reels__reel_id__renders__render_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reel_id: number;
+                render_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_timeline_render_api_projects__project_id__timeline_render_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimelineRenderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineRenderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_renders_api_projects__project_id__timeline_renders_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineRenderOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_render_api_projects__project_id__timeline_renders__render_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                render_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineRenderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timeline_render_file_api_projects__project_id__timeline_renders__render_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+                render_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_exports_api_sources__source_id__exports_get: {
+        parameters: {
+            query?: {
+                project_id?: number | null;
+            };
             header?: never;
             path: {
                 source_id: number;
@@ -8987,7 +9198,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Transcript"];
+                    "application/json": components["schemas"]["SourceExportsOut"];
                 };
             };
             /** @description Validation Error */
@@ -9001,7 +9212,106 @@ export interface operations {
             };
         };
     };
-    get_system_api_system_get: {
+    post_source_export_api_sources__source_id__exports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_export_file_api_exports__export_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_jobs_api_jobs_get: {
+        parameters: {
+            query?: {
+                state?: ("queued" | "running" | "done" | "failed" | "cancelled")[] | null;
+                kind?: string | null;
+                domain?: string | null;
+                after?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Task_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    job_counts_api_jobs_counts_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -9016,7 +9326,102 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StrataReelsSystemInfo"];
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
+            };
+        };
+    };
+    get_job_api_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_job_api_jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_job_api_jobs__job_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -9085,37 +9490,6 @@ export interface operations {
             };
         };
     };
-    run_subject_api_workflows_tape_subjects__subject__run_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                subject: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowRun"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     stage_history_api_workflows_tape_subjects__subject__stages__stage__get: {
         parameters: {
             query?: never;
@@ -9135,6 +9509,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StageEvent"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_subject_api_workflows_tape_subjects__subject__run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subject: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRun"];
                 };
             };
             /** @description Validation Error */

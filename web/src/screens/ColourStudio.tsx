@@ -121,6 +121,9 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
   const [chosen, setChosen] = useState<string>(project.look ?? NONE)
   const [strength, setStrength] = useState(project.look_strength)
   const [fix, setFix] = useState(project.neutralise)
+  const [grainMethod, setGrainMethod] = useState<string>(project.grain_method ?? NONE)
+  const [grainStrength, setGrainStrength] = useState(project.grain_strength ?? 4)
+  const [grainSize, setGrainSize] = useState(project.grain_size ?? 1)
   const [ticked, setTicked] = useState<ReadonlySet<number> | null>(null) // null: every source, until the person ticks one
   const [refId, setRefId] = useState('')
   const [fitted, setFitted] = useState<FittedLook | null>(null)
@@ -166,6 +169,24 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
 
   const projectChanged =
     chosen !== (project.look ?? NONE) || (chosen !== NONE && strength !== project.look_strength) || fix !== project.neutralise
+
+  const grainChanged =
+    grainMethod !== (project.grain_method ?? NONE) ||
+    (grainMethod !== NONE && (grainStrength !== (project.grain_strength ?? 4) || grainSize !== (project.grain_size ?? 1)))
+
+  const saveProjectGrain = useAsyncAction(async () => {
+    await api.put('/api/projects/{project_id}/grain', {
+      path: { project_id: project.id },
+      json: {
+        grain_method: grainMethod === NONE ? null : grainMethod,
+        grain_strength: grainStrength,
+        grain_size: grainSize,
+      },
+    })
+    await queryClient.invalidateQueries({ queryKey: keys.project(project.id) })
+    await queryClient.invalidateQueries({ queryKey: keys.projects })
+    await queryClient.invalidateQueries({ queryKey: ['sources'] })
+  })
 
   const saveProjectLook = useAsyncAction(async () => {
     await api.put('/api/projects/{project_id}/look', {
@@ -312,6 +333,36 @@ export function ColourStudio({ project }: { project: ProjectDetail }) {
               Export .cube
             </ButtonLink>
           )}
+        </div>
+        <div className="grid gap-3 border-t border-border pt-4">
+          <Field label="Film grain">
+            <NativeSelect aria-label="Project film grain" value={grainMethod} onChange={e => setGrainMethod(e.target.value)}>
+              <option value={NONE}>Off</option>
+              <option value="shaped">Shaped film grain</option>
+              <option value="gauss">Gaussian noise</option>
+              <option value="boolean">Physical Boolean grain</option>
+            </NativeSelect>
+          </Field>
+          {grainMethod !== NONE && (
+            <>
+              <Field label="Grain strength">
+                <Slider value={grainStrength} onChange={setGrainStrength} min={0.5} max={20} step={0.5} places={1} />
+              </Field>
+              <Field label="Grain size">
+                <Slider value={grainSize} onChange={setGrainSize} min={0.25} max={4} step={0.25} places={2} />
+              </Field>
+            </>
+          )}
+          <div>
+            <AsyncButton
+              variant="outline"
+              phase={saveProjectGrain.phase}
+              error={saveProjectGrain.error}
+              disabled={!grainChanged}
+              labels={{ idle: 'Apply grain to project', pending: 'Applying…', done: 'Applied' }}
+              onPress={() => void saveProjectGrain.run()}
+            />
+          </div>
         </div>
         {activeRef && (
           <div className="grid gap-2">
