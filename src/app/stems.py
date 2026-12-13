@@ -410,11 +410,17 @@ def ensure_speech_stems(
     voices, or singing misclassified as music/sfx), re-run `separate-audio` with `FALLBACK_SPEECH_MODEL`
     (`mossformer2-sep`) so speaker separation runs on clean denoised speech+singing while preserving the lossless
     4-stem sum. Returns the fallback `Result` (superseding `audio_res`) or `audio_res` unchanged."""
+    from strata_python import files
+
     if not turns or audio_res.model == FALLBACK_SPEECH_MODEL:
         return audio_res
     speech_path = stem_paths(audio_res).get("speech")
     if speech_path is None:
         return audio_res
+    if not os.path.isfile(source.path):
+        raise FileNotFoundError(f"{source.path} is not there: add the tape again from where it is now")
+    if files.quick_fingerprint(source.path) != source.fingerprint:
+        raise ValueError(f"{os.path.basename(source.path)} has changed since it was added: it is not the same footage")
     raw_path, _, _ = derived.media_info(db, source)
     source_name = source.name
     orig_model = audio_res.model or ROLE

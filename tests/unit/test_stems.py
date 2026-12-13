@@ -642,3 +642,8 @@ def test_speech_retention_and_mossformer2_fallback(engine, tmp_path, monkeypatch
         )
         kept = stems.ensure_speech_stems(s, src, orig2, turns)
         assert kept.id == orig2.id
+
+        # Replaced footage is rejected before measuring or falling back
+        _make_amp_pcm(str(raw_file), 0.5, duration=3.0)
+        with pytest.raises(ValueError, match="has changed since it was added"):
+            stems.ensure_speech_stems(s, src, orig2, turns)

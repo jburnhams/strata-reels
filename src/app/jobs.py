@@ -337,6 +337,7 @@ def _speaker_stems(ctx: Context) -> dict[str, Any]:
         turns = stems.current_turns(s, source)
         if not turns:
             return {"result": None, "skipped": "no speaker turns"}
+        _same_footage(source.path, source.fingerprint)
         audio_res = stems.ensure_speech_stems(s, source, audio_res, turns, job_id=ctx.app.job_id)
         r, new = stems.build_speaker_stems(
             s, source, stems_result=audio_res, turns=turns, separate_overlaps=True, job_id=ctx.app.job_id
@@ -634,6 +635,7 @@ def extract_speaker_stems(job: Job) -> dict[str, Any]:
         turns = stems.current_turns(s, source)
         if not turns:
             raise ValueError(f"{source.name} has no speaker turns yet: diarize or mark speakers first")
+        _same_footage(source.path, source.fingerprint)
         audio_res = stems.ensure_speech_stems(s, source, audio_res, turns, job_id=job.id)
         separate_overlaps = bool(job.options.get("separate_overlaps", True))
         r, new = stems.build_speaker_stems(
