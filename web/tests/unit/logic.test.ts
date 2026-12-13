@@ -42,6 +42,7 @@ import {
   followRuns,
   framesPerSecond,
   rowDuration,
+  rowSize,
   rowWorstRun,
 } from '../../src/screens/SourcesScreen'
 import { describeDisk, describeSystem, homeDisk } from '../../src/screens/SystemScreen'
@@ -528,6 +529,16 @@ describe('segment deletion and source grouping helpers', () => {
     expect(rows[0].kind).toBe('group')
     if (rows[0].kind === 'group') expect(rows[0].members.map(m => m.id)).toEqual([10, 11])
     expect(rowDuration(rows[0])).toBeNull()
+    expect(rowSize(rows[0])).toBe(a.size + b.size)
+    // Split parts sharing the same underlying path count the file size once
+    const splitGroup = buildSourceRows(
+      [
+        { ...initialSources[0], id: 20, group_id: 3 },
+        { ...initialSources[0], id: 21, group_id: 3 },
+      ],
+      [{ id: 3, name: 'Split', source_ids: [20, 21] }],
+    )[0]
+    expect(rowSize(splitGroup)).toBe(initialSources[0].size)
     expect(rowWorstRun(rows[0], new Map([[11, tapeRunDone]]))).toBe(tapeRunDone)
     expect(rowWorstRun(rows[0], null)).toBeNull()
   })

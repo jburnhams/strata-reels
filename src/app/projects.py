@@ -281,6 +281,7 @@ def detail(db: Session, project: Project) -> ProjectDetail:
     for s in rows:
         if s.group_id is not None:
             by_group.setdefault(s.group_id, []).append(s.id)
+    by_group = {gid: sids for gid, sids in by_group.items() if len(sids) >= 2}
     groups: list[sources.SourceGroupOut] = []
     if by_group:
         group_rows = {g.id: g for g in db.scalars(select(SourceGroup).where(SourceGroup.id.in_(list(by_group.keys()))))}

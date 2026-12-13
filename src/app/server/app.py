@@ -126,6 +126,7 @@ from typing import Annotated, Any, Literal
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from strata_python import media, web
@@ -891,7 +892,10 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         return SplitSourceOut(first=sources.Described.of(first), second=sources.Described.of(second))
 
     def _delete_segment(s: Session, source_id: int, level: clips.Level, index: int) -> sources.DeleteSegmentOut:
-        source = one(s, source_id)
+        # Lock the source before resolving the segment span so concurrent deletes cannot apply stale bounds.
+        source = s.scalars(select(sources.Source).where(sources.Source.id == source_id).with_for_update()).first()
+        if source is None:
+            raise KeyError(f"there is no source {source_id}")
         start, end = clips.resolve_span(s, source, level, index)
         action, first, second, group = sources.delete_span(
             s, source, float(start), float(end), label=f"{level} {index + 1}"

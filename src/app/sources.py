@@ -410,14 +410,23 @@ def delete_span(
     return "split", source, second, group
 
 
+def _lock_group(db: Session, group_id: int) -> SourceGroup:
+    group = db.scalars(select(SourceGroup).where(SourceGroup.id == group_id).with_for_update()).first()
+    if group is None:
+        raise KeyError(f"there is no source group {group_id}")
+    return group
+
+
 def _cleanup_small_group(db: Session, group_id: int) -> bool:
     """Dissolve `group_id` if fewer than 2 sources remain in it. Returns True if dissolved."""
-    remaining = list(db.scalars(select(Source).where(Source.group_id == group_id)))
+    group = db.scalars(select(SourceGroup).where(SourceGroup.id == group_id).with_for_update()).first()
+    remaining = list(
+        db.scalars(select(Source).where(Source.group_id == group_id).order_by(Source.id).with_for_update())
+    )
     if len(remaining) >= 2:
         return False
     for s in remaining:
         s.group_id = None
-    group = db.get(SourceGroup, group_id)
     if group is not None:
         db.delete(group)
     return True
@@ -465,12 +474,12 @@ def group_sources(db: Session, source_ids: list[int], *, name: str | None = None
         if kind(s) != "video":
             raise ValueError(f"{s.name} is not a video: only videos can be grouped")
 
-    cleaned = _clean_group_name(name) if name is not None and name.strip() else None
+    cleaned = _clean_group_name(name) if name is not None else None
     existing_gids = {s.group_id for s in chosen if s.group_id is not None}
     group: SourceGroup | None = None
     if len(existing_gids) == 1:
         gid = next(iter(existing_gids))
-        group = db.get(SourceGroup, gid)
+        group = db.scalars(select(SourceGroup).where(SourceGroup.id == gid).with_for_update()).first()
         if group is not None and cleaned is not None:
             group.name = cleaned
     if group is None:
@@ -481,7 +490,7 @@ def group_sources(db: Session, source_ids: list[int], *, name: str | None = None
     for s in chosen:
         s.group_id = group.id
     db.flush()
-    for old_gid in existing_gids:
+    for old_gid in sorted(existing_gids):
         if old_gid != group.id:
             _cleanup_small_group(db, old_gid)
     db.commit()
@@ -489,15 +498,15 @@ def group_sources(db: Session, source_ids: list[int], *, name: str | None = None
 
 
 def rename_group(db: Session, group_id: int, name: str) -> SourceGroup:
-    group = get_group(db, group_id)
+    group = _lock_group(db, group_id)
     group.name = _clean_group_name(name)
     db.commit()
     return group
 
 
 def ungroup(db: Session, group_id: int) -> None:
-    group = get_group(db, group_id)
-    for s in db.scalars(select(Source).where(Source.group_id == group_id)):
+    group = _lock_group(db, group_id)
+    for s in db.scalars(select(Source).where(Source.group_id == group_id).order_by(Source.id).with_for_update()):
         s.group_id = None
     db.delete(group)
     db.commit()
@@ -505,8 +514,8 @@ def ungroup(db: Session, group_id: int) -> None:
 
 def remove_from_group(db: Session, group_id: int, source_id: int) -> SourceGroup | None:
     """Remove `source_id` from `group_id`. Dissolves the group if fewer than two members remain."""
-    group = get_group(db, group_id)
-    source = db.get(Source, source_id)
+    group = _lock_group(db, group_id)
+    source = db.scalars(select(Source).where(Source.id == source_id).with_for_update()).first()
     if source is None:
         raise KeyError(f"there is no source {source_id}")
     if source.group_id != group_id:

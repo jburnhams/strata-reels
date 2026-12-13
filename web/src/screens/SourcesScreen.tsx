@@ -123,8 +123,25 @@ function rowName(row: SourceRow): string {
 
 export function rowDuration(row: SourceRow): number | null {
   if (row.kind === 'single') return row.source.duration
-  const times = row.members.flatMap(m => (m.duration === null ? [] : [m.duration]))
-  return times.length ? times.reduce((a, b) => a + b, 0) : null
+  let total = 0
+  for (const m of row.members) {
+    if (m.duration === null) return null
+    total += m.duration
+  }
+  return total
+}
+
+export function rowSize(row: SourceRow): number {
+  if (row.kind === 'single') return row.source.size
+  // Deduplicate by file path so split parts of one file count its size once, while distinct grouped files sum.
+  const seen = new Set<string>()
+  let total = 0
+  for (const m of row.members) {
+    if (seen.has(m.path)) continue
+    seen.add(m.path)
+    total += m.size
+  }
+  return total
 }
 
 export function rowWorstRun(row: SourceRow, runs: Map<number, WorkflowRun> | null): WorkflowRun | null {
@@ -181,8 +198,8 @@ function columnsFor(runs: Map<number, WorkflowRun> | null, projectId: number): C
       key: 'size',
       header: 'Size',
       numeric: true,
-      value: row => (row.kind === 'group' ? row.members[0].size : row.source.size),
-      cell: row => format.bytes(row.kind === 'group' ? row.members[0].size : row.source.size),
+      value: rowSize,
+      cell: row => format.bytes(rowSize(row)),
     },
     {
       key: 'analysis',
@@ -207,6 +224,25 @@ function columnsFor(runs: Map<number, WorkflowRun> | null, projectId: number): C
   ]
 }
 
+function RemovePartButton({ groupId, sourceId, onRemoved }: { groupId: number; sourceId: number; onRemoved: () => Promise<void> }) {
+  const removePart = useAsyncAction(async () => {
+    await api.delete('/api/source-groups/{group_id}/members/{source_id}', {
+      path: { group_id: groupId, source_id: sourceId },
+    })
+    await onRemoved()
+  })
+  return (
+    <AsyncButton
+      size="sm"
+      variant="ghost"
+      phase={removePart.phase}
+      error={removePart.error}
+      labels={{ idle: 'Remove from group', pending: 'Removing…', done: 'Removed', error: 'Try again' }}
+      onClick={() => void removePart.run()}
+    />
+  )
+}
+
 function GroupPartsDetail({
   group,
   members,
@@ -226,12 +262,6 @@ function GroupPartsDetail({
   }
   const ungroup = useAsyncAction(async () => {
     await api.delete('/api/source-groups/{group_id}', { path: { group_id: group.id } })
-    await invalidate()
-  })
-  const removePart = useAsyncAction(async (sourceId: number) => {
-    await api.delete('/api/source-groups/{group_id}/members/{source_id}', {
-      path: { group_id: group.id, source_id: sourceId },
-    })
     await invalidate()
   })
   return (
@@ -266,16 +296,7 @@ function GroupPartsDetail({
                 {clipLabel && <span className="tabular-nums text-muted-foreground">({clipLabel})</span>}
                 {run && <WorkflowSummary stages={run.stages} running={isWorkflowRunning(run, FINISHED)} words={{ running: 'Analysing' }} />}
               </div>
-              {members.length > 2 && (
-                <AsyncButton
-                  size="sm"
-                  variant="ghost"
-                  phase={removePart.phase}
-                  error={removePart.error}
-                  labels={{ idle: 'Remove from group', pending: 'Removing…', done: 'Removed', error: 'Try again' }}
-                  onClick={() => void removePart.run(m.id)}
-                />
-              )}
+              {members.length > 2 && <RemovePartButton groupId={group.id} sourceId={m.id} onRemoved={invalidate} />}
             </li>
           )
         })}
@@ -289,7 +310,7 @@ export function useRuns() {
   return useLoad({ queryKey: keys.runs, queryFn: allRuns, refetchInterval: q => followRuns(q.state.data) })
 }
 
-function GroupSelectionButton({ sourceIds, onGrouped }: { sourceIds: number[]; onGrouped: () => void }) {
+function GroupSelectionButton({ sourceIds, canGroup, onGrouped }: { sourceIds: number[]; canGroup: boolean; onGrouped: () => void }) {
   const queryClient = useQueryClient()
   const groupAction = useAsyncAction(async () => {
     await api.post('/api/source-groups', { json: { source_ids: sourceIds } })
@@ -301,7 +322,7 @@ function GroupSelectionButton({ sourceIds, onGrouped }: { sourceIds: number[]; o
     <AsyncButton
       size="sm"
       variant="default"
-      disabled={sourceIds.length < 2}
+      disabled={!canGroup}
       phase={groupAction.phase}
       error={groupAction.error}
       labels={{
@@ -322,17 +343,19 @@ export function SourcesPanel({ project }: { project: ProjectDetail }) {
   const columns = useMemo(() => columnsFor(known, project.id), [known, project.id])
   const expanded = useExpanded()
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
-  const selectedIds = useMemo(() => {
+  const { activeSelected, selectedIds } = useMemo(() => {
+    const active = new Set<string>()
     const ids: number[] = []
     for (const row of rows) {
       if (!selected.has(row.key)) continue
+      active.add(row.key)
       if (row.kind === 'group') ids.push(...row.members.map(m => m.id))
       else ids.push(row.source.id)
     }
-    return ids
+    return { activeSelected: active, selectedIds: ids }
   }, [rows, selected])
   const videoRowCount = rows.filter(r => r.kind === 'group' || r.source.kind === 'video').length
-  const hasSelection = selected.size > 0
+  const hasSelection = activeSelected.size > 0
   return (
     <div className="grid gap-8">
       <UploadFootage projectId={project.id} />
@@ -348,7 +371,7 @@ export function SourcesPanel({ project }: { project: ProjectDetail }) {
         )}
         {hasSelection && (
           <BulkBar count={selectedIds.length} noun="source" onClear={() => setSelected(new Set())}>
-            <GroupSelectionButton sourceIds={selectedIds} onGrouped={() => setSelected(new Set())} />
+            <GroupSelectionButton sourceIds={selectedIds} canGroup={activeSelected.size >= 2} onGrouped={() => setSelected(new Set())} />
           </BulkBar>
         )}
         {project.members.length === 0 ? (
@@ -367,7 +390,7 @@ export function SourcesPanel({ project }: { project: ProjectDetail }) {
             selection={
               videoRowCount >= 2
                 ? {
-                    selected,
+                    selected: activeSelected,
                     onChange: setSelected,
                     rowLabel: rowName,
                     isSelectable: r => r.kind === 'group' || r.source.kind === 'video',

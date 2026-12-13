@@ -362,6 +362,18 @@ const cleanupMockGroup = (gid: number): boolean => {
   return true
 }
 
+function nextMockPartName(s: Source): string {
+  const dot = s.name.lastIndexOf('.')
+  const stem = dot > 0 ? s.name.slice(0, dot) : s.name
+  const ext = dot > 0 ? s.name.slice(dot) : ''
+  const m = /^(?<base>.+?) \(Part (?<num>\d+)\)$/.exec(stem)
+  const base = m?.groups?.base ?? stem
+  const used = new Set(mock.sources.filter(x => x.path === s.path).map(x => x.name))
+  let n = m?.groups?.num ? Number(m.groups.num) + 1 : 2
+  while (used.has(`${base} (Part ${n})${ext}`)) n += 1
+  return `${base} (Part ${n})${ext}`
+}
+
 function mockDeleteSegment(rawId: unknown, level: 'chapter' | 'scene' | 'shot', index: number) {
   const s = sourceOf(rawId)
   if (!s) return notFound(`there is no source ${String(rawId)}`)
@@ -417,8 +429,7 @@ function mockDeleteSegment(rawId: unknown, level: 'chapter' | 'scene' | 'shot', 
   }
   const firstEnd = Math.round((baseStart + seg.start) * 1e6) / 1e6
   const secondStart = Math.round((baseStart + clampedEnd) * 1e6) / 1e6
-  const dot = s.name.lastIndexOf('.')
-  const defaultName = dot > 0 ? `${s.name.slice(0, dot)} (Part 2)${s.name.slice(dot)}` : `${s.name} (Part 2)`
+  const defaultName = nextMockPartName(s)
   const nextId = Math.max(...mock.sources.map(x => x.id)) + 1
   const second: Source = {
     ...s,

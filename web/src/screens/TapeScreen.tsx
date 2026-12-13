@@ -87,6 +87,7 @@ import {
   Input,
   type Job,
   JobStatus,
+  LoadError,
   MediaContents,
   type MediaContentsItem,
   type MediaElementState,
@@ -411,6 +412,9 @@ export function parseSplitTime(raw: string): number | null {
   return nums.reduce((acc, n) => acc * 60 + n, 0)
 }
 
+/** Matches `sources.MIN_SPLIT_S` on the server: minimum remaining part length and edge tolerance for trim vs split. */
+const EDGE_S = 0.1
+
 function SplitVideo({
   source,
   duration,
@@ -436,7 +440,7 @@ function SplitVideo({
     },
     {
       validate: ({ at }) => ({
-        at: at >= 0.1 && at <= duration - 0.1 ? undefined : `Enter a time between 0.1s and ${(duration - 0.1).toFixed(1)}s.`,
+        at: at >= EDGE_S && at <= duration - EDGE_S ? undefined : `Enter a time between ${EDGE_S}s and ${(duration - EDGE_S).toFixed(1)}s.`,
       }),
     },
   )
@@ -453,7 +457,7 @@ function SplitVideo({
         onOpenChange={o => {
           setOpen(o)
           if (o) {
-            setAtText(formatSplitTime(time > 0.1 && time < duration - 0.1 ? time : Math.round(duration / 2)))
+            setAtText(formatSplitTime(time > EDGE_S && time < duration - EDGE_S ? time : Math.round(duration / 2)))
             setName('')
           }
         }}
@@ -494,8 +498,8 @@ function SplitVideo({
 export function describeDeleteEffect(start: number, end: number, duration: number | null): string | null {
   if (duration == null) return null
   const clampedEnd = Math.min(end, duration)
-  const atStart = start <= 0.1
-  const atEnd = duration - clampedEnd <= 0.1
+  const atStart = start <= EDGE_S
+  const atEnd = duration - clampedEnd <= EDGE_S
   if (atStart && atEnd) return null
   if (atStart) return `Trims the start of this video to ${format.runningTime(clampedEnd)} and re-runs analysis.`
   if (atEnd) return `Trims the end of this video to ${format.runningTime(start)} and re-runs analysis.`
@@ -579,6 +583,13 @@ function SourceGroupBar({
     await queryClient.invalidateQueries({ queryKey: keys.projects })
     await queryClient.invalidateQueries({ queryKey: keys.scenes(currentSourceId) })
   })
+  if (load.status === 'error') {
+    return (
+      <div role="alert" className="max-w-2xl">
+        <LoadError message={`The group’s parts could not be read: ${load.message}`} retry={load.retry} />
+      </div>
+    )
+  }
   if (load.status !== 'ready' || load.data.members.length < 2) return null
   return (
     <div className="grid max-w-2xl gap-2 rounded-md border border-border p-3 type-body-sm">
@@ -815,7 +826,7 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
               {data.chapters?.length ? <ChaptersCheck id={source.id} run={run} regrouping={data.regrouping} /> : null}
               <SceneList
                 sourceId={source.id}
-                sourceDuration={source.kind === 'video' ? source.duration : null}
+                sourceDuration={source.duration}
                 scenes={scenes}
                 chapters={data.chapters}
                 playing={playing}

@@ -196,16 +196,22 @@ def test_delete_middle_segment_splits_and_groups(
     group_detail = client.get(f"/api/source-groups/{gid}").json()
     assert [m["id"] for m in group_detail["members"]] == [vid, out["second"]["id"], third_id]
 
-    # Deleting a middle segment from a source already in a group reuses the existing group.
+    # Deleting a middle segment from an already-clipped source (clip_start=80) offsets by base_start and reuses group.
     with Session(engine) as s:
         third = s.get(Source, third_id)
         assert third is not None
-        action2, _, fourth, reused = sources.delete_span(s, third, 5.0, 10.0, label="shot 2")
+        action2, trimmed_third, fourth, reused = sources.delete_span(s, third, 5.0, 10.0, label="shot 2")
         assert action2 == "split"
         assert fourth is not None
         assert reused is not None
         assert reused.id == gid
         assert fourth.group_id == gid
+        assert trimmed_third.clip_start == 80.0
+        assert trimmed_third.clip_end == 85.0
+        assert trimmed_third.duration == 5.0
+        assert fourth.clip_start == 90.0
+        assert fourth.clip_end is None
+        assert fourth.duration == 10.0
 
 
 def test_delete_segment_validation_and_errors(client: TestClient, engine: Engine, tmp_path):
@@ -279,6 +285,7 @@ def test_source_group_crud_and_dissolution(client: TestClient, engine: Engine, t
 
     # Validation errors.
     assert client.post("/api/source-groups", json={"source_ids": [v1_id]}).status_code == 400
+    assert client.post("/api/source-groups", json={"source_ids": [v1_id, v2_id], "name": "   "}).status_code == 400
     assert client.post("/api/source-groups", json={"source_ids": [v1_id, aid]}).status_code == 400
     assert client.post("/api/source-groups", json={"source_ids": [v1_id, 99999]}).status_code == 404
     assert client.get("/api/source-groups/99999").status_code == 404
