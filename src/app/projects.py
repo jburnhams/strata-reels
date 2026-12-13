@@ -17,6 +17,9 @@ from app.models import Project, ProjectSource, Reel, Source, SourceGroup
 
 LIBRARY = "Library"
 NAME_CHARS = 200
+MIN_OUTPUT_HEIGHT = 144
+MAX_OUTPUT_HEIGHT = 4320
+GRAIN_METHODS = ("shaped", "gauss", "boolean")
 
 
 class ProjectOut(ApiModel):
@@ -34,6 +37,16 @@ class ProjectOut(ApiModel):
         default=None,
         description='target output aspect ratio as "W:H" (e.g. "16:9", "9:16"), or None to match source',
     )
+    output_height: int | None = Field(
+        default=None,
+        description="target output resolution in vertical lines (e.g. 720, 1080, 2160), or None to match source",
+    )
+    grain_method: str | None = Field(
+        default=None,
+        description='film grain renderer applied to exports ("shaped", "gauss", "boolean"), or None for off',
+    )
+    grain_strength: float = Field(default=4.0, description="film grain strength (0 to 25, default 4)")
+    grain_size: float = Field(default=1.0, description="film grain size/radius (0.25 to 4, default 1)")
 
 
 class SourceLookOut(ApiModel):
@@ -142,6 +155,33 @@ def normalize_aspect(value: str | None) -> str | None:
 def set_aspect(db: Session, project: Project, aspect_ratio: str | None) -> Project:
     """Set the project's target output aspect ratio (`None` for match source)."""
     project.aspect_ratio = normalize_aspect(aspect_ratio)
+    db.flush()
+    return project
+
+
+def set_resolution(db: Session, project: Project, output_height: int | None) -> Project:
+    """Set the project's target vertical resolution in lines (`None` for match source)."""
+    if output_height is not None:
+        if isinstance(output_height, bool) or not (MIN_OUTPUT_HEIGHT <= output_height <= MAX_OUTPUT_HEIGHT):
+            raise ValueError(f"output_height must be between {MIN_OUTPUT_HEIGHT} and {MAX_OUTPUT_HEIGHT} lines")
+        if output_height % 2 != 0:
+            raise ValueError("output_height must be an even number of lines")
+    project.output_height = output_height
+    db.flush()
+    return project
+
+
+def set_grain(db: Session, project: Project, method: str | None, strength: float = 4.0, size: float = 1.0) -> Project:
+    """Set the project's film grain renderer (`None` for off), strength (0..25), and grain size (0.25..4.0)."""
+    if method is not None and method not in GRAIN_METHODS:
+        raise ValueError(f"grain_method must be one of {', '.join(GRAIN_METHODS)}, got {method!r}")
+    if not (math.isfinite(strength) and 0.0 <= strength <= 25.0):
+        raise ValueError("grain_strength must be between 0 and 25")
+    if not (math.isfinite(size) and 0.25 <= size <= 4.0):
+        raise ValueError("grain_size must be between 0.25 and 4")
+    project.grain_method = method
+    project.grain_strength = float(strength)
+    project.grain_size = float(size)
     db.flush()
     return project
 
@@ -267,6 +307,10 @@ def out(db: Session, project: Project) -> ProjectOut:
         look_strength=project.look_strength,
         neutralise=project.neutralise,
         aspect_ratio=project.aspect_ratio,
+        output_height=project.output_height,
+        grain_method=project.grain_method,
+        grain_strength=project.grain_strength,
+        grain_size=project.grain_size,
     )
 
 

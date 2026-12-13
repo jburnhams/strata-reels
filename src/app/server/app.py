@@ -147,6 +147,7 @@ from app import (
     colourstudio,
     dates,
     db,
+    exports,
     filter_kinds,
     jobs,
     looks,
@@ -223,6 +224,28 @@ class ProjectAspectIn(BaseModel):
     model_config = ConfigDict(extra="forbid")  # a misspelt key must not read as match-source and clear the aspect ratio
 
     aspect_ratio: str | None = None
+
+
+class ProjectResolutionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    output_height: int | None = None
+
+
+class ProjectGrainIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    grain_method: str | None = None
+    grain_strength: float = 4.0
+    grain_size: float = 1.0
+
+
+class ExportRequestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: exports.ExportKind
+    item_index: int | None = None
+    project_id: int | None = None
 
 
 class LookIn(BaseModel):
@@ -558,6 +581,18 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.put("/api/projects/{project_id}/aspect")
     def put_project_aspect(project_id: int, b: ProjectAspectIn, s: DbSession) -> projects.ProjectDetail:
         project = projects.set_aspect(s, projects.get(s, project_id), b.aspect_ratio)
+        s.commit()
+        return projects.detail(s, project)
+
+    @app.put("/api/projects/{project_id}/resolution")
+    def put_project_resolution(project_id: int, b: ProjectResolutionIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.set_resolution(s, projects.get(s, project_id), b.output_height)
+        s.commit()
+        return projects.detail(s, project)
+
+    @app.put("/api/projects/{project_id}/grain")
+    def put_project_grain(project_id: int, b: ProjectGrainIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.set_grain(s, projects.get(s, project_id), b.grain_method, b.grain_strength, b.grain_size)
         s.commit()
         return projects.detail(s, project)
 
@@ -1473,6 +1508,35 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             timeline_render.file_of(s, project, render_id),
             media_type="video/mp4",
             filename=f"{project.name}.mp4",
+            headers={"Cache-Control": IMMUTABLE},
+        )
+
+    @app.get("/api/sources/{source_id}/exports")
+    def get_source_exports(source_id: int, s: DbSession, project_id: int | None = None) -> exports.SourceExportsOut:
+        source = one(s, source_id)
+        project = exports.default_project_for(s, source, project_id)
+        return exports.list_for_source(s, jobs.queue(records.engine()), project, source)
+
+    @app.post("/api/sources/{source_id}/exports", status_code=201)
+    def post_source_export(source_id: int, b: ExportRequestIn, s: DbSession) -> exports.ExportOut:
+        source = one(s, source_id)
+        project = exports.default_project_for(s, source, b.project_id)
+        return exports.start(s, jobs.queue(records.engine()), project, source, b.kind, b.item_index)
+
+    @app.get("/api/exports/{export_id}/file", response_class=FileResponse)
+    def get_export_file(export_id: int, s: DbSession) -> FileResponse:
+        from app.models import Export
+
+        row = s.get(Export, export_id)
+        if row is None or row.file is None:
+            raise KeyError(f"there is no export {export_id}")
+        path = exports.path_of(row)
+        if not os.path.isfile(path):
+            raise KeyError(f"export {export_id} file is missing")
+        return FileResponse(
+            path,
+            media_type="video/mp4",
+            filename=exports.download_filename(s, row),
             headers={"Cache-Control": IMMUTABLE},
         )
 
