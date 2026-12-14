@@ -495,7 +495,7 @@ function parseSplitPoint(raw: string, fps: number | undefined): { at: number | n
     const frameMatch = s.match(/^#?(\d+)f$/i) ?? s.match(/^#(\d+)$/)
     if (frameMatch) {
       const f = Number(frameMatch[1])
-      return Number.isSafeInteger(f) ? { at: f / fps, atFrame: f } : { at: null, atFrame: null }
+      return { at: f / fps, atFrame: f }
     }
   }
   const parsed = parseSplitTime(s)
@@ -513,7 +513,7 @@ function SplitVideo({
   source: Source
   duration: number
   time: number
-  getPlayheadTime?: () => number | null
+  getPlayheadTime: () => number | null
   onDone: (res: SplitSource) => void
 }) {
   const fps = frameRate(source)
@@ -548,7 +548,7 @@ function SplitVideo({
         onOpenChange={o => {
           setOpen(o)
           if (o) {
-            const live = getPlayheadTime?.() ?? 0
+            const live = getPlayheadTime() ?? 0
             const playhead = live > 0 ? live : time
             const target = playhead > EDGE_S && playhead < duration - EDGE_S ? playhead : Math.round(duration / 2)
             setAtText(formatSplitTime(target, fps))
