@@ -548,8 +548,7 @@ function SplitVideo({
         onOpenChange={o => {
           setOpen(o)
           if (o) {
-            const live = getPlayheadTime() ?? 0
-            const playhead = live > 0 ? live : time
+            const playhead = getPlayheadTime() || time
             const target = playhead > EDGE_S && playhead < duration - EDGE_S ? playhead : Math.round(duration / 2)
             setAtText(formatSplitTime(target, fps))
             setName('')
