@@ -68,7 +68,7 @@
 //   view's one filled button while the tape waits for it: it says the chapters are right, which the
 //   weights are later fitted on (`./app fit-chapters`). A regroup after it asks again.
 import { useQueryClient } from '@tanstack/react-query'
-import { Download, Play, Scissors } from 'lucide-react'
+import { Download, Play, Scissors, Trash2 } from 'lucide-react'
 import { type FormEvent, memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import {
@@ -87,6 +87,7 @@ import {
   Input,
   type Job,
   JobStatus,
+  LoadError,
   MediaContents,
   type MediaContentsItem,
   type MediaElementState,
@@ -116,7 +117,9 @@ import {
 import {
   api,
   type Chapter,
+  type DeleteSegment,
   type EffectiveDate,
+  type ExportItem,
   FINISHED,
   keys,
   type Scene,
@@ -127,6 +130,7 @@ import {
   type Transcript,
   type WorkflowRun,
 } from '../api'
+import { ExportButton } from '../components/ExportButton'
 import { ExportStillButton } from '../components/ExportStillButton'
 import { framesPerSecond } from './SourcesScreen'
 import { TapePeople } from './TapePeople'
@@ -292,21 +296,59 @@ export function chapterContents(chapters: Chapter[] | null): MediaContentsItem[]
 /** How often the page reads the tape again while its jobs run. */
 const FOLLOW = 5000
 
+const EMPTY_EXPORTS: Record<string, ExportItem> = {}
+
 export function TapeScreen() {
   const { id: idParam, projectId } = useParams()
   const id = Number(idParam)
+  const pid = projectId ? Number(projectId) : undefined
+  const queryClient = useQueryClient()
   const run = useWorkflowRun({
     queryKey: keys.run(id),
     queryFn: () => api.get('/api/workflows/tape/subjects/{subject}', { path: { subject: subjectOf(id) } }),
     finished: FINISHED,
     every: FOLLOW,
-    invalidates: [keys.scenes(id), keys.transcript(id), keys.peaks(id)],
+    invalidates: [keys.scenes(id), keys.transcript(id), keys.peaks(id), keys.sourceExports(id, pid)],
   })
   const load = useLoad({
     queryKey: keys.scenes(id),
     queryFn: () => api.get('/api/sources/{source_id}/scenes', { path: { source_id: id } }),
     refetchInterval: run.running ? FOLLOW : false,
   })
+  const exportsLoad = useLoad({
+    queryKey: keys.sourceExports(id, pid),
+    queryFn: () =>
+      api.get('/api/sources/{source_id}/exports', {
+        path: { source_id: id },
+        query: pid != null ? { project_id: pid } : {},
+      }),
+    refetchInterval: q => {
+      const items = q.state.data?.items
+      if (!items) return false
+      return Object.values(items).some(e => e.state === 'queued' || e.state === 'running') ? 2000 : false
+    },
+  })
+  const exportItems: Record<string, ExportItem> = exportsLoad.status === 'ready' ? exportsLoad.data.items : EMPTY_EXPORTS
+  const onExportStarted = useCallback(
+    async (item: ExportItem) => {
+      const qk = keys.sourceExports(id, pid)
+      await queryClient.cancelQueries({ queryKey: qk, exact: true })
+      queryClient.setQueryData(
+        qk,
+        (
+          prev:
+            | { project_id: number; output_height: number | null; grain_method: string | null; items: Record<string, ExportItem> }
+            | undefined,
+        ) => ({
+          project_id: prev?.project_id ?? item.project_id,
+          output_height: prev?.output_height ?? null,
+          grain_method: prev?.grain_method ?? null,
+          items: { ...(prev?.items ?? {}), [item.target]: item },
+        }),
+      )
+    },
+    [id, pid, queryClient],
+  )
   const failed = run.status === 'ready' ? describeFailed(run.data) : null
   return (
     <>
@@ -319,6 +361,19 @@ export function TapeScreen() {
         title={load.status === 'ready' ? load.data.source.name : 'Tape'}
         scope="The tape's chapters and scenes, with what each shows and says"
         finding={load.status === 'ready' ? { text: [describeScenes(load.data), failed].filter(Boolean).join(' ') } : undefined}
+        actions={
+          load.status === 'ready' && load.data.source.kind === 'video' ? (
+            <ExportButton
+              sourceId={id}
+              projectId={pid}
+              kind="source"
+              label="video"
+              status={exportItems.source}
+              statusError={exportsLoad.status === 'error' ? exportsLoad.message : undefined}
+              onStarted={onExportStarted}
+            />
+          ) : undefined
+        }
       />
       <DataView
         state={load}
@@ -333,7 +388,7 @@ export function TapeScreen() {
           </div>
         }
       >
-        {d => <Tape data={d} run={run} />}
+        {d => <Tape data={d} run={run} projectId={pid} exportItems={exportItems} onExportStarted={onExportStarted} />}
       </DataView>
     </>
   )
@@ -389,8 +444,11 @@ function TapeSteps({ id, run }: { id: number; run: Job<WorkflowRun> }) {
   )
 }
 
-/** Format seconds as `M:SS` (or `H:MM:SS`) so the pre-filled value round-trips through `parseSplitTime`. */
-function formatSplitTime(seconds: number): string {
+/** Format seconds as `M:SS` (or `H:MM:SS`), or `#frame` when `fps` is known and `seconds` is not on a whole second. */
+function formatSplitTime(seconds: number, fps?: number): string {
+  if (fps != null && Math.abs(seconds - Math.round(seconds)) >= 0.5 / fps) {
+    return `#${Math.max(0, Math.round(seconds * fps))}`
+  }
   const whole = Math.max(0, Math.round(seconds))
   const h = Math.floor(whole / 3600)
   const m = Math.floor((whole % 3600) / 60)
@@ -410,39 +468,77 @@ export function parseSplitTime(raw: string): number | null {
   return nums.reduce((acc, n) => acc * 60 + n, 0)
 }
 
+/** Matches `sources.MIN_SPLIT_S` on the server: minimum remaining part length and edge tolerance for trim vs split. */
+const EDGE_S = 0.1
+
+function ResetClipButton({ source, onReset }: { source: Source; onReset: () => void }) {
+  const action = useAsyncAction(async () => {
+    await api.post('/api/sources/{source_id}/reset-clip', { path: { source_id: source.id } })
+    onReset()
+  })
+  return (
+    <AsyncButton
+      size="sm"
+      variant="outline"
+      phase={action.phase}
+      error={action.error}
+      labels={{ idle: 'Reset to full video', pending: 'Resetting…', done: 'Reset', error: 'Try again' }}
+      onClick={() => void action.run()}
+    />
+  )
+}
+
+/** Parse a frame number (`#123` or `123f`) when `fps` is known, or a timestamp (`45.5`, `MM:SS`). */
+function parseSplitPoint(raw: string, fps: number | undefined): { at: number | null; atFrame: number | null } {
+  const s = raw.trim()
+  if (fps != null) {
+    const frameMatch = s.match(/^#?(\d+)f$/i) ?? s.match(/^#(\d+)$/)
+    if (frameMatch) {
+      const f = Number(frameMatch[1])
+      return { at: f / fps, atFrame: f }
+    }
+  }
+  const parsed = parseSplitTime(s)
+  if (parsed == null) return { at: null, atFrame: null }
+  return { at: parsed, atFrame: fps != null ? Math.round(parsed * fps) : null }
+}
+
 function SplitVideo({
   source,
   duration,
   time,
+  getPlayheadTime,
   onDone,
 }: {
   source: Source
   duration: number
   time: number
+  getPlayheadTime: () => number | null
   onDone: (res: SplitSource) => void
 }) {
+  const fps = frameRate(source)
   const [open, setOpen] = useState(false)
   const [atText, setAtText] = useState('')
   const [name, setName] = useState('')
   const action = useAsyncAction(
-    async ({ at, nextName }: { at: number; nextName: string }) => {
+    async ({ at, atFrame, nextName }: { at: number; atFrame: number | null; nextName: string }) => {
       const res = await api.post('/api/sources/{source_id}/split', {
         path: { source_id: source.id },
-        json: { at, name: nextName.trim() || null },
+        json: atFrame != null ? { at_frame: atFrame, name: nextName.trim() || null } : { at, name: nextName.trim() || null },
       })
       setOpen(false)
       onDone(res)
     },
     {
       validate: ({ at }) => ({
-        at: at >= 0.1 && at <= duration - 0.1 ? undefined : `Enter a time between 0.1s and ${(duration - 0.1).toFixed(1)}s.`,
+        at: at >= EDGE_S && at <= duration - EDGE_S ? undefined : `Enter a time between ${EDGE_S}s and ${(duration - EDGE_S).toFixed(1)}s.`,
       }),
     },
   )
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
-    const parsed = parseSplitTime(atText)
-    void action.run({ at: parsed ?? -1, nextName: name })
+    const { at, atFrame } = parseSplitPoint(atText, fps)
+    void action.run({ at: at ?? -1, atFrame, nextName: name })
   }
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -452,7 +548,9 @@ function SplitVideo({
         onOpenChange={o => {
           setOpen(o)
           if (o) {
-            setAtText(formatSplitTime(time > 0.1 && time < duration - 0.1 ? time : Math.round(duration / 2)))
+            const playhead = getPlayheadTime() || time
+            const target = playhead > EDGE_S && playhead < duration - EDGE_S ? playhead : Math.round(duration / 2)
+            setAtText(formatSplitTime(target, fps))
             setName('')
           }
         }}
@@ -466,7 +564,11 @@ function SplitVideo({
         <form onSubmit={onSubmit} noValidate className="grid gap-3">
           <Field
             label="Split at"
-            hint="Seconds or MM:SS (defaults to the playhead). Ends this video here and creates a new one for the rest."
+            hint={
+              fps != null
+                ? 'Seconds, MM:SS, or #frame (defaults to the playhead). Ends this video here and creates a new one for the rest.'
+                : 'Seconds or MM:SS (defaults to the playhead). Ends this video here and creates a new one for the rest.'
+            }
             error={action.fieldErrors.at ?? (action.phase === 'error' ? action.error : undefined)}
           >
             <Input value={atText} onChange={e => setAtText(e.target.value)} placeholder="1:23" />
@@ -489,7 +591,150 @@ function SplitVideo({
   )
 }
 
-function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
+/** Describe what deleting `[start, end]` from a video of length `duration` will do, or null if it covers the whole video. */
+export function describeDeleteEffect(start: number, end: number, duration: number | null): string | null {
+  if (duration == null) return null
+  const clampedEnd = Math.min(end, duration)
+  const atStart = start <= EDGE_S
+  const atEnd = duration - clampedEnd <= EDGE_S
+  if (atStart && atEnd) return null
+  if (atStart) return `Trims the start of this video to ${format.runningTime(clampedEnd)} and re-runs analysis.`
+  if (atEnd) return `Trims the end of this video to ${format.runningTime(start)} and re-runs analysis.`
+  return `Splits this video around ${format.runningTime(start)}–${format.runningTime(clampedEnd)} into two grouped parts and re-runs analysis on both.`
+}
+
+function DeleteSegmentButton({
+  label,
+  start,
+  end,
+  duration,
+  onDelete,
+}: {
+  label: string
+  start: number
+  end: number
+  duration: number | null
+  onDelete: () => Promise<void>
+}) {
+  const [open, setOpen] = useState(false)
+  const action = useAsyncAction(async () => {
+    await onDelete()
+    setOpen(false)
+  })
+  const effect = describeDeleteEffect(start, end, duration)
+  if (!effect) return null
+  return (
+    <Popover
+      label={`Delete ${label}`}
+      open={open}
+      onOpenChange={setOpen}
+      trigger={
+        <Button size="sm" variant="outline">
+          <Trash2 className="size-3.5" aria-hidden="true" />
+          Delete {label}
+        </Button>
+      }
+    >
+      <div className="grid max-w-xs gap-3">
+        <p className="type-body-sm">{effect}</p>
+        {action.error && (
+          <p role="alert" className="type-body-sm text-destructive">
+            {action.error}
+          </p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+          <AsyncButton
+            size="sm"
+            variant="default"
+            phase={action.phase}
+            error={action.error}
+            labels={{ idle: `Delete ${label}`, pending: 'Deleting…', done: 'Deleted', error: 'Try again' }}
+            onClick={() => void action.run()}
+          />
+        </div>
+      </div>
+    </Popover>
+  )
+}
+
+function SourceGroupBar({
+  groupId,
+  currentSourceId,
+  projectId,
+}: {
+  groupId: number
+  currentSourceId: number
+  projectId: string | undefined
+}) {
+  const queryClient = useQueryClient()
+  const load = useLoad({
+    queryKey: keys.sourceGroup(groupId),
+    queryFn: () => api.get('/api/source-groups/{group_id}', { path: { group_id: groupId } }),
+  })
+  const ungroup = useAsyncAction(async () => {
+    await api.delete('/api/source-groups/{group_id}', { path: { group_id: groupId } })
+    await queryClient.invalidateQueries({ queryKey: keys.sources })
+    await queryClient.invalidateQueries({ queryKey: keys.projects })
+    await queryClient.invalidateQueries({ queryKey: keys.scenes(currentSourceId) })
+  })
+  if (load.status === 'error') {
+    return (
+      <div role="alert" className="max-w-2xl">
+        <LoadError message={`The group’s parts could not be read: ${load.message}`} retry={load.retry} />
+      </div>
+    )
+  }
+  if (load.status !== 'ready' || load.data.members.length < 2) return null
+  return (
+    <div className="grid max-w-2xl gap-2 rounded-md border border-border p-3 type-body-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium">
+          Group: {load.data.name} ({format.count(load.data.members.length, 'part')})
+        </span>
+        <AsyncButton
+          size="sm"
+          variant="ghost"
+          phase={ungroup.phase}
+          error={ungroup.error}
+          labels={{ idle: 'Ungroup', pending: 'Ungrouping…', done: 'Ungrouped', error: 'Try again' }}
+          onClick={() => void ungroup.run()}
+        />
+      </div>
+      <ol aria-label={`Parts of ${load.data.name}`} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {load.data.members.map((m, i) => (
+          <li key={m.id}>
+            {m.id === currentSourceId ? (
+              <span aria-current="page" className="font-medium text-foreground">
+                Part {i + 1}: {m.name}
+              </span>
+            ) : (
+              <TextLink to={projectId ? `/projects/${projectId}/sources/${m.id}` : `/sources/${m.id}`}>
+                Part {i + 1}: {m.name}
+              </TextLink>
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+function Tape({
+  data,
+  run,
+  projectId: exportProjectId,
+  exportItems,
+  onExportStarted,
+}: {
+  data: Scenes
+  run: Job<WorkflowRun>
+  projectId?: number
+  exportItems: Record<string, ExportItem>
+  onExportStarted: (item: ExportItem) => void | Promise<void>
+}) {
   const { projectId } = useParams()
   const { source, scenes, analysis } = data
   const [splitCreated, setSplitCreated] = useState<Source | null>(null)
@@ -532,6 +777,14 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
       void queryClient.invalidateQueries({ queryKey: keys.castReferencePacks(source.id) })
       poll()
     }
+    const afterDelete = (res: DeleteSegment) => {
+      if (res.second) setSplitCreated(res.second)
+      void queryClient.invalidateQueries({ queryKey: keys.sources })
+      void queryClient.invalidateQueries({ queryKey: keys.projects })
+      void queryClient.invalidateQueries({ queryKey: keys.scenes(source.id) })
+      if (res.group) void queryClient.invalidateQueries({ queryKey: keys.sourceGroup(res.group.id) })
+      poll()
+    }
     const dateJson = (v: PartialDateValue) => ({ date: v?.date ?? null, precision: v?.precision ?? null })
     return {
       mark: (scene, start) =>
@@ -565,6 +818,11 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
             json: dateJson(value),
           })
           .then(shown),
+      deleteChapter: chapter =>
+        api.delete('/api/sources/{source_id}/chapters/{chapter}', { path: { source_id: source.id, chapter } }).then(afterDelete),
+      deleteScene: scene =>
+        api.delete('/api/sources/{source_id}/scenes/{scene}', { path: { source_id: source.id, scene } }).then(afterDelete),
+      deleteShot: shot => api.delete('/api/sources/{source_id}/shots/{shot}', { path: { source_id: source.id, shot } }).then(afterDelete),
     }
   }, [queryClient, poll, source.id])
 
@@ -613,19 +871,39 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
           </EmptyState>
         )}
         {analysis.peaks && <TapeSound sourceId={source.id} time={time} onSeek={seek} marks={marks} />}
-        {source.kind === 'video' && source.duration != null && source.duration > 0.2 && (
-          <SplitVideo
-            source={source}
-            duration={source.duration}
-            time={time}
-            onDone={res => {
-              setSplitCreated(res.second)
-              void queryClient.invalidateQueries({ queryKey: keys.sources })
-              void queryClient.invalidateQueries({ queryKey: keys.projects })
-              void queryClient.invalidateQueries({ queryKey: keys.scenes(source.id) })
-              poll()
-            }}
-          />
+        {source.kind === 'video' && (
+          <div className="flex flex-wrap items-center gap-3">
+            {source.duration != null && source.duration > 0.2 && (
+              <SplitVideo
+                source={source}
+                duration={source.duration}
+                time={time}
+                getPlayheadTime={getPlayheadTime}
+                onDone={res => {
+                  setSplitCreated(res.second)
+                  void queryClient.invalidateQueries({ queryKey: keys.sources })
+                  void queryClient.invalidateQueries({ queryKey: keys.projects })
+                  void queryClient.invalidateQueries({ queryKey: keys.scenes(source.id) })
+                  poll()
+                }}
+              />
+            )}
+            {(source.clip_start != null || source.clip_end != null || source.clip_start_frame != null || source.clip_end_frame != null) && (
+              <ResetClipButton
+                source={source}
+                onReset={() => {
+                  setSplitCreated(null)
+                  void queryClient.invalidateQueries({ queryKey: keys.sources })
+                  void queryClient.invalidateQueries({ queryKey: keys.projects })
+                  void queryClient.invalidateQueries({ queryKey: keys.scenes(source.id) })
+                  if (source.group_id != null) {
+                    void queryClient.invalidateQueries({ queryKey: keys.sourceGroup(source.group_id) })
+                  }
+                  poll()
+                }}
+              />
+            )}
+          </div>
         )}
         {splitCreated && (
           <p className="type-body-sm text-muted-foreground">
@@ -636,6 +914,7 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
             .
           </p>
         )}
+        {source.group_id != null && <SourceGroupBar groupId={source.group_id} currentSourceId={source.id} projectId={projectId} />}
         {contents.length > 0 && (
           <MediaContents
             label="Chapters of the tape"
@@ -676,12 +955,16 @@ function Tape({ data, run }: { data: Scenes; run: Job<WorkflowRun> }) {
               {data.chapters?.length ? <ChaptersCheck id={source.id} run={run} regrouping={data.regrouping} /> : null}
               <SceneList
                 sourceId={source.id}
+                projectId={exportProjectId}
+                sourceDuration={source.duration}
                 scenes={scenes}
                 chapters={data.chapters}
                 playing={playing}
                 time={time}
                 onSeek={seek}
                 corrections={corrections}
+                exportItems={exportItems}
+                onExportStarted={onExportStarted}
               />
             </div>
           )
@@ -720,20 +1003,28 @@ function TapeSound({
 
 function SceneList({
   sourceId,
+  projectId,
+  sourceDuration,
   scenes,
   chapters,
   playing,
   time,
   onSeek,
   corrections,
+  exportItems,
+  onExportStarted,
 }: {
   sourceId: number
+  projectId?: number
+  sourceDuration: number | null
   scenes: Scene[]
   chapters: Chapter[] | null
   playing: number
   time: number
   onSeek: (t: number, play?: boolean) => void
   corrections: Corrections
+  exportItems: Record<string, ExportItem>
+  onExportStarted: (item: ExportItem) => void | Promise<void>
 }) {
   const open = useExpanded({ param: 'scene' })
   const list = (label: string, of: Scene[], marking: boolean) => (
@@ -742,6 +1033,8 @@ function SceneList({
         <SceneItem
           key={s.index}
           sourceId={sourceId}
+          projectId={projectId}
+          sourceDuration={sourceDuration}
           scene={s}
           time={s.index === playing ? time : undefined}
           open={open.isOpen(String(s.index))}
@@ -752,6 +1045,10 @@ function SceneList({
           onSplit={corrections.split}
           onSceneDate={corrections.sceneDate}
           onCutDate={corrections.cutDate}
+          onDeleteScene={corrections.deleteScene}
+          onDeleteShot={corrections.deleteShot}
+          exportItems={exportItems}
+          onExportStarted={onExportStarted}
         />
       ))}
     </ol>
@@ -760,7 +1057,18 @@ function SceneList({
   return (
     <ol aria-label="Chapters" className="grid gap-12">
       {chapters.map(c => (
-        <ChapterItem key={c.index} sourceId={sourceId} chapter={c} onSeek={onSeek} first={scenes[c.scenes[0]]} corrections={corrections}>
+        <ChapterItem
+          key={c.index}
+          sourceId={sourceId}
+          projectId={projectId}
+          sourceDuration={sourceDuration}
+          chapter={c}
+          onSeek={onSeek}
+          first={scenes[c.scenes[0]]}
+          corrections={corrections}
+          exportStatus={exportItems[`chapter:${c.index}`]}
+          onExportStarted={onExportStarted}
+        >
           {list(`Scenes of ${chapterName(c).toLowerCase()}`, c.scenes.map(i => scenes[i]).filter(Boolean), true)}
         </ChapterItem>
       ))}
@@ -781,6 +1089,9 @@ type Corrections = {
   chapterDate: (scene: number, value: PartialDateValue) => Promise<void>
   sceneDate: (scene: number, value: PartialDateValue) => Promise<void>
   cutDate: (shot: number, value: PartialDateValue) => Promise<void>
+  deleteChapter: (chapter: number) => Promise<void>
+  deleteScene: (scene: number) => Promise<void>
+  deleteShot: (shot: number) => Promise<void>
 }
 
 /** The chapters' check: the gate waiting for the person, or when they confirmed them; regrouping says so first. */
@@ -827,18 +1138,26 @@ function ChaptersCheck({ id, run, regrouping }: { id: number; run: Job<WorkflowR
 /** A chapter: its name, span and summary, what the namer guessed and why, a doubt where there is one, then its scenes. */
 function ChapterItem({
   sourceId,
+  projectId,
+  sourceDuration,
   chapter,
   first,
   onSeek,
   corrections,
+  exportStatus,
+  onExportStarted,
   children,
 }: {
   sourceId: number
+  projectId?: number
+  sourceDuration: number | null
   chapter: Chapter
   /** Its first scene, where joining it to the chapter before is marked. */
   first: Scene | undefined
   onSeek: (t: number, play?: boolean) => void
   corrections: Corrections
+  exportStatus?: ExportItem
+  onExportStarted: (item: ExportItem) => void | Promise<void>
   children: ReactNode
 }) {
   const name = chapterName(chapter)
@@ -878,6 +1197,15 @@ function ChapterItem({
           >
             {`Download chapter ${chapter.index + 1}`}
           </ButtonLink>
+          <ExportButton
+            sourceId={sourceId}
+            projectId={projectId}
+            kind="chapter"
+            itemIndex={chapter.index}
+            label={`chapter ${chapter.index + 1}`}
+            status={exportStatus}
+            onStarted={onExportStarted}
+          />
           <RenameChapter chapter={chapter} rename={corrections.rename} />
           <DatePopover
             label={`Date of chapter ${chapter.index + 1}`}
@@ -885,6 +1213,13 @@ function ChapterItem({
             own={chapter.capture_date}
             effective={chapter.effective_capture_date}
             save={value => corrections.chapterDate(chapter.scenes[0], value)}
+          />
+          <DeleteSegmentButton
+            label={`chapter ${chapter.index + 1}`}
+            start={chapter.start}
+            end={chapter.end}
+            duration={sourceDuration}
+            onDelete={() => corrections.deleteChapter(chapter.index)}
           />
           {chapter.index > 0 && first && first.mark === null && (
             <MarkButton
@@ -1036,6 +1371,8 @@ function DatePopover({
 // Memoised: only the scene being played gets a `time`, so the playhead re-draws one scene.
 const SceneItem = memo(function SceneItem({
   sourceId,
+  projectId,
+  sourceDuration,
   scene,
   time,
   open,
@@ -1045,8 +1382,14 @@ const SceneItem = memo(function SceneItem({
   onSplit,
   onSceneDate,
   onCutDate,
+  onDeleteScene,
+  onDeleteShot,
+  exportItems,
+  onExportStarted,
 }: {
   sourceId: number
+  projectId?: number
+  sourceDuration: number | null
   scene: Scene
   time: number | undefined
   open: boolean
@@ -1058,6 +1401,10 @@ const SceneItem = memo(function SceneItem({
   onSplit: Corrections['split']
   onSceneDate: Corrections['sceneDate']
   onCutDate: Corrections['cutDate']
+  onDeleteScene: Corrections['deleteScene']
+  onDeleteShot: Corrections['deleteShot']
+  exportItems: Record<string, ExportItem>
+  onExportStarted: (item: ExportItem) => void | Promise<void>
 }) {
   const [shotsOpen, setShotsOpen] = useState(false)
   const name = sceneName(scene)
@@ -1102,12 +1449,28 @@ const SceneItem = memo(function SceneItem({
         >
           {`Download ${name.toLowerCase()}`}
         </ButtonLink>
+        <ExportButton
+          sourceId={sourceId}
+          projectId={projectId}
+          kind="scene"
+          itemIndex={scene.index}
+          label={name.toLowerCase()}
+          status={exportItems[`scene:${scene.index}`]}
+          onStarted={onExportStarted}
+        />
         <DatePopover
           label={`Date of ${name.toLowerCase()}`}
           triggerLabel={`Date ${name.toLowerCase()}`}
           own={scene.capture_date}
           effective={scene.effective_capture_date}
           save={value => onSceneDate(scene.index, value)}
+        />
+        <DeleteSegmentButton
+          label={name.toLowerCase()}
+          start={scene.start}
+          end={scene.end}
+          duration={sourceDuration}
+          onDelete={() => onDeleteScene(scene.index)}
         />
         <span>{format.count(scene.shots, 'shot')}</span>
         {scene.people?.length ? <span>{describeCast(scene.people)}</span> : faces && <span>{faces}</span>}
@@ -1126,7 +1489,18 @@ const SceneItem = memo(function SceneItem({
         <blockquote className="border-l-2 border-border pl-3 type-body-sm text-muted-foreground">“{scene.speech}”</blockquote>
       ) : null}
       <Disclosure summary={`The shots of ${name.toLowerCase()}`} open={shotsOpen} onOpenChange={setShotsOpen}>
-        <SceneShots sourceId={sourceId} scene={scene} onSeek={onSeek} onSplit={onSplit} onCutDate={onCutDate} />
+        <SceneShots
+          sourceId={sourceId}
+          projectId={projectId}
+          sourceDuration={sourceDuration}
+          scene={scene}
+          onSeek={onSeek}
+          onSplit={onSplit}
+          onCutDate={onCutDate}
+          onDeleteShot={onDeleteShot}
+          exportItems={exportItems}
+          onExportStarted={onExportStarted}
+        />
       </Disclosure>
       <Disclosure summary={`What ${name.toLowerCase()} shows, and why`} open={open} onOpenChange={onOpenChange}>
         <SceneDetail scene={scene} />
@@ -1140,16 +1514,26 @@ const SceneItem = memo(function SceneItem({
  *  scene before. */
 function SceneShots({
   sourceId,
+  projectId,
+  sourceDuration,
   scene,
   onSeek,
   onSplit,
   onCutDate,
+  onDeleteShot,
+  exportItems,
+  onExportStarted,
 }: {
   sourceId: number
+  projectId?: number
+  sourceDuration: number | null
   scene: Scene
   onSeek: (t: number, play?: boolean) => void
   onSplit: Corrections['split']
   onCutDate: Corrections['cutDate']
+  onDeleteShot: Corrections['deleteShot']
+  exportItems: Record<string, ExportItem>
+  onExportStarted: (item: ExportItem) => void | Promise<void>
 }) {
   return (
     <ol aria-label={`Shots of ${sceneName(scene).toLowerCase()}`} className="grid gap-3">
@@ -1181,12 +1565,28 @@ function SceneShots({
             >
               {`Download ${label.toLowerCase()}`}
             </ButtonLink>
+            <ExportButton
+              sourceId={sourceId}
+              projectId={projectId}
+              kind="shot"
+              itemIndex={c.shot}
+              label={label.toLowerCase()}
+              status={exportItems[`shot:${c.shot}`]}
+              onStarted={onExportStarted}
+            />
             <DatePopover
               label={`Date of ${label.toLowerCase()} in ${sceneName(scene).toLowerCase()}`}
               triggerLabel={`Date ${label.toLowerCase()}`}
               own={c.capture_date}
               effective={c.effective_capture_date}
               save={value => onCutDate(c.shot, value)}
+            />
+            <DeleteSegmentButton
+              label={label.toLowerCase()}
+              start={c.start}
+              end={c.end}
+              duration={sourceDuration}
+              onDelete={() => onDeleteShot(c.shot)}
             />
             {marked && <Status tone="info">{marked}</Status>}
             {/* keyed by what each does, so a mark's "Saved" does not carry over to the button that replaces it */}

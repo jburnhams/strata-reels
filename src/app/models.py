@@ -45,6 +45,16 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
+class SourceGroup(Base):
+    """A logical group of split source records that the person treats as one source item."""
+
+    __tablename__ = "source_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str] = mapped_column(String(512))
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
+
+
 class Source(Base):
     __tablename__ = "sources"
     __table_args__ = (
@@ -73,10 +83,16 @@ class Source(Base):
     # a tape of several GB takes a while, so it is filled in by the `hash` stage of the tape's pipeline after the source is added (`jobs`), and is
     # None until then: nothing that needs it may run before it.
     sha256: Mapped[str | None] = mapped_column(String(64), default=None, index=True)
-    # Optional sub-clip bounds (seconds from the start of the underlying file) when a video file has been split into
-    # multiple source records. None means the start / end of the underlying file.
+    # Optional sub-clip bounds (seconds and exact zero-based frame numbers from the start of the underlying file) when
+    # a video file has been split or trimmed into clipped source records. None means the start / end of the file.
     clip_start: Mapped[float | None] = mapped_column(Float, default=None)
     clip_end: Mapped[float | None] = mapped_column(Float, default=None)
+    clip_start_frame: Mapped[int | None] = mapped_column(Integer, default=None)
+    clip_end_frame: Mapped[int | None] = mapped_column(Integer, default=None)
+    # Optional logical group connecting split parts of a source video so they can be viewed and managed as one item.
+    group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_groups.id", ondelete="SET NULL"), default=None, index=True
+    )
 
 
 class Project(Base):
@@ -96,6 +112,15 @@ class Project(Base):
     look_strength: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")
     # whether renders get each shot's colour fix (`colour.py`); on by default (Jonathan, 2026-12-08), off to see the footage as shot
     neutralise: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # Target output aspect ratio as "W:H" (e.g. "16:9", "9:16", "4:5"), or None to match the source video.
+    aspect_ratio: Mapped[str | None] = mapped_column(String(32), default=None)
+    # Target output resolution in vertical lines (e.g. 720, 1080, 2160), or None to match the source height.
+    # Horizontal resolution is computed from each source's display aspect ratio (rounded to an even pixel count).
+    output_height: Mapped[int | None] = mapped_column(Integer, default=None)
+    # Optional project-wide film grain applied to exports after colour/look ("shaped", "gauss", "boolean", or None).
+    grain_method: Mapped[str | None] = mapped_column(String(20), default=None)
+    grain_strength: Mapped[float] = mapped_column(Float, default=4.0, server_default="4.0")
+    grain_size: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")
 
 
 class ProjectSource(Base):
@@ -256,6 +281,32 @@ class Render(Base):
     file: Mapped[str | None] = mapped_column(String(200), default=None)  # relative to the app's home
     sha256: Mapped[str | None] = mapped_column(String(64), default=None)
     bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    manifest: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
+    finished: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class Export(Base):
+    """A full-pipeline export (upscale/enhance + colour/look + optional film grain) of a source video, chapter, scene,
+    or shot (`exports`). Keyed by content hash of everything the file depends on, so asking again is instant and any
+    change to settings or segment bounds invalidates the cache."""
+
+    __tablename__ = "exports"
+    __table_args__ = (Index("ix_exports_target", "project_id", "source_id", "kind", "item_index"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # "source", "chapter", "scene", or "shot"
+    item_index: Mapped[int | None] = mapped_column(Integer)  # None for "source", 0-based index otherwise
+    key: Mapped[str] = mapped_column(String(64), index=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), default=None)
+    file: Mapped[str | None] = mapped_column(String(200), default=None)  # relative to the app's home
+    sha256: Mapped[str | None] = mapped_column(String(64), default=None)
+    bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    width: Mapped[int | None] = mapped_column(Integer, default=None)
+    height: Mapped[int | None] = mapped_column(Integer, default=None)
+    duration_seconds: Mapped[float | None] = mapped_column(Float, default=None)
     manifest: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
     finished: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)

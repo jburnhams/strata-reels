@@ -126,6 +126,7 @@ from typing import Annotated, Any, Literal
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from strata_python import media, web
@@ -146,6 +147,7 @@ from app import (
     colourstudio,
     dates,
     db,
+    exports,
     filter_kinds,
     jobs,
     looks,
@@ -192,7 +194,8 @@ class SourceIn(BaseModel):
 
 
 class SplitSourceIn(BaseModel):
-    at: float
+    at: float | None = None
+    at_frame: int | None = None
     name: str | None = None
 
 
@@ -201,8 +204,49 @@ class SplitSourceOut(BaseModel):
     second: sources.Described
 
 
+class GroupSourcesIn(BaseModel):
+    source_ids: list[int]
+    name: str | None = None
+
+
+class RenameGroupIn(BaseModel):
+    name: str
+
+
+class GroupMemberRemovedOut(BaseModel):
+    group: sources.SourceGroupDetail | None = None
+
+
 class ProjectIn(BaseModel):
     name: str
+
+
+class ProjectAspectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a misspelt key must not read as match-source and clear the aspect ratio
+
+    aspect_ratio: str | None = None
+
+
+class ProjectResolutionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    output_height: int | None = None
+
+
+class ProjectGrainIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    grain_method: str | None = None
+    grain_strength: float = 4.0
+    grain_size: float = 1.0
+
+
+class ExportRequestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: exports.ExportKind
+    item_index: int | None = None
+    project_id: int | None = None
 
 
 class LookIn(BaseModel):
@@ -535,6 +579,24 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         s.commit()
         return projects.detail(s, project)
 
+    @app.put("/api/projects/{project_id}/aspect")
+    def put_project_aspect(project_id: int, b: ProjectAspectIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.set_aspect(s, projects.get(s, project_id), b.aspect_ratio)
+        s.commit()
+        return projects.detail(s, project)
+
+    @app.put("/api/projects/{project_id}/resolution")
+    def put_project_resolution(project_id: int, b: ProjectResolutionIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.set_resolution(s, projects.get(s, project_id), b.output_height)
+        s.commit()
+        return projects.detail(s, project)
+
+    @app.put("/api/projects/{project_id}/grain")
+    def put_project_grain(project_id: int, b: ProjectGrainIn, s: DbSession) -> projects.ProjectDetail:
+        project = projects.set_grain(s, projects.get(s, project_id), b.grain_method, b.grain_strength, b.grain_size)
+        s.commit()
+        return projects.detail(s, project)
+
     @app.get("/api/filter-kinds")
     def get_filter_kinds() -> filter_kinds.FilterKindsOut:
         return filter_kinds.listing()
@@ -614,13 +676,16 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
 
     @app.get("/api/projects/{project_id}/timeline/visionmixer")
     def get_timeline_visionmixer(project_id: int, s: DbSession) -> visionmixer.VisionMixPlanOut | None:
-        """Compute the active visionmixer filter's beat-synced multi-camera layout and per-tile audio boost plan."""
+        """Compute the active visionmixer filter's layout plan, or full-screen pan-and-scan when project aspect_ratio is set."""
         project = projects.get(s, project_id)
         doc = timelines.get(s, project).doc
+        target_aspect = projects.parse_aspect(project.aspect_ratio)
         vm = visionmixer.active_visionmixer_filter(doc)
-        if vm is None:
-            return None
-        return visionmixer.plan_vision_mix(s, doc, vm, compute_motion=False)
+        if vm is not None:
+            return visionmixer.plan_vision_mix(s, doc, vm, compute_motion=False, target_aspect=target_aspect)
+        if target_aspect is not None:
+            return visionmixer.plan_pan_and_scan(s, doc, target_aspect)
+        return None
 
     @app.get(
         "/api/projects/{project_id}/timeline/still",
@@ -856,11 +921,78 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
 
     @app.post("/api/sources/{source_id}/split", status_code=201)
     def post_split_source(source_id: int, b: SplitSourceIn, s: DbSession) -> SplitSourceOut:
-        first, second = sources.split(s, one(s, source_id), b.at, name=b.name)
+        first, second = sources.split(s, one(s, source_id), b.at, at_frame=b.at_frame, name=b.name)
         q = jobs.queue(records.engine())
         jobs.ingest_later(q, first)
         jobs.ingest_later(q, second)
         return SplitSourceOut(first=sources.Described.of(first), second=sources.Described.of(second))
+
+    @app.post("/api/sources/{source_id}/reset-clip")
+    def post_reset_source_clip(source_id: int, s: DbSession) -> sources.Described:
+        source = sources.reset_clip(s, one(s, source_id))
+        jobs.ingest_later(jobs.queue(records.engine()), source)
+        return sources.Described.of(source)
+
+    def _delete_segment(s: Session, source_id: int, level: clips.Level, index: int) -> sources.DeleteSegmentOut:
+        # Lock the source before resolving the segment span so concurrent deletes cannot apply stale bounds.
+        source = s.scalars(select(sources.Source).where(sources.Source.id == source_id).with_for_update()).first()
+        if source is None:
+            raise KeyError(f"there is no source {source_id}")
+        start_frame, end_frame, start, end = clips.resolve_frame_span(s, source, level, index)
+        action, first, second, group = sources.delete_span(
+            s,
+            source,
+            float(start),
+            float(end),
+            start_frame=start_frame,
+            end_frame=end_frame,
+            label=f"{level} {index + 1}",
+        )
+        q = jobs.queue(records.engine())
+        jobs.ingest_later(q, first)
+        if second is not None:
+            jobs.ingest_later(q, second)
+        return sources.DeleteSegmentOut(
+            action=action,
+            source=sources.Described.of(first),
+            second=sources.Described.of(second) if second is not None else None,
+            group=sources.group_out(s, group) if group is not None else None,
+        )
+
+    @app.delete("/api/sources/{source_id}/chapters/{chapter}")
+    def delete_chapter_segment(source_id: int, chapter: int, s: DbSession) -> sources.DeleteSegmentOut:
+        return _delete_segment(s, source_id, "chapter", chapter)
+
+    @app.delete("/api/sources/{source_id}/scenes/{scene}")
+    def delete_scene_segment(source_id: int, scene: int, s: DbSession) -> sources.DeleteSegmentOut:
+        return _delete_segment(s, source_id, "scene", scene)
+
+    @app.delete("/api/sources/{source_id}/shots/{shot}")
+    def delete_shot_segment(source_id: int, shot: int, s: DbSession) -> sources.DeleteSegmentOut:
+        return _delete_segment(s, source_id, "shot", shot)
+
+    @app.post("/api/source-groups", status_code=201)
+    def post_source_group(b: GroupSourcesIn, s: DbSession) -> sources.SourceGroupDetail:
+        group = sources.group_sources(s, b.source_ids, name=b.name)
+        return sources.group_detail(s, group)
+
+    @app.get("/api/source-groups/{group_id}")
+    def get_source_group(group_id: int, s: DbSession) -> sources.SourceGroupDetail:
+        return sources.group_detail(s, sources.get_group(s, group_id))
+
+    @app.patch("/api/source-groups/{group_id}")
+    def patch_source_group(group_id: int, b: RenameGroupIn, s: DbSession) -> sources.SourceGroupDetail:
+        group = sources.rename_group(s, group_id, b.name)
+        return sources.group_detail(s, group)
+
+    @app.delete("/api/source-groups/{group_id}", status_code=204)
+    def delete_source_group(group_id: int, s: DbSession) -> None:
+        sources.ungroup(s, group_id)
+
+    @app.delete("/api/source-groups/{group_id}/members/{source_id}")
+    def delete_source_group_member(group_id: int, source_id: int, s: DbSession) -> GroupMemberRemovedOut:
+        remaining = sources.remove_from_group(s, group_id, source_id)
+        return GroupMemberRemovedOut(group=sources.group_detail(s, remaining) if remaining is not None else None)
 
     def one(s: Session, source_id: int) -> sources.Source:
         found = s.get(sources.Source, source_id)
@@ -1383,6 +1515,33 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
             timeline_render.file_of(s, project, render_id),
             media_type="video/mp4",
             filename=f"{project.name}.mp4",
+            headers={"Cache-Control": IMMUTABLE},
+        )
+
+    @app.get("/api/sources/{source_id}/exports")
+    def get_source_exports(source_id: int, s: DbSession, project_id: int | None = None) -> exports.SourceExportsOut:
+        source = one(s, source_id)
+        project = exports.default_project_for(s, source, project_id)
+        return exports.list_for_source(s, jobs.queue(records.engine()), project, source)
+
+    @app.post("/api/sources/{source_id}/exports", status_code=201)
+    def post_source_export(source_id: int, b: ExportRequestIn, s: DbSession) -> exports.ExportOut:
+        source = one(s, source_id)
+        project = exports.default_project_for(s, source, b.project_id)
+        return exports.start(s, jobs.queue(records.engine()), project, source, b.kind, b.item_index)
+
+    @app.get("/api/exports/{export_id}/file", response_class=FileResponse)
+    def get_export_file(export_id: int, s: DbSession) -> FileResponse:
+        from app.models import Export
+
+        row = s.get(Export, export_id)
+        if row is None:
+            raise KeyError(f"there is no export {export_id}")
+        path = exports.file_of(jobs.queue(records.engine()), row)
+        return FileResponse(
+            path,
+            media_type="video/mp4",
+            filename=exports.download_filename(s, row),
             headers={"Cache-Control": IMMUTABLE},
         )
 

@@ -291,12 +291,16 @@ describe('TimelinePreview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Auto' }))
     expect(onActiveVideoLaneChange).toHaveBeenCalledWith(null)
 
-    // Media load/error events sync and show unavailable message when video errors
+    // Media load/error events sync currentTime and show unavailable message when video errors
     const videoEl = document.querySelector('video')
     expect(videoEl).toBeTruthy()
     if (videoEl) {
+      videoEl.currentTime = 0
       fireEvent.loadedMetadata(videoEl)
+      expect(videoEl.currentTime).toBe(1)
+      videoEl.currentTime = 0
       fireEvent.canPlay(videoEl)
+      expect(videoEl.currentTime).toBe(1)
       fireEvent.error(videoEl)
     }
     expect(screen.getByText('Preview unavailable for Cam 1 (proxy not ready yet)')).toBeInTheDocument()
@@ -539,6 +543,7 @@ describe('TimelinePreview', () => {
               rect: { x: 0, y: 0, w: 1, h: 1 },
               crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
               src_aspect: 16 / 9,
+              speed: 0.995,
               area_share: 1,
               boost_db: 6,
               score: 0.9,
@@ -559,6 +564,7 @@ describe('TimelinePreview', () => {
               rect: { x: 0, y: 0, w: 0.5, h: 1 },
               crop: { x: 0.0, y: 0.1, w: 1.0, h: 0.8 },
               src_aspect: 16 / 9,
+              speed: 1,
               area_share: 0.5,
               boost_db: 3,
               score: 0.85,
@@ -572,6 +578,7 @@ describe('TimelinePreview', () => {
               rect: { x: 0.5, y: 0, w: 0.5, h: 1 },
               crop: { x: 0.3, y: 0.0, w: 0.3, h: 1.0 },
               src_aspect: 16 / 9,
+              speed: 1,
               area_share: 0.5,
               boost_db: 3,
               score: 0.8,
@@ -597,6 +604,8 @@ describe('TimelinePreview', () => {
     )
     expect(screen.getByText('Vision mixer · 128 BPM · 1 cam')).toBeInTheDocument()
     expect(screen.getByTestId('vm-tile-v0')).toHaveStyle({ left: '0%', width: '100%' })
+    const tileVideo = screen.getByTestId('vm-tile-v0').querySelector('video')
+    expect(tileVideo?.playbackRate).toBeCloseTo(0.995, 3)
     // v0 audio tracks get +6 dB boost (~2.0 linear) while unshown shots stay unboosted
     expect(gains[0]?.value).toBeCloseTo(10 ** (6 / 20), 2)
 
@@ -618,6 +627,21 @@ describe('TimelinePreview', () => {
     expect(screen.getByTestId('vm-tile-v1')).toHaveStyle({ left: '50%', width: '50%' })
     expect(screen.getByTestId('vm-tile-v1').firstElementChild).toHaveStyle({ width: '60%', height: '100%' })
     expect(gains[0]?.value).toBeCloseTo(10 ** (3 / 20), 2)
+
+    // Pan-and-scan plan shows normal video label instead of Vision mixer badge
+    rerender(
+      <TimelinePreview
+        doc={baseDoc}
+        duration={8}
+        nameOf={names}
+        position={0.5}
+        onPositionChange={onPos}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onLane}
+        visionMix={{ ...plan, filter_id: 'aspect-pan-scan' }}
+      />,
+    )
+    expect(screen.getByText('Video 1: Cam 1')).toBeInTheDocument()
 
     unmount()
     vi.unstubAllGlobals()

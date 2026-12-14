@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -84,7 +85,7 @@ SCHEMA: list[dict[str, object]] = [
         "step": None,
         "unit": "",
         "choices": [],
-        "help": "Normalises each video's score so every camera gets roughly equal screentime relative to its length.",
+        "help": "Balances screentime per person across clips (after cropping) so everyone gets a similar minimum share.",
         "group": "Selection",
     },
     {
@@ -229,6 +230,7 @@ class VisionTileOut(ApiModel):
     rect: RectOut  # output canvas placement in [0, 1]
     crop: RectOut  # normalised source crop rectangle in [0, 1]
     src_aspect: float = 16.0 / 9.0  # source display aspect ratio (for letterbox/pillarbox face protection)
+    speed: float = 1.0  # playback speed multiplier (matches audio atempo)
     area_share: float
     boost_db: float
     score: float
@@ -586,12 +588,67 @@ def _face_samples_for_source(db: Session, source: Source) -> list[_FaceSample]:
     return out
 
 
-def _face_focus_in(
+def _assign_person_keys(
+    face_samples_by_source: dict[int, list[_FaceSample]],
+    *,
+    emb_threshold: float = 0.45,
+) -> dict[tuple[int, int], str]:
+    """Map every `(source_id, track_id)` to a unified cross-clip person key (`p:<pid>`, `e:<cluster>`, or `t:<sid>:<tid>`)."""
+    key_map: dict[tuple[int, int], str] = {}
+    # 1. Collect representative embedding per (source_id, track_id) and anchor all named tracks first
+    named_embs: list[tuple[str, NDArray[np.float32]]] = []
+    unnamed: list[tuple[tuple[int, int], NDArray[np.float32] | None]] = []
+    seen: set[tuple[int, int]] = set()
+    for sid in sorted(face_samples_by_source):
+        for s in face_samples_by_source[sid]:
+            tk = (sid, s.track_id)
+            if tk in seen:
+                continue
+            seen.add(tk)
+            if s.person_id is not None:
+                pkey = f"p:{s.person_id}"
+                key_map[tk] = pkey
+                if s.embedding is not None:
+                    named_embs.append((pkey, s.embedding))
+            else:
+                unnamed.append((tk, s.embedding))
+
+    # 2. Match unnamed tracks to named tracks by embedding, else cluster unnamed tracks together
+    clusters: list[tuple[str, NDArray[np.float32]]] = list(named_embs)
+    next_cluster = 0
+    for tk, emb in unnamed:
+        if emb is None:
+            key_map[tk] = f"t:{tk[0]}:{tk[1]}"
+            continue
+        best_key: str | None = None
+        best_sim = emb_threshold
+        for ckey, cemb in clusters:
+            if cemb.shape == emb.shape:
+                sim = float((cemb * emb).sum())
+                if sim >= best_sim:
+                    best_sim = sim
+                    best_key = ckey
+        if best_key is not None:
+            key_map[tk] = best_key
+        else:
+            ckey = f"e:{next_cluster}"
+            next_cluster += 1
+            key_map[tk] = ckey
+            clusters.append((ckey, emb))
+    return key_map
+
+
+def _face_tracks_in(
     samples: Sequence[_FaceSample],
     t0: float,
     t1: float,
-) -> tuple[list[tuple[tuple[float, float, float, float], float]], float, frozenset[int], list[NDArray[np.float32]]]:
-    """Return `(per_track_boxes, prominence_score 0..1, person_ids, track_embeddings)` of faces near `[t0, t1]`."""
+) -> tuple[
+    list[tuple[tuple[float, float, float, float], float, int]],
+    float,
+    frozenset[int],
+    list[NDArray[np.float32]],
+]:
+    """Return `(per_track_boxes_with_track_id, prominence_score 0..1, person_ids, track_embeddings)` near `[t0, t1]`."""
     if not samples:
         return [], 0.0, frozenset(), []
     pad = 1.0
@@ -604,27 +661,45 @@ def _face_focus_in(
         by_track.setdefault(s.track_id, []).append(s)
         if s.person_id is not None:
             person_ids.add(s.person_id)
-    per_track: list[tuple[tuple[float, float, float, float], float]] = []
+    per_track: list[tuple[tuple[float, float, float, float], float, int]] = []
     embeddings: list[NDArray[np.float32]] = []
-    for group in by_track.values():
+    for tid, group in by_track.items():
         x1 = min(s.box[0] for s in group)
         y1 = min(s.box[1] for s in group)
         x2 = max(s.box[2] for s in group)
         y2 = max(s.box[3] for s in group)
         area = max(0.0, (x2 - x1) * (y2 - y1))
         det = max(s.score for s in group)
-        per_track.append(((x1, y1, x2, y2), area * det))
+        per_track.append(((x1, y1, x2, y2), area * det, tid))
         emb = group[0].embedding
         if emb is not None:
             embeddings.append(emb)
     per_track.sort(key=lambda item: item[1], reverse=True)
-    ux1 = min(b[0] for b, _ in per_track)
-    uy1 = min(b[1] for b, _ in per_track)
-    ux2 = max(b[2] for b, _ in per_track)
-    uy2 = max(b[3] for b, _ in per_track)
+    ux1 = min(b[0] for b, _, _ in per_track)
+    uy1 = min(b[1] for b, _, _ in per_track)
+    ux2 = max(b[2] for b, _, _ in per_track)
+    uy2 = max(b[3] for b, _, _ in per_track)
     u_area = max(0.0, (ux2 - ux1) * (uy2 - uy1))
     prominence = min(1.0, 0.4 + min(0.6, math.sqrt(u_area) * 1.5))
     return per_track, prominence, frozenset(person_ids), embeddings
+
+
+def _visible_people_in_crop(
+    crop: RectOut,
+    tracked_faces: Sequence[tuple[tuple[float, float, float, float], float, str]],
+) -> set[str]:
+    """Return the person keys whose face box remains at least 50% inside `crop`."""
+    cx1, cy1, cx2, cy2 = crop.x, crop.y, crop.x + crop.w, crop.y + crop.h
+    visible: set[str] = set()
+    for (fx1, fy1, fx2, fy2), _, pkey in tracked_faces:
+        f_area = max(1e-9, (fx2 - fx1) * (fy2 - fy1))
+        ix1, iy1 = max(cx1, fx1), max(cy1, fy1)
+        ix2, iy2 = min(cx2, fx2), min(cy2, fy2)
+        if ix2 > ix1 and iy2 > iy1:
+            inter = (ix2 - ix1) * (iy2 - iy1)
+            if inter >= 0.5 * f_area:
+                visible.add(pkey)
+    return visible
 
 
 def _speech_words_for_source(db: Session, source: Source) -> list[tuple[float, float]]:
@@ -975,6 +1050,7 @@ def plan_vision_mix(
     lo: Fraction | None = None,
     hi: Fraction | None = None,
     compute_motion: bool = True,
+    target_aspect: float | None = None,
 ) -> VisionMixPlanOut:
     """Optimise a beat-synced, speech-aware, face/motion-cropped multi-cam layout for `vm_filter`."""
     params = validate_params(vm_filter.get("params") or {})
@@ -985,8 +1061,9 @@ def plan_vision_mix(
     f_end = f_start + mediatime.rational(vm_filter["length"])
     win_lo = float(max(f_start, lo) if lo is not None else f_start)
     win_hi = float(min(f_end, hi) if hi is not None else f_end)
+    default_ar = target_aspect if target_aspect is not None else 16.0 / 9.0
     if win_hi <= win_lo:
-        return VisionMixPlanOut(filter_id=str(vm_filter["id"]), bpm=120.0, beats=[], output_aspect=16.0 / 9.0)
+        return VisionMixPlanOut(filter_id=str(vm_filter["id"]), bpm=120.0, beats=[], output_aspect=round(default_ar, 4))
 
     # Gather all enabled video shots overlapping [win_lo, win_hi)
     video_shots: list[dict[str, Any]] = []
@@ -998,12 +1075,14 @@ def plan_vision_mix(
         if dom != "video" or s.get("video_mute"):
             continue
         sa = float(mediatime.rational(s["at"]))
-        sb = sa + float(mediatime.rational(s["end"]) - mediatime.rational(s["start"]))
+        raw_spd = s.get("speed")
+        spd = float(raw_spd) if isinstance(raw_spd, (int, float)) and raw_spd > 0.0 else 1.0
+        sb = sa + float(mediatime.rational(s["end"]) - mediatime.rational(s["start"])) / spd
         if sb > win_lo and sa < win_hi:
             video_shots.append(s)
 
     if not video_shots:
-        return VisionMixPlanOut(filter_id=str(vm_filter["id"]), bpm=120.0, beats=[], output_aspect=16.0 / 9.0)
+        return VisionMixPlanOut(filter_id=str(vm_filter["id"]), bpm=120.0, beats=[], output_aspect=round(default_ar, 4))
 
     video_shots.sort(key=lambda s: (timeline_doc.shot_lane(s), float(mediatime.rational(s["at"])), s["id"]))
 
@@ -1017,7 +1096,11 @@ def plan_vision_mix(
                 sources_by_id[sid] = src
 
     first_src = sources_by_id.get(int(video_shots[0]["source_id"]))
-    out_aspect = _source_aspect(first_src) if first_src is not None else 16.0 / 9.0
+    out_aspect = (
+        target_aspect
+        if target_aspect is not None
+        else (_source_aspect(first_src) if first_src is not None else 16.0 / 9.0)
+    )
 
     # Detect BPM & beat grid from aligned reference audio (preferred) or first video shot
     beat_shot = audio_ref if audio_ref is not None else video_shots[0]
@@ -1026,12 +1109,15 @@ def plan_vision_mix(
         bs_at = float(mediatime.rational(beat_shot["at"]))
         bs_start = float(mediatime.rational(beat_shot["start"]))
         bs_end = float(mediatime.rational(beat_shot["end"]))
+        bs_raw_spd = beat_shot.get("speed")
+        bs_spd = float(bs_raw_spd) if isinstance(bs_raw_spd, (int, float)) and bs_raw_spd > 0.0 else 1.0
         clip_off = float(beat_src.clip_start or 0.0)
-        rel_lo = max(0.0, win_lo - bs_at)
-        rel_dur = max(0.1, min(bs_end - bs_start - rel_lo, win_hi - max(win_lo, bs_at)))
-        bpm, raw_beats = detect_beats(beat_src.path, start=clip_off + bs_start + rel_lo, duration=rel_dur)
+        rel_lo_src = max(0.0, win_lo - bs_at) * bs_spd
+        rel_dur_src = max(0.1, min(bs_end - bs_start - rel_lo_src, (win_hi - max(win_lo, bs_at)) * bs_spd))
+        raw_bpm, raw_beats = detect_beats(beat_src.path, start=clip_off + bs_start + rel_lo_src, duration=rel_dur_src)
+        bpm = round(raw_bpm * bs_spd, 2)
         beat_origin = max(win_lo, bs_at)
-        beats = [round(beat_origin + b, 4) for b in raw_beats if win_lo <= beat_origin + b <= win_hi]
+        beats = [round(beat_origin + b / bs_spd, 4) for b in raw_beats if win_lo <= beat_origin + b / bs_spd <= win_hi]
     else:
         bpm, beats = 120.0, []
 
@@ -1064,21 +1150,30 @@ def plan_vision_mix(
             src.path, start=float(src.clip_start or 0.0), duration=min(dur, 600.0), allow_decode=compute_motion
         )
 
+    def shot_speed(s: dict[str, Any]) -> float:
+        raw = s.get("speed")
+        if isinstance(raw, (int, float)) and raw > 0.0:
+            return float(raw)
+        return 1.0
+
     def shot_span(s: dict[str, Any]) -> tuple[float, float, float, float]:
         sa = float(mediatime.rational(s["at"]))
         ss = float(mediatime.rational(s["start"]))
         se = float(mediatime.rational(s["end"]))
-        return sa, sa + (se - ss), ss, se
+        spd = shot_speed(s)
+        return sa, sa + (se - ss) / spd, ss, se
 
     def to_src_time(s: dict[str, Any], tl_t: float) -> float:
         sa, _, ss, _ = shot_span(s)
-        return ss + (tl_t - sa)
+        return ss + (tl_t - sa) * shot_speed(s)
+
+    person_keys = _assign_person_keys(face_samples)
 
     def raw_score_and_focus(
         s: dict[str, Any], t0: float, t1: float
     ) -> tuple[
         float,
-        list[tuple[tuple[float, float, float, float], float]],
+        list[tuple[tuple[float, float, float, float], float, str]],
         tuple[float, float, float, float] | None,
         frozenset[int],
         list[NDArray[np.float32]],
@@ -1092,8 +1187,9 @@ def plan_vision_mix(
         r_val = evaluate_rating_at(mid, rating_pts.get(sid, ()), rating_cuts.get(sid, ()))
         r_norm = 0.5 if r_val is None else (r_val - 1.0) / 4.0
 
-        # 2. Faces (individual per-track boxes + identified person IDs + unit embeddings)
-        f_boxes, f_score, person_ids, embeddings = _face_focus_in(face_samples.get(sid, ()), st0, st1)
+        # 2. Faces (individual per-track boxes with unified person keys + identified person IDs + unit embeddings)
+        f_tracks, f_score, person_ids, embeddings = _face_tracks_in(face_samples.get(sid, ()), st0, st1)
+        tracked_faces = [(box, wt, person_keys.get((sid, tid), f"t:{sid}:{tid}")) for box, wt, tid in f_tracks]
 
         # 3. Motion
         m_list = [m for m in motion_grids.get(sid, ()) if st0 - 0.5 <= m[0] <= st1 + 0.5]
@@ -1109,20 +1205,28 @@ def plan_vision_mix(
             )
 
         score = float(params["rating_weight"]) * r_norm + 0.6 * f_score + float(params["motion_weight"]) * m_score
-        return score, f_boxes, m_box, person_ids, embeddings
+        return score, tracked_faces, m_box, person_ids, embeddings
 
-    # Precompute per-shot raw scores on every beat interval for per-video normalisation & target screentime
+    # Precompute per-shot raw scores and deduplicated per-person availability across every beat interval
     n_intervals = max(0, len(beats) - 1)
     shot_raw: dict[str, list[float]] = {s["id"]: [] for s in video_shots}
-    shot_avail_dur: dict[str, float] = {s["id"]: 0.0 for s in video_shots}
+    person_avail_s: dict[str, float] = {}
     for i in range(n_intervals):
         b0, b1 = beats[i], beats[i + 1]
+        dt = b1 - b0
+        present_in_beat: set[str] = set()
         for s in video_shots:
             sa, sb, _, _ = shot_span(s)
             if sa <= b0 + 1e-4 and sb >= b1 - 1e-4:
-                sc, _, _, _, _ = raw_score_and_focus(s, b0, b1)
+                sc, tracked_faces, _, _, _ = raw_score_and_focus(s, b0, b1)
                 shot_raw[s["id"]].append(sc)
-                shot_avail_dur[s["id"]] += b1 - b0
+                if tracked_faces:
+                    for _, _, pk in tracked_faces:
+                        present_in_beat.add(pk)
+                else:
+                    present_in_beat.add(f"s:{s['id']}")
+        for pk in present_in_beat:
+            person_avail_s[pk] = person_avail_s.get(pk, 0.0) + dt
 
     shot_mean: dict[str, float] = {}
     shot_std: dict[str, float] = {}
@@ -1134,9 +1238,10 @@ def plan_vision_mix(
             shot_mean[sid_str] = 0.5
             shot_std[sid_str] = 0.25
 
-    total_avail = sum(shot_avail_dur.values()) or 1.0
-    target_share = {k: v / total_avail for k, v in shot_avail_dur.items()}
-    shown_dur: dict[str, float] = {s["id"]: 0.0 for s in video_shots}
+    person_shown_s: dict[str, float] = dict.fromkeys(person_avail_s, 0.0)
+
+    def person_rate(pk: str) -> float:
+        return person_shown_s.get(pk, 0.0) / max(1.0, person_avail_s.get(pk, 1.0))
 
     def speech_penalty_at(tl_t: float, active_shots: Sequence[dict[str, Any]]) -> float:
         hits = 0
@@ -1154,7 +1259,6 @@ def plan_vision_mix(
 
     segments: list[VisionSegmentOut] = []
     cursor_idx = 0
-    total_shown_so_far = 0.0
 
     while cursor_idx < len(beats) - 1:
         t_start = beats[cursor_idx]
@@ -1185,11 +1289,12 @@ def plan_vision_mix(
 
         # Score every camera covering the midpoint of [t_start, t_end)
         mid = 0.5 * (t_start + t_end)
+        avg_rate = sum(person_rate(pk) for pk in person_avail_s) / len(person_avail_s) if person_avail_s else 0.0
         candidates: list[
             tuple[
                 float,
                 dict[str, Any],
-                list[tuple[tuple[float, float, float, float], float]],
+                list[tuple[tuple[float, float, float, float], float, str]],
                 tuple[float, float, float, float] | None,
                 frozenset[int],
                 list[NDArray[np.float32]],
@@ -1198,16 +1303,20 @@ def plan_vision_mix(
         for s in video_shots:
             sa, sb, _, _ = shot_span(s)
             if sa <= mid <= sb:
-                raw_sc, f_boxes, m_box, person_ids, embs = raw_score_and_focus(s, t_start, t_end)
+                raw_sc, tracked_faces, m_box, person_ids, embs = raw_score_and_focus(s, t_start, t_end)
                 if params["normalize_scores"]:
                     z = (raw_sc - shot_mean[s["id"]]) / shot_std[s["id"]]
-                    # Screentime fairness relative to each video's available length
-                    cur_share = shown_dur[s["id"]] / max(0.5, total_shown_so_far)
-                    deficit = target_share[s["id"]] - cur_share
-                    adj = z + deficit * 2.5 + rng.uniform(-0.05, 0.05)
+                    # Per-person fairness: prioritise raising the most under-represented person's participation rate,
+                    # allowing a co-star to appear more if needed to give everyone else an equal minimum share.
+                    shot_pkeys = {pk for _, _, pk in tracked_faces} or {f"s:{s['id']}"}
+                    min_p_rate = min(person_rate(pk) for pk in shot_pkeys)
+                    mean_p_rate = sum(person_rate(pk) for pk in shot_pkeys) / len(shot_pkeys)
+                    deficit = avg_rate - min_p_rate
+                    costar_pen = max(0.0, mean_p_rate - avg_rate) * 0.35
+                    adj = z + deficit * 3.0 - costar_pen + rng.uniform(-0.05, 0.05)
                 else:
                     adj = raw_sc + rng.uniform(-0.02, 0.02)
-                candidates.append((adj, s, f_boxes, m_box, person_ids, embs))
+                candidates.append((adj, s, tracked_faces, m_box, person_ids, embs))
 
         if not candidates:
             cursor_idx = best_idx
@@ -1219,7 +1328,7 @@ def plan_vision_mix(
             tuple[
                 float,
                 dict[str, Any],
-                list[tuple[tuple[float, float, float, float], float]],
+                list[tuple[tuple[float, float, float, float], float, str]],
                 tuple[float, float, float, float] | None,
                 frozenset[int],
                 list[NDArray[np.float32]],
@@ -1281,22 +1390,29 @@ def plan_vision_mix(
         audio_boost = float(params["audio_boost_db"])
         face_zoom = float(params["face_zoom"])
 
-        for (sc, s, f_boxes, m_box, _, _), (rx, ry, rw, rh) in zip(deduped[:n_show], rects, strict=True):
+        for (sc, s, tracked_faces, m_box, _, _), (rx, ry, rw, rh) in zip(deduped[:n_show], rects, strict=True):
             sid = int(s["source_id"])
             s_aspect = src_aspects.get(sid, 16.0 / 9.0)
             area_share = round(rw * rh, 4)
             tile_ar = (rw * out_aspect) / max(1e-4, rh)
+            # Prefer keeping under-shown people if a narrow tile has to exclude peripheral faces
+            ordered_faces = sorted(
+                tracked_faces,
+                key=lambda item: item[1] * (1.0 + max(0.0, avg_rate - person_rate(item[2])) * 2.0),
+                reverse=True,
+            )
             crop = compute_crop(
                 src_aspect=s_aspect,
                 tile_aspect=tile_ar,
                 area_share=area_share,
                 focus_box=m_box,
                 face_zoom=face_zoom,
-                face_boxes=f_boxes,
+                face_boxes=[(b, w) for b, w, _ in ordered_faces],
             )
-            sa, sb, ss, se = shot_span(s)
-            clip_s0 = max(ss, ss + (t_start - sa))
-            clip_s1 = min(se, ss + (t_end - sa))
+            sa, _, ss, se = shot_span(s)
+            spd = shot_speed(s)
+            clip_s0 = max(ss, ss + (t_start - sa) * spd)
+            clip_s1 = min(se, ss + (t_end - sa) * spd)
             boost = round(audio_boost * area_share, 2)
             tiles.append(
                 VisionTileOut(
@@ -1308,14 +1424,20 @@ def plan_vision_mix(
                     rect=RectOut(x=round(rx, 4), y=round(ry, 4), w=round(rw, 4), h=round(rh, 4)),
                     crop=crop,
                     src_aspect=round(s_aspect, 4),
+                    speed=round(spd, 6),
                     area_share=area_share,
                     boost_db=boost,
                     score=round(sc, 3),
                 )
             )
-            shown_dur[s["id"]] += seg_dur * area_share
+            # Credit screen time only to people actually visible inside the chosen crop
+            if tracked_faces:
+                for pk in _visible_people_in_crop(crop, tracked_faces):
+                    person_shown_s[pk] = person_shown_s.get(pk, 0.0) + seg_dur
+            else:
+                sk = f"s:{s['id']}"
+                person_shown_s[sk] = person_shown_s.get(sk, 0.0) + seg_dur
 
-        total_shown_so_far += seg_dur
         segments.append(
             VisionSegmentOut(
                 start=round(t_start, 4),
@@ -1331,6 +1453,133 @@ def plan_vision_mix(
         bpm=bpm,
         beats=beats,
         output_aspect=round(out_aspect, 4),
+        segments=segments,
+    )
+
+
+PAN_SCAN_FILTER_ID = "aspect-pan-scan"
+
+
+def plan_pan_and_scan(
+    db: Session,
+    doc: dict[str, Any],
+    target_aspect: float,
+    *,
+    lo: Fraction | None = None,
+    hi: Fraction | None = None,
+    step_s: float = 4.0,
+) -> VisionMixPlanOut:
+    """Build a full-screen face-protective pan-and-scan plan fitting enabled video shots to `target_aspect`.
+
+    Each visible shot slice is subdivided every `step_s` seconds so the crop smoothly tracks faces across the shot,
+    using the same face-protective `compute_crop` logic as `visionmixer` (never partially slicing a face; allowing
+    blank space if all faces cannot fit at `target_aspect`).
+    """
+    win_lo = float(lo) if lo is not None else 0.0
+    win_hi = float(hi) if hi is not None else float(timeline_doc.end_of(doc))
+    if win_hi <= win_lo:
+        return VisionMixPlanOut(filter_id=PAN_SCAN_FILTER_ID, bpm=0.0, beats=[], output_aspect=round(target_aspect, 4))
+
+    video_shots = [
+        s for s in (doc.get("shots") or ()) if timeline_doc.shot_domain(s) == "video" and not s.get("video_mute")
+    ]
+    if not video_shots:
+        return VisionMixPlanOut(filter_id=PAN_SCAN_FILTER_ID, bpm=0.0, beats=[], output_aspect=round(target_aspect, 4))
+
+    # Build non-overlapping visible intervals (lowest lane index wins on overlap, matching TimelinePreview)
+    video_shots.sort(key=lambda s: (timeline_doc.shot_lane(s), float(mediatime.rational(s["at"])), s["id"]))
+    edges: set[float] = {win_lo, win_hi}
+    spans: list[tuple[dict[str, Any], float, float, float]] = []
+    for s in video_shots:
+        sa = float(mediatime.rational(s["at"]))
+        ss = float(mediatime.rational(s["start"]))
+        se = float(mediatime.rational(s["end"]))
+        raw_spd = s.get("speed")
+        spd = float(raw_spd) if isinstance(raw_spd, (int, float)) and raw_spd > 0.0 else 1.0
+        sb = sa + (se - ss) / spd
+        if sb <= win_lo or sa >= win_hi:
+            continue
+        ca, cb = max(win_lo, sa), min(win_hi, sb)
+        edges.add(ca)
+        edges.add(cb)
+        spans.append((s, sa, sb, ss))
+
+    sorted_edges = sorted(edges)
+    sources_by_id: dict[int, Source] = {}
+    face_samples: dict[int, list[_FaceSample]] = {}
+    src_aspects: dict[int, float] = {}
+    checked_sids: set[int] = set()
+    for s, _, _, _ in spans:
+        sid = int(s["source_id"])
+        if sid not in checked_sids:
+            checked_sids.add(sid)
+            src = db.get(Source, sid)
+            if src is not None:
+                sources_by_id[sid] = src
+                face_samples[sid] = _face_samples_for_source(db, src)
+                src_aspects[sid] = _source_aspect(src)
+
+    segments: list[VisionSegmentOut] = []
+    for a, b in itertools.pairwise(sorted_edges):
+        if b - a <= 1e-3:
+            continue
+        mid = 0.5 * (a + b)
+        active = next(((s, sa, ss) for s, sa, sb, ss in spans if sa <= mid <= sb), None)
+        if active is None:
+            continue
+        s, sa, ss = active
+        sid = int(s["source_id"])
+        if sid not in sources_by_id:
+            continue
+        s_aspect = src_aspects[sid]
+        raw_spd = s.get("speed")
+        spd = float(raw_spd) if isinstance(raw_spd, (int, float)) and raw_spd > 0.0 else 1.0
+        # Subdivide long shots so pan-and-scan tracks moving faces
+        cur = a
+        while cur < b - 1e-3:
+            nxt = min(b, cur + max(1.0, step_s))
+            st0 = ss + (cur - sa) * spd
+            st1 = ss + (nxt - sa) * spd
+            f_tracks, _, _, _ = _face_tracks_in(face_samples.get(sid, ()), st0, st1)
+            f_boxes = [(box, wt) for box, wt, _ in f_tracks]
+            crop = compute_crop(
+                src_aspect=s_aspect,
+                tile_aspect=target_aspect,
+                area_share=1.0,
+                focus_box=None,
+                face_zoom=0.0,
+                face_boxes=f_boxes,
+            )
+            segments.append(
+                VisionSegmentOut(
+                    start=round(cur, 4),
+                    end=round(nxt, 4),
+                    layout="single",
+                    tiles=[
+                        VisionTileOut(
+                            shot_id=str(s["id"]),
+                            source_id=sid,
+                            lane=timeline_doc.shot_lane(s),
+                            src_start=round(st0, 4),
+                            src_end=round(st1, 4),
+                            rect=RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                            crop=crop,
+                            src_aspect=round(s_aspect, 4),
+                            speed=round(spd, 6),
+                            area_share=1.0,
+                            boost_db=0.0,
+                            score=1.0,
+                        )
+                    ],
+                )
+            )
+            cur = nxt
+
+    return VisionMixPlanOut(
+        filter_id=PAN_SCAN_FILTER_ID,
+        bpm=0.0,
+        beats=[],
+        output_aspect=round(target_aspect, 4),
         segments=segments,
     )
 
@@ -1394,7 +1643,8 @@ def render_vision_mix(
     w = max(2, width - (width % 2))
     h = max(2, height - (height % 2))
 
-    def _encode_black(out_path: str, dur_s: float) -> None:
+    def _encode_black(out_path: str, frames: int) -> None:
+        dur_s = frames / fps + 0.5
         subprocess.run(  # noqa: S603 - fixed ffmpeg argv
             [
                 exe,
@@ -1418,8 +1668,8 @@ def render_vision_mix(
                 preset,
                 "-pix_fmt",
                 "yuv420p",
-                "-t",
-                f"{dur_s:.6f}",
+                "-frames:v",
+                str(frames),
                 out_path,
             ],
             check=True,
@@ -1427,19 +1677,24 @@ def render_vision_mix(
 
     with tempfile.TemporaryDirectory(prefix="reels-vm-") as tmp_dir:
         seg_files: list[str] = []
-        cursor = origin_s
+        emitted_frames = 0
         part_idx = 0
         for seg in segments:
-            if seg.start > cursor + 0.005:
+            gap_target = round((seg.start - origin_s) * fps)
+            gap_frames = gap_target - emitted_frames
+            if gap_frames > 0:
                 gap_out = os.path.join(tmp_dir, f"part-{part_idx:04d}.mp4")
-                _encode_black(gap_out, seg.start - cursor)
+                _encode_black(gap_out, gap_frames)
                 seg_files.append(gap_out)
                 part_idx += 1
-            seg_dur = max(0.04, seg.end - seg.start)
+                emitted_frames += gap_frames
+            seg_target = round((seg.end - origin_s) * fps)
+            seg_frames = max(1, seg_target - emitted_frames)
+            seg_dur = seg_frames / fps
             seg_out = os.path.join(tmp_dir, f"part-{part_idx:04d}.mp4")
             part_idx += 1
             cmd: list[str] = [exe, "-nostdin", "-hide_banner", "-v", "error", "-y"]
-            cmd += ["-f", "lavfi", "-t", f"{seg_dur:.6f}", "-i", f"color=c=black:s={w}x{h}:r={fps:.4f}"]
+            cmd += ["-f", "lavfi", "-t", f"{seg_dur + 0.5:.6f}", "-i", f"color=c=black:s={w}x{h}:r={fps:.4f}"]
 
             fc: list[str] = []
             prev = "[0:v]"
@@ -1448,21 +1703,24 @@ def render_vision_mix(
                 if src is None:
                     continue
                 clip_off = float(src.clip_start or 0.0)
-                cmd += ["-ss", f"{clip_off + tile.src_start:.6f}", "-t", f"{seg_dur:.6f}", "-i", src.path]
+                spd = tile.speed if tile.speed > 0.0 else 1.0
+                src_read_dur = seg_dur * spd + 0.5
+                cmd += ["-ss", f"{clip_off + tile.src_start:.6f}", "-t", f"{src_read_dur:.6f}", "-i", src.path]
                 tw = max(2, round(tile.rect.w * w) & ~1)
                 th = max(2, round(tile.rect.h * h) & ~1)
                 tx = max(0, min(w - tw, round(tile.rect.x * w)))
                 ty = max(0, min(h - th, round(tile.rect.y * h)))
                 c = tile.crop
                 crop_f = f"crop=iw*{c.w:.4f}:ih*{c.h:.4f}:iw*{c.x:.4f}:ih*{c.y:.4f}"
+                pts_f = f"setpts=(PTS-STARTPTS)/{spd:.6f}," if abs(spd - 1.0) >= 1e-5 else ""
                 fc.append(
-                    f"[{ti}:v]{crop_f},"
+                    f"[{ti}:v]{pts_f}{crop_f},"
                     f"scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=lanczos,"
                     f"pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:color=black,"
                     f"fps={fps:.4f},setsar=1,format=yuv420p[t{ti}]"
                 )
                 nxt = f"[v{ti}]"
-                fc.append(f"{prev}[t{ti}]overlay={tx}:{ty}:shortest=1{nxt}")
+                fc.append(f"{prev}[t{ti}]overlay={tx}:{ty}:eof_action=repeat{nxt}")
                 prev = nxt
 
             cmd += [
@@ -1479,18 +1737,22 @@ def render_vision_mix(
                 preset,
                 "-pix_fmt",
                 "yuv420p",
-                "-t",
-                f"{seg_dur:.6f}",
+                "-frames:v",
+                str(seg_frames),
                 seg_out,
             ]
             subprocess.run(cmd, check=True)  # noqa: S603 - fixed ffmpeg argv
             seg_files.append(seg_out)
-            cursor = max(cursor, seg.end)
+            emitted_frames += seg_frames
 
-        if total_s is not None and origin_s + total_s > cursor + 0.005:
-            tail_out = os.path.join(tmp_dir, f"part-{part_idx:04d}.mp4")
-            _encode_black(tail_out, (origin_s + total_s) - cursor)
-            seg_files.append(tail_out)
+        if total_s is not None:
+            tail_target = round(total_s * fps)
+            tail_frames = tail_target - emitted_frames
+            if tail_frames > 0:
+                tail_out = os.path.join(tmp_dir, f"part-{part_idx:04d}.mp4")
+                _encode_black(tail_out, tail_frames)
+                seg_files.append(tail_out)
+                emitted_frames += tail_frames
 
         if len(seg_files) == 1:
             os.replace(seg_files[0], dest)

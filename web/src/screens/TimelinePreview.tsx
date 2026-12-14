@@ -178,8 +178,8 @@ export function TimelinePreview({
         for (const tile of vmSeg.tiles) {
           vmBoost.set(tile.shot_id, tile.boost_db)
           const el = tileVideoRefs.current.get(tile.shot_id)
-          const localT = tile.src_start + (t - vmSeg.start)
-          syncElement(el, localT, isPlaying, undefined, 1)
+          const localT = tile.src_start + (t - vmSeg.start) * tile.speed
+          syncElement(el, localT, isPlaying, undefined, tile.speed)
         }
       } else {
         const vid = visibleVideoAt(doc, t, activeVideoLane)
@@ -317,7 +317,9 @@ export function TimelinePreview({
               )
             })}
             <span className="pointer-events-none absolute top-2 left-2 rounded-control bg-black/70 px-2 py-0.5 text-xs text-white">
-              Vision mixer · {Math.round(visionMix.bpm)} BPM · {visionSeg.tiles.length} {visionSeg.tiles.length === 1 ? 'cam' : 'cams'}
+              {visionMix.filter_id === 'aspect-pan-scan' && visionSeg.tiles[0]
+                ? `Video ${visionSeg.tiles[0].lane + 1}: ${nameOf(visionSeg.tiles[0].source_id)}`
+                : `Vision mixer · ${Math.round(visionMix.bpm)} BPM · ${visionSeg.tiles.length} ${visionSeg.tiles.length === 1 ? 'cam' : 'cams'}`}
             </span>
           </>
         ) : activeSrc ? (
@@ -394,7 +396,7 @@ export function TimelinePreview({
         )}
       </div>
 
-      {videoLanes.length > 1 && (
+      {videoLanes.length > 1 && !visionSeg && (
         <fieldset className="flex flex-wrap items-center gap-1.5 border-0 p-0">
           <legend className="sr-only">Show video</legend>
           <span className="type-caption mr-1 flex items-center gap-1 text-muted-foreground">

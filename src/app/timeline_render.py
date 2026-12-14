@@ -51,6 +51,7 @@ from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
 from app import colour, derived, looks, projects, renders, results, settings, timeline_doc, timelines, visionmixer
+from app import sources as sources_mod
 from app.models import Project, Source, TimelineRender, TimelineRevision
 
 KIND = "timeline-render"
@@ -210,7 +211,7 @@ def _plan_mix_audio(
         source = db.get(Source, int(s["source_id"]))
         if source is None:
             raise KeyError(f"source {s['source_id']} is gone")
-        clip_off = mediatime.rational(f"{source.clip_start:.6f}") if source.clip_start else Fraction(0)
+        clip_off, _ = sources_mod.clip_exact_bounds(source)
         tl_at = ca - origin
         s_speed = float(s.get("speed") or 1.0)
         has_audio = media.Probe.from_json(source.path, source.probe).audio is not None
@@ -456,13 +457,19 @@ def plan(
     # Focus halves first, on whole shots (a half is laid out against its cut); a camera then divides a shot, carrying them.
     paired, rest = _focus_pairs(items, _effects(doc, prof, origin, total))
     placed, rest = _cameras(paired, rest)
+    target_aspect = projects.parse_aspect(project.aspect_ratio)
     vm_plan: visionmixer.VisionMixPlanOut | None = None
     if "effects" not in prof.skip:
         vm_f = visionmixer.active_visionmixer_filter(doc)
         if vm_f is not None:
-            cand = visionmixer.plan_vision_mix(db, doc, vm_f, lo=origin, hi=origin + total)
+            cand = visionmixer.plan_vision_mix(db, doc, vm_f, lo=origin, hi=origin + total, target_aspect=target_aspect)
             if cand.segments:
                 vm_plan = cand
+                custom_audio = True
+        if vm_plan is None and target_aspect is not None:
+            ps = visionmixer.plan_pan_and_scan(db, doc, target_aspect, lo=origin, hi=origin + total)
+            if ps.segments:
+                vm_plan = ps
                 custom_audio = True
     mix_audio = _plan_mix_audio(db, doc, prof, origin, total) if custom_audio else ()
     return Plan(placed, rest, origin, total, custom_audio=custom_audio, mix_audio=mix_audio, vision_mix=vm_plan)
@@ -685,6 +692,8 @@ def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render
         ]
     if p.vision_mix is not None:
         data["vision_mix"] = p.vision_mix.model_dump(mode="json")
+    if project.aspect_ratio is not None:
+        data["aspect_ratio"] = project.aspect_ratio
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
@@ -996,7 +1005,7 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
             jobs.same_footage(s.path, s.fingerprint)
             sources[it.source_id] = s
         src = sources[it.source_id]
-        clip_off = mediatime.rational(f"{src.clip_start:.6f}") if src.clip_start else Fraction(0)
+        clip_off, _ = sources_mod.clip_exact_bounds(src)
         audio = tuple(render.AudioStem(path, gain_db=g, mute=m) for _, path, g, m in it.stems)
         for name, path, _, _ in it.stems:
             stem_labels[path] = f"stem:{src.id}:{name}"

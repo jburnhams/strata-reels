@@ -4,6 +4,7 @@ projects is analysed once and both see the same results. The "Library" is where 
 say a project, and where the migration put everything that existed before projects."""
 
 import datetime
+import math
 from typing import Any
 
 from pydantic import Field
@@ -12,10 +13,13 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from app import looks, sources
-from app.models import Project, ProjectSource, Reel, Source
+from app.models import Project, ProjectSource, Reel, Source, SourceGroup
 
 LIBRARY = "Library"
 NAME_CHARS = 200
+MIN_OUTPUT_HEIGHT = 144
+MAX_OUTPUT_HEIGHT = 4320
+GRAIN_METHODS = ("shaped", "gauss", "boolean")
 
 
 class ProjectOut(ApiModel):
@@ -29,6 +33,20 @@ class ProjectOut(ApiModel):
     look: str | None = Field(description="the id of the look applied to every render, None for none (`looks`)")
     look_strength: float = Field(description="how much of the look, 0 to 1")
     neutralise: bool = Field(description="whether renders get each shot's colour fix (`colour`)")
+    aspect_ratio: str | None = Field(
+        default=None,
+        description='target output aspect ratio as "W:H" (e.g. "16:9", "9:16"), or None to match source',
+    )
+    output_height: int | None = Field(
+        default=None,
+        description="target output resolution in vertical lines (e.g. 720, 1080, 2160), or None to match source",
+    )
+    grain_method: str | None = Field(
+        default=None,
+        description='film grain renderer applied to exports ("shaped", "gauss", "boolean"), or None for off',
+    )
+    grain_strength: float = Field(default=4.0, description="film grain strength (0 to 25, default 4)")
+    grain_size: float = Field(default=1.0, description="film grain size/radius (0.25 to 4, default 1)")
 
 
 class SourceLookOut(ApiModel):
@@ -44,6 +62,9 @@ class ProjectDetail(ProjectOut):
 
     members: list[sources.Described]
     source_looks: list[SourceLookOut] = Field(description="the sources that have a look of their own in this project")
+    source_groups: list[sources.SourceGroupOut] = Field(
+        description="logical groups of split sources represented in this project, in project order",
+    )
 
 
 def _utc(t: datetime.datetime) -> datetime.datetime:
@@ -93,6 +114,74 @@ def rename(db: Session, project: Project, name: str) -> Project:
     if other is not None:
         raise ValueError(f"there is already a project called {named}")
     project.name = named
+    db.flush()
+    return project
+
+
+def parse_aspect(value: str | None) -> float | None:
+    """Parse an aspect ratio string `"W:H"` into `W / H`, or `None` for match-source (`None`, `""`, `"source"`)."""
+    if value is None:
+        return None
+    text = value.strip()
+    if not text or text.lower() == "source":
+        return None
+    parts = text.split(":")
+    if len(parts) != 2:
+        raise ValueError(f"aspect_ratio must be 'W:H' (e.g. '16:9' or '9:16'), got {value!r}")
+    try:
+        w, h = float(parts[0].strip()), float(parts[1].strip())
+    except ValueError as exc:
+        raise ValueError(f"aspect_ratio must contain positive numbers, got {value!r}") from exc
+    if not (math.isfinite(w) and math.isfinite(h) and w > 0.0 and h > 0.0):
+        raise ValueError(f"aspect_ratio numbers must be positive and finite, got {value!r}")
+    ratio = w / h
+    if ratio < 0.2 or ratio > 5.0:
+        raise ValueError(f"aspect_ratio {value!r} is out of range (must be between 1:5 and 5:1)")
+    return ratio
+
+
+def normalize_aspect(value: str | None) -> str | None:
+    """Validate and canonicalise an aspect ratio string, returning `None` for match-source."""
+    if value is None or parse_aspect(value) is None:
+        return None
+    w_f, h_f = (float(p.strip()) for p in value.strip().split(":"))
+
+    def _fmt(n: float) -> str:
+        return str(int(n)) if n == int(n) else f"{n:g}"
+
+    return f"{_fmt(w_f)}:{_fmt(h_f)}"
+
+
+def set_aspect(db: Session, project: Project, aspect_ratio: str | None) -> Project:
+    """Set the project's target output aspect ratio (`None` for match source)."""
+    project.aspect_ratio = normalize_aspect(aspect_ratio)
+    db.flush()
+    return project
+
+
+def set_resolution(db: Session, project: Project, output_height: int | None) -> Project:
+    """Set the project's target vertical resolution in lines (`None` for match source)."""
+    if output_height is not None:
+        if isinstance(output_height, bool) or not (MIN_OUTPUT_HEIGHT <= output_height <= MAX_OUTPUT_HEIGHT):
+            raise ValueError(f"output_height must be between {MIN_OUTPUT_HEIGHT} and {MAX_OUTPUT_HEIGHT} lines")
+        if output_height % 2 != 0:
+            raise ValueError("output_height must be an even number of lines")
+    project.output_height = output_height
+    db.flush()
+    return project
+
+
+def set_grain(db: Session, project: Project, method: str | None, strength: float = 4.0, size: float = 1.0) -> Project:
+    """Set the project's film grain renderer (`None` for off), strength (0..25), and grain size (0.25..4.0)."""
+    if method is not None and method not in GRAIN_METHODS:
+        raise ValueError(f"grain_method must be one of {', '.join(GRAIN_METHODS)}, got {method!r}")
+    if not (math.isfinite(strength) and 0.0 <= strength <= 25.0):
+        raise ValueError("grain_strength must be between 0 and 25")
+    if not (math.isfinite(size) and 0.25 <= size <= 4.0):
+        raise ValueError("grain_size must be between 0.25 and 4")
+    project.grain_method = method
+    project.grain_strength = float(strength)
+    project.grain_size = float(size)
     db.flush()
     return project
 
@@ -217,6 +306,11 @@ def out(db: Session, project: Project) -> ProjectOut:
         look=project.look,
         look_strength=project.look_strength,
         neutralise=project.neutralise,
+        aspect_ratio=project.aspect_ratio,
+        output_height=project.output_height,
+        grain_method=project.grain_method,
+        grain_strength=project.grain_strength,
+        grain_size=project.grain_size,
     )
 
 
@@ -226,4 +320,22 @@ def detail(db: Session, project: Project) -> ProjectDetail:
         SourceLookOut(source_id=i, look=lk, look_strength=st)
         for i, (lk, st) in sorted(source_looks(db, project).items())
     ]
-    return ProjectDetail(**base, members=[sources.Described.of(s) for s in members(db, project)], source_looks=own)
+    rows = members(db, project)
+    by_group: dict[int, list[int]] = {}
+    for s in rows:
+        if s.group_id is not None:
+            by_group.setdefault(s.group_id, []).append(s.id)
+    by_group = {gid: sids for gid, sids in by_group.items() if len(sids) >= 2}
+    groups: list[sources.SourceGroupOut] = []
+    if by_group:
+        group_rows = {g.id: g for g in db.scalars(select(SourceGroup).where(SourceGroup.id.in_(list(by_group.keys()))))}
+        for gid, sids in by_group.items():
+            g = group_rows.get(gid)
+            if g is not None:
+                groups.append(sources.SourceGroupOut(id=g.id, name=g.name, source_ids=sids))
+    return ProjectDetail(
+        **base,
+        members=[sources.Described.of(s) for s in rows],
+        source_looks=own,
+        source_groups=groups,
+    )

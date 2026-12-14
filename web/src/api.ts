@@ -13,6 +13,12 @@ import { createTypedApi } from 'strata-react'
 import type { paths, Schema } from './api.generated'
 
 export type Source = Schema<'Described'>
+export type SourceGroup = Schema<'SourceGroupOut'>
+export type SourceGroupDetail = Schema<'SourceGroupDetail'>
+export type DeleteSegment = Schema<'DeleteSegmentOut'>
+export type ExportItem = Schema<'ExportOut'>
+export type SourceExports = Schema<'SourceExportsOut'>
+export type ExportKind = ExportItem['kind']
 export type Rating = Schema<'RatingOut'>
 export type SplitSource = Schema<'SplitSourceOut'>
 export type Video = Schema<'Video'>
@@ -104,11 +110,13 @@ export const isProjectPeople = (key: readonly unknown[]): boolean => key[0] === 
 export const keys = {
   system: ['system'],
   sources: ['sources'],
+  sourceGroup: (id: number) => ['source-groups', id] as const,
   projects: ['projects'],
   project: (id: number) => ['projects', id] as const,
   projectPeople: (id: number) => ['projects', id, 'people'] as const,
   projectSongs: (id: number) => ['projects', id, 'songs'] as const,
   scenes: (id: number) => ['sources', id, 'scenes'] as const,
+  sourceExports: (id: number, projectId?: number) => ['sources', id, 'exports', projectId ?? null] as const,
   ratings: (id: number) => ['sources', id, 'ratings'] as const,
   transcript: (id: number) => ['sources', id, 'transcript'] as const,
   peaks: (id: number) => ['sources', id, 'peaks'] as const,

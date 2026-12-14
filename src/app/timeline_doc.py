@@ -186,9 +186,10 @@ def add(
     lane: int = 0,
     domain: ShotDomain = "video",
 ) -> tuple[dict[str, Any], list[str]]:
-    """Put stretches of a source on the timeline, one after another from `at` (the end of that lane by default), as
-    shots. A chapter, scene or manual `how` makes them one group named `name`; `shot` and `source` add them ungrouped.
-    Returns the new document and the ids of the shots made. ValueError for no ranges or an unknown `how`."""
+    """Put stretches of a source on the timeline, one after another from `at` (the end of the whole timeline for video,
+    or the end of that lane for audio, by default), as shots. A chapter, scene or manual `how` makes them one group
+    named `name`; `shot` and `source` add them ungrouped. Returns the new document and the ids of the shots made.
+    ValueError for no ranges or an unknown `how`."""
     if how not in HOWS:
         raise ValueError(f"how a shot is added is one of {', '.join(HOWS)}, not {how}")
     if not ranges:

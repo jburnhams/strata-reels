@@ -18,6 +18,9 @@ export const initialSources: Source[] = [
     added: '2026-11-09T09:12:00Z',
     clip_start: null,
     clip_end: null,
+    clip_start_frame: null,
+    clip_end_frame: null,
+    group_id: null,
   },
   {
     id: 4,
@@ -30,6 +33,9 @@ export const initialSources: Source[] = [
     added: '2026-11-08T17:40:00Z',
     clip_start: null,
     clip_end: null,
+    clip_start_frame: null,
+    clip_end_frame: null,
+    group_id: null,
   },
   {
     id: 3,
@@ -42,6 +48,9 @@ export const initialSources: Source[] = [
     added: '2026-11-07T11:05:00Z',
     clip_start: null,
     clip_end: null,
+    clip_start_frame: null,
+    clip_end_frame: null,
+    group_id: null,
   },
   {
     id: 2,
@@ -54,6 +63,9 @@ export const initialSources: Source[] = [
     added: '2026-11-06T20:31:00Z',
     clip_start: null,
     clip_end: null,
+    clip_start_frame: null,
+    clip_end_frame: null,
+    group_id: null,
   },
   {
     id: 1,
@@ -66,6 +78,9 @@ export const initialSources: Source[] = [
     added: '2026-11-06T19:02:00Z',
     clip_start: null,
     clip_end: null,
+    clip_start_frame: null,
+    clip_end_frame: null,
+    group_id: null,
   },
 ]
 
@@ -83,6 +98,9 @@ export function readSource(id: number, path: string): Source {
     added: '2026-11-09T09:30:00Z',
     clip_start: null,
     clip_end: null,
+    clip_start_frame: null,
+    clip_end_frame: null,
+    group_id: null,
   }
 }
 

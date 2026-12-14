@@ -337,6 +337,8 @@ def _speaker_stems(ctx: Context) -> dict[str, Any]:
         turns = stems.current_turns(s, source)
         if not turns:
             return {"result": None, "skipped": "no speaker turns"}
+        _same_footage(source.path, source.fingerprint)
+        audio_res = stems.ensure_speech_stems(s, source, audio_res, turns, job_id=ctx.app.job_id)
         r, new = stems.build_speaker_stems(
             s, source, stems_result=audio_res, turns=turns, separate_overlaps=True, job_id=ctx.app.job_id
         )
@@ -404,7 +406,13 @@ TAPE = Pipeline(
         step("transcript", _transcript, needs=("clip",), version=_version(speech.PARAMETERS, speech.AUDIO_PARAMETERS), label="Write down what is said"),
         step("speakers", _speakers, needs=("clip",), version=_version(speakers.PARAMETERS), label="Tell the voices apart"),
         step("audio_stems", _audio_stems, needs=("clip",), version=_version(stems.PARAMETERS), label="Split the sound into stems"),
-        step("speaker_stems", _speaker_stems, needs=("audio_stems", "speakers"), version=_version(stems.SPEAKER_STEMS_KIND, stems.SAMPLE_RATE), label="Split each voice into a track"),
+        step(
+            "speaker_stems",
+            _speaker_stems,
+            needs=("audio_stems", "speakers"),
+            version=_version(stems.SPEAKER_STEMS_KIND, stems.SAMPLE_RATE, stems.FALLBACK_SPEECH_MODEL),
+            label="Split each voice into a track",
+        ),
         step("describe", _video_only(_describe), needs=("scenes", "transcript", "cast"), version=_version(describe.PRESET, describe.FRAMES, speech.SAID_CHARS), label="Describe the scenes"),
         step("chapters", _video_only(_chapters), needs=("scenes", "describe"), keys=("chapter_marks",), version=_version(chapters.VERSION, chapters.PARAMETERS), label="Group the scenes into chapters"),
         step("name_chapters", _video_only(_name_chapters), needs=("chapters",), version=_version(chapters.NAME_PRESET, chapters.NAME_VERSION, chapters.NAMED_SCENES, chapters.SAID_CHARS), label="Name the chapters"),
@@ -514,6 +522,13 @@ def render_timeline(job: Job) -> dict[str, Any]:
     from app import timeline_render
 
     return timeline_render.run(job)
+
+
+def run_export(job: Job) -> dict[str, Any]:
+    """The `export` job (`exports.run`): imported here when it runs, like the reel's."""
+    from app import exports
+
+    return exports.run(job)
 
 
 COMPARE = "speakers"  # the job that asks the other candidate models who speaks when, for the speakers screen
@@ -627,6 +642,8 @@ def extract_speaker_stems(job: Job) -> dict[str, Any]:
         turns = stems.current_turns(s, source)
         if not turns:
             raise ValueError(f"{source.name} has no speaker turns yet: diarize or mark speakers first")
+        _same_footage(source.path, source.fingerprint)
+        audio_res = stems.ensure_speech_stems(s, source, audio_res, turns, job_id=job.id)
         separate_overlaps = bool(job.options.get("separate_overlaps", True))
         r, new = stems.build_speaker_stems(
             s,
@@ -662,6 +679,7 @@ HANDLERS: dict[str, Handler] = {
     TAPE.kind: advance_tape,
     "render": render_reel,
     "timeline-render": render_timeline,
+    "export": run_export,
     COMPARE: compare_speakers,
     AUDIO_STEMS: separate_audio_stems,
     SPEAKER_STEMS: extract_speaker_stems,

@@ -213,6 +213,16 @@ def test_proxy_falls_back_to_browser_playable_mp4_until_proxy_is_ready(client: T
         sid2 = src2.id
     raw2.unlink()
     assert client.get(f"/api/sources/{sid2}/proxy").status_code == 404
+    # A clipped (split/trimmed) MP4 must not fall back to the unclipped master file.
+    raw3 = tmp_path / "split.mp4"
+    raw3.write_bytes(b"split-master-bytes")
+    with Session(engine, expire_on_commit=False) as s:
+        src3, _ = sources.add(s, str(raw3), probe=answer(mp4_probe))
+        src3.clip_start = 1.0
+        src3.duration = 6.0
+        s.commit()
+        sid3 = src3.id
+    assert client.get(f"/api/sources/{sid3}/proxy").status_code == 404
 
 
 def test_the_shared_jobs_routes_list_the_queue(client: TestClient, engine, tmp_path):

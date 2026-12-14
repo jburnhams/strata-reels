@@ -3,6 +3,23 @@
 // regenerate with `strata-api-types <schema> -o <this file>`; CI runs it with --check.
 
 export interface paths {
+    "/api/exports/{export_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Export File */
+        get: operations["get_export_file_api_exports__export_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/filter-kinds": {
         parameters: {
             query?: never;
@@ -260,6 +277,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/aspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Project Aspect */
+        put: operations["put_project_aspect_api_projects__project_id__aspect_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/colour-studio": {
         parameters: {
             query?: never;
@@ -379,6 +413,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/grain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Project Grain */
+        put: operations["put_project_grain_api_projects__project_id__grain_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/look": {
         parameters: {
             query?: never;
@@ -457,6 +508,23 @@ export interface paths {
         /** Get Project People */
         get: operations["get_project_people_api_projects__project_id__people_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Project Resolution */
+        put: operations["put_project_resolution_api_projects__project_id__resolution_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -771,7 +839,7 @@ export interface paths {
         };
         /**
          * Get Timeline Visionmixer
-         * @description Compute the active visionmixer filter's beat-synced multi-camera layout and per-tile audio boost plan.
+         * @description Compute the active visionmixer filter's layout plan, or full-screen pan-and-scan when project aspect_ratio is set.
          */
         get: operations["get_timeline_visionmixer_api_projects__project_id__timeline_visionmixer_get"];
         put?: never;
@@ -1046,6 +1114,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/source-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Source Group */
+        post: operations["post_source_group_api_source_groups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/source-groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Source Group */
+        get: operations["get_source_group_api_source_groups__group_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Source Group */
+        delete: operations["delete_source_group_api_source_groups__group_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Source Group */
+        patch: operations["patch_source_group_api_source_groups__group_id__patch"];
+        trace?: never;
+    };
+    "/api/source-groups/{group_id}/members/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Source Group Member */
+        delete: operations["delete_source_group_member_api_source_groups__group_id__members__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources": {
         parameters: {
             query?: never;
@@ -1171,6 +1292,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{source_id}/chapters/{chapter}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Chapter Segment */
+        delete: operations["delete_chapter_segment_api_sources__source_id__chapters__chapter__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/chapters/{chapter}/clip": {
         parameters: {
             query?: never;
@@ -1216,6 +1354,24 @@ export interface paths {
         /** Put Colour */
         put: operations["put_colour_api_sources__source_id__colour__start_frame__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Source Exports */
+        get: operations["get_source_exports_api_sources__source_id__exports_get"];
+        put?: never;
+        /** Post Source Export */
+        post: operations["post_source_export_api_sources__source_id__exports_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1357,6 +1513,23 @@ export interface paths {
         patch: operations["patch_source_rating_api_sources__source_id__ratings__rating_id__patch"];
         trace?: never;
     };
+    "/api/sources/{source_id}/reset-clip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Reset Source Clip */
+        post: operations["post_reset_source_clip_api_sources__source_id__reset_clip_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/scenes": {
         parameters: {
             query?: never;
@@ -1369,6 +1542,23 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/scenes/{scene}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Scene Segment */
+        delete: operations["delete_scene_segment_api_sources__source_id__scenes__scene__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1454,6 +1644,23 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/shots/{shot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Shot Segment */
+        delete: operations["delete_shot_segment_api_sources__source_id__shots__shot__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2422,6 +2629,20 @@ export interface components {
             start: number;
         };
         /**
+         * DeleteSegmentOut
+         * @description Result of deleting a chapter, scene, or shot from a source video.
+         */
+        DeleteSegmentOut: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "trim_start" | "trim_end" | "split";
+            group: components["schemas"]["SourceGroupOut"] | null;
+            second: components["schemas"]["Described"] | null;
+            source: components["schemas"]["Described"];
+        };
+        /**
          * Described
          * @description A source as the API and the CLI show it.
          */
@@ -2433,10 +2654,16 @@ export interface components {
             added: string;
             /** Clip End */
             clip_end: number | null;
+            /** Clip End Frame */
+            clip_end_frame: number | null;
             /** Clip Start */
             clip_start: number | null;
+            /** Clip Start Frame */
+            clip_start_frame: number | null;
             /** Duration */
             duration: number | null;
+            /** Group Id */
+            group_id: number | null;
             /** Id */
             id: number;
             /** Kind */
@@ -2502,6 +2729,92 @@ export interface components {
              * @default human
              */
             source: string;
+        };
+        /**
+         * ExportOut
+         * @description Status and download handle for one full-pipeline export.
+         */
+        ExportOut: {
+            /** Bytes */
+            bytes: number | null;
+            /**
+             * Cached
+             * @description True when served directly from an already-completed cache entry
+             * @default false
+             */
+            cached: boolean;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Duration Seconds */
+            duration_seconds: number | null;
+            /**
+             * Error
+             * @description why the job failed, if failed
+             */
+            error: string | null;
+            /** Filename */
+            filename: string;
+            /** Finished */
+            finished: string | null;
+            /** Height */
+            height: number | null;
+            /** Id */
+            id: number;
+            /** Item Index */
+            item_index: number | null;
+            /** Job Id */
+            job_id: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "source" | "chapter" | "scene" | "shot";
+            /**
+             * Progress
+             * @description 0..1 job progress while running
+             */
+            progress: number | null;
+            /**
+             * Progress Text
+             * @description current stage label while running
+             */
+            progress_text: string | null;
+            /** Project Id */
+            project_id: number;
+            /** Source Id */
+            source_id: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "done" | "failed" | "cancelled";
+            /**
+             * Target
+             * @description key matching the UI slot: "source", "chapter:0", "scene:0", "shot:0"
+             */
+            target: string;
+            /**
+             * Url
+             * @description download URL once done
+             */
+            url: string | null;
+            /** Width */
+            width: number | null;
+        };
+        /** ExportRequestIn */
+        ExportRequestIn: {
+            /** Item Index */
+            item_index?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "source" | "chapter" | "scene" | "shot";
+            /** Project Id */
+            project_id?: number | null;
         };
         /** FilterKindOut */
         FilterKindOut: {
@@ -2665,6 +2978,17 @@ export interface components {
             suggested: components["schemas"]["Suggestion"] | null;
             /** Tracks */
             tracks: string[];
+        };
+        /** GroupMemberRemovedOut */
+        GroupMemberRemovedOut: {
+            group?: components["schemas"]["SourceGroupDetail"] | null;
+        };
+        /** GroupSourcesIn */
+        GroupSourcesIn: {
+            /** Name */
+            name?: string | null;
+            /** Source Ids */
+            source_ids: number[];
         };
         /** Guess */
         Guess: {
@@ -3314,16 +3638,43 @@ export interface components {
             /** Total */
             total: number | null;
         };
+        /** ProjectAspectIn */
+        ProjectAspectIn: {
+            /** Aspect Ratio */
+            aspect_ratio?: string | null;
+        };
         /**
          * ProjectDetail
          * @description A project with its sources, in the order it plays them.
          */
         ProjectDetail: {
             /**
+             * Aspect Ratio
+             * @description target output aspect ratio as "W:H" (e.g. "16:9", "9:16"), or None to match source
+             */
+            aspect_ratio: string | null;
+            /**
              * Created
              * Format: date-time
              */
             created: string;
+            /**
+             * Grain Method
+             * @description film grain renderer applied to exports ("shaped", "gauss", "boolean"), or None for off
+             */
+            grain_method: string | null;
+            /**
+             * Grain Size
+             * @description film grain size/radius (0.25 to 4, default 1)
+             * @default 1
+             */
+            grain_size: number;
+            /**
+             * Grain Strength
+             * @description film grain strength (0 to 25, default 4)
+             * @default 4
+             */
+            grain_strength: number;
             /** Id */
             id: number;
             /**
@@ -3345,8 +3696,18 @@ export interface components {
              * @description whether renders get each shot's colour fix (`colour`)
              */
             neutralise: boolean;
+            /**
+             * Output Height
+             * @description target output resolution in vertical lines (e.g. 720, 1080, 2160), or None to match source
+             */
+            output_height: number | null;
             /** Reels */
             reels: number;
+            /**
+             * Source Groups
+             * @description logical groups of split sources represented in this project, in project order
+             */
+            source_groups: components["schemas"]["SourceGroupOut"][];
             /**
              * Source Looks
              * @description the sources that have a look of their own in this project
@@ -3354,6 +3715,21 @@ export interface components {
             source_looks: components["schemas"]["SourceLookOut"][];
             /** Sources */
             sources: number;
+        };
+        /** ProjectGrainIn */
+        ProjectGrainIn: {
+            /** Grain Method */
+            grain_method?: string | null;
+            /**
+             * Grain Size
+             * @default 1
+             */
+            grain_size: number;
+            /**
+             * Grain Strength
+             * @default 4
+             */
+            grain_strength: number;
         };
         /** ProjectIn */
         ProjectIn: {
@@ -3366,10 +3742,32 @@ export interface components {
          */
         ProjectOut: {
             /**
+             * Aspect Ratio
+             * @description target output aspect ratio as "W:H" (e.g. "16:9", "9:16"), or None to match source
+             */
+            aspect_ratio: string | null;
+            /**
              * Created
              * Format: date-time
              */
             created: string;
+            /**
+             * Grain Method
+             * @description film grain renderer applied to exports ("shaped", "gauss", "boolean"), or None for off
+             */
+            grain_method: string | null;
+            /**
+             * Grain Size
+             * @description film grain size/radius (0.25 to 4, default 1)
+             * @default 1
+             */
+            grain_size: number;
+            /**
+             * Grain Strength
+             * @description film grain strength (0 to 25, default 4)
+             * @default 4
+             */
+            grain_strength: number;
             /** Id */
             id: number;
             /**
@@ -3389,6 +3787,11 @@ export interface components {
              * @description whether renders get each shot's colour fix (`colour`)
              */
             neutralise: boolean;
+            /**
+             * Output Height
+             * @description target output resolution in vertical lines (e.g. 720, 1080, 2160), or None to match source
+             */
+            output_height: number | null;
             /** Reels */
             reels: number;
             /** Sources */
@@ -3434,6 +3837,11 @@ export interface components {
             tapes: components["schemas"]["PersonOnTape"][];
             /** Tracks */
             tracks: number;
+        };
+        /** ProjectResolutionIn */
+        ProjectResolutionIn: {
+            /** Output Height */
+            output_height?: number | null;
         };
         /**
          * ProjectSongOut
@@ -3663,6 +4071,11 @@ export interface components {
         RegenerateSlotIn: {
             /** Pose */
             pose: string;
+        };
+        /** RenameGroupIn */
+        RenameGroupIn: {
+            /** Name */
+            name: string;
         };
         /**
          * RenderOut
@@ -3981,6 +4394,49 @@ export interface components {
             songs: components["schemas"]["SongOut"][];
         };
         /**
+         * SourceExportsOut
+         * @description All cached or in-progress exports for a source video under a project's current settings.
+         */
+        SourceExportsOut: {
+            /** Grain Method */
+            grain_method: string | null;
+            /**
+             * Items
+             * @description map from target key ("source", "chapter:0", "scene:0", "shot:0") to current ExportOut
+             */
+            items: {
+                [key: string]: components["schemas"]["ExportOut"];
+            };
+            /** Output Height */
+            output_height: number | null;
+            /** Project Id */
+            project_id: number;
+        };
+        /**
+         * SourceGroupDetail
+         * @description A source group with its member source records in clip order.
+         */
+        SourceGroupDetail: {
+            /** Id */
+            id: number;
+            /** Members */
+            members: components["schemas"]["Described"][];
+            /** Name */
+            name: string;
+        };
+        /**
+         * SourceGroupOut
+         * @description A logical group of split sources as shown on a project or after a middle-segment delete.
+         */
+        SourceGroupOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Source Ids */
+            source_ids: number[];
+        };
+        /**
          * SourceIn
          * @description Footage to add, to a project (the Library when none is named).
          */
@@ -4089,7 +4545,9 @@ export interface components {
         /** SplitSourceIn */
         SplitSourceIn: {
             /** At */
-            at: number;
+            at?: number | null;
+            /** At Frame */
+            at_frame?: number | null;
             /** Name */
             name?: string | null;
         };
@@ -4718,6 +5176,11 @@ export interface components {
             /** Source Id */
             source_id: number;
             /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+            /**
              * Src Aspect
              * @default 1.7777777777777777
              */
@@ -4802,6 +5265,35 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_export_file_api_exports__export_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_filter_kinds_api_filter_kinds_get: {
         parameters: {
             query?: never;
@@ -5297,6 +5789,41 @@ export interface operations {
             };
         };
     };
+    put_project_aspect_api_projects__project_id__aspect_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectAspectIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_colour_studio_api_projects__project_id__colour_studio_get: {
         parameters: {
             query?: {
@@ -5543,6 +6070,41 @@ export interface operations {
             };
         };
     };
+    put_project_grain_api_projects__project_id__grain_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectGrainIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     put_project_look_api_projects__project_id__look_put: {
         parameters: {
             query?: never;
@@ -5692,6 +6254,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectPeople"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_project_resolution_api_projects__project_id__resolution_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectResolutionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
                 };
             };
             /** @description Validation Error */
@@ -6845,6 +7442,166 @@ export interface operations {
             };
         };
     };
+    post_source_group_api_source_groups_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupSourcesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceGroupDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_group_api_source_groups__group_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceGroupDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_source_group_api_source_groups__group_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_source_group_api_source_groups__group_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameGroupIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceGroupDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_source_group_member_api_source_groups__group_id__members__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: number;
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupMemberRemovedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_sources_api_sources_get: {
         parameters: {
             query?: never;
@@ -7156,6 +7913,38 @@ export interface operations {
             };
         };
     };
+    delete_chapter_segment_api_sources__source_id__chapters__chapter__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                chapter: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteSegmentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_chapter_clip_api_sources__source_id__chapters__chapter__clip_get: {
         parameters: {
             query?: never;
@@ -7240,6 +8029,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShotColour"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_exports_api_sources__source_id__exports_get: {
+        parameters: {
+            query?: {
+                project_id?: number | null;
+            };
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceExportsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_source_export_api_sources__source_id__exports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportOut"];
                 };
             };
             /** @description Validation Error */
@@ -7613,6 +8470,37 @@ export interface operations {
             };
         };
     };
+    post_reset_source_clip_api_sources__source_id__reset_clip_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Described"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_scenes_api_sources__source_id__scenes_get: {
         parameters: {
             query?: never;
@@ -7631,6 +8519,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Scenes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_scene_segment_api_sources__source_id__scenes__scene__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                scene: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteSegmentOut"];
                 };
             };
             /** @description Validation Error */
@@ -7806,6 +8726,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_shot_segment_api_sources__source_id__shots__shot__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                shot: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteSegmentOut"];
+                };
             };
             /** @description Validation Error */
             422: {

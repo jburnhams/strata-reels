@@ -19,7 +19,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useMemo, useState } from 'react'
 import {
+  AlertDialog,
   AsyncButton,
+  BulkBar,
+  Button,
   type Column,
   DataTable,
   EmptyState,
@@ -31,10 +34,11 @@ import {
   summariseWorkflow,
   TextLink,
   useAsyncAction,
+  useExpanded,
   useLoad,
   WorkflowSummary,
 } from 'strata-react'
-import { allRuns, api, FINISHED, keys, type ProjectDetail, type Source, type Video, type WorkflowRun } from '../api'
+import { allRuns, api, FINISHED, keys, type ProjectDetail, type Source, type SourceGroup, type Video, type WorkflowRun } from '../api'
 import { UploadFootage } from './UploadFootage'
 
 /** Frames a second from ffprobe's "25/1" or "30000/1001", or null when it gave none (or 0/0). */
@@ -90,40 +94,217 @@ export function followRuns(runs: Map<number, WorkflowRun> | undefined): number |
 /** The order the analysis column sorts in: what needs the person first. */
 const NEEDS = ['waiting', 'failed', 'running', 'stale', 'partial', 'ready', 'done']
 
-function columnsFor(runs: Map<number, WorkflowRun> | null, projectId: number): Column<Source>[] {
-  const runOf = (s: Source) => runs?.get(s.id) ?? null
+/** A row in the Sources table: either a single source, or a logical group of split video parts collapsed into one row. */
+export type SourceRow =
+  | { kind: 'single'; key: string; source: Source }
+  | { kind: 'group'; key: string; group: SourceGroup; members: Source[] }
+
+/** Collapse project members that share a `SourceGroup` (with 2+ parts in this project) into one row at the first part's position. */
+export function buildSourceRows(members: Source[], groups: SourceGroup[]): SourceRow[] {
+  const byId = new Map(members.map(m => [m.id, m]))
+  const groupById = new Map(groups.map(g => [g.id, g]))
+  const emitted = new Set<number>()
+  const rows: SourceRow[] = []
+  for (const m of members) {
+    const g = m.group_id != null ? groupById.get(m.group_id) : undefined
+    const parts = g ? g.source_ids.flatMap(id => byId.get(id) ?? []) : []
+    if (g && parts.length >= 2) {
+      if (emitted.has(g.id)) continue
+      emitted.add(g.id)
+      rows.push({ kind: 'group', key: `group:${g.id}`, group: g, members: parts })
+    } else {
+      rows.push({ kind: 'single', key: `source:${m.id}`, source: m })
+    }
+  }
+  return rows
+}
+
+function rowName(row: SourceRow): string {
+  return row.kind === 'group' ? row.group.name : row.source.name
+}
+
+export function rowDuration(row: SourceRow): number | null {
+  if (row.kind === 'single') return row.source.duration
+  let total = 0
+  for (const m of row.members) {
+    if (m.duration === null) return null
+    total += m.duration
+  }
+  return total
+}
+
+export function rowSize(row: SourceRow): number {
+  if (row.kind === 'single') return row.source.size
+  // Deduplicate by file path so split parts of one file count its size once, while distinct grouped files sum.
+  const seen = new Set<string>()
+  let total = 0
+  for (const m of row.members) {
+    if (seen.has(m.path)) continue
+    seen.add(m.path)
+    total += m.size
+  }
+  return total
+}
+
+export function rowWorstRun(row: SourceRow, runs: Map<number, WorkflowRun> | null): WorkflowRun | null {
+  if (row.kind === 'single') return runs?.get(row.source.id) ?? null
+  let worst: WorkflowRun | null = null
+  let worstRank = Number.POSITIVE_INFINITY
+  for (const m of row.members) {
+    const r = runs?.get(m.id)
+    if (!r) continue
+    const rank = NEEDS.indexOf(summariseWorkflow(r.stages, { running: isWorkflowRunning(r, FINISHED) }).state)
+    if (rank < worstRank) {
+      worstRank = rank
+      worst = r
+    }
+  }
+  return worst
+}
+
+function columnsFor(runs: Map<number, WorkflowRun> | null, projectId: number): Column<SourceRow>[] {
   return [
     {
       key: 'name',
       header: 'Name',
-      value: s => s.name,
-      // the tape's scenes: its own page
-      cell: s => (
-        <span title={s.path}>
-          <TextLink to={`/projects/${projectId}/sources/${s.id}`}>{s.name}</TextLink>
-        </span>
-      ),
+      value: rowName,
+      cell: row =>
+        row.kind === 'group' ? (
+          <span>
+            <TextLink to={`/projects/${projectId}/sources/${row.members[0].id}`}>{row.group.name}</TextLink>{' '}
+            <span className="type-body-sm text-muted-foreground">({format.count(row.members.length, 'part')})</span>
+          </span>
+        ) : (
+          <span title={row.source.path}>
+            <TextLink to={`/projects/${projectId}/sources/${row.source.id}`}>{row.source.name}</TextLink>
+          </span>
+        ),
       truncate: true,
     },
-    { key: 'length', header: 'Length', numeric: true, value: s => s.duration, cell: s => format.runningTime(s.duration) },
-    { key: 'kind', header: 'Type', value: s => KIND_WORDS[s.kind] },
-    { key: 'picture', header: 'Picture', value: s => describePicture(s.video, s.kind), missing: 'None' },
-    { key: 'size', header: 'Size', numeric: true, value: s => s.size, cell: s => format.bytes(s.size) },
+    { key: 'length', header: 'Length', numeric: true, value: rowDuration, cell: row => format.runningTime(rowDuration(row)) },
+    {
+      key: 'kind',
+      header: 'Type',
+      value: row => (row.kind === 'group' ? KIND_WORDS.video : KIND_WORDS[row.source.kind]),
+    },
+    {
+      key: 'picture',
+      header: 'Picture',
+      value: row => {
+        const s = row.kind === 'group' ? row.members[0] : row.source
+        return describePicture(s.video, s.kind)
+      },
+      missing: 'None',
+    },
+    {
+      key: 'size',
+      header: 'Size',
+      numeric: true,
+      value: rowSize,
+      cell: row => format.bytes(rowSize(row)),
+    },
     {
       key: 'analysis',
       header: 'Analysis',
-      value: s => {
-        const run = runOf(s)
+      value: row => {
+        const run = rowWorstRun(row, runs)
         return run ? NEEDS.indexOf(summariseWorkflow(run.stages, { running: isWorkflowRunning(run, FINISHED) }).state) : null
       },
       // Called only for a row whose `value` is not null (DataTable shows the dash for the rest), so the run is there.
-      cell: s => {
-        const run = runOf(s) as WorkflowRun
+      cell: row => {
+        const run = rowWorstRun(row, runs) as WorkflowRun
         return <WorkflowSummary stages={run.stages} running={isWorkflowRunning(run, FINISHED)} words={{ running: 'Analysing' }} />
       },
     },
-    { key: 'added', header: 'Added', value: s => new Date(s.added), cell: s => format.date(s.added), className: 'whitespace-nowrap' },
+    {
+      key: 'added',
+      header: 'Added',
+      value: row => new Date(row.kind === 'group' ? row.members[0].added : row.source.added),
+      cell: row => format.date(row.kind === 'group' ? row.members[0].added : row.source.added),
+      className: 'whitespace-nowrap',
+    },
   ]
+}
+
+function RemovePartButton({ groupId, sourceId, onRemoved }: { groupId: number; sourceId: number; onRemoved: () => Promise<void> }) {
+  const removePart = useAsyncAction(async () => {
+    await api.delete('/api/source-groups/{group_id}/members/{source_id}', {
+      path: { group_id: groupId, source_id: sourceId },
+    })
+    await onRemoved()
+  })
+  return (
+    <AsyncButton
+      size="sm"
+      variant="ghost"
+      phase={removePart.phase}
+      error={removePart.error}
+      labels={{ idle: 'Remove from group', pending: 'Removing…', done: 'Removed', error: 'Try again' }}
+      onClick={() => void removePart.run()}
+    />
+  )
+}
+
+function GroupPartsDetail({
+  group,
+  members,
+  runs,
+  projectId,
+}: {
+  group: SourceGroup
+  members: Source[]
+  runs: Map<number, WorkflowRun> | null
+  projectId: number
+}) {
+  const queryClient = useQueryClient()
+  const invalidate = async () => {
+    await queryClient.invalidateQueries({ queryKey: keys.sources })
+    await queryClient.invalidateQueries({ queryKey: keys.projects })
+    await queryClient.invalidateQueries({ queryKey: keys.sourceGroup(group.id) })
+  }
+  const ungroup = useAsyncAction(async () => {
+    await api.delete('/api/source-groups/{group_id}', { path: { group_id: group.id } })
+    await invalidate()
+  })
+  return (
+    <div className="grid gap-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="type-body-sm text-muted-foreground">
+          {format.count(members.length, 'part')} grouped under {group.name}
+        </span>
+        <AsyncButton
+          size="sm"
+          variant="outline"
+          phase={ungroup.phase}
+          error={ungroup.error}
+          labels={{ idle: 'Ungroup', pending: 'Ungrouping…', done: 'Ungrouped', error: 'Try again' }}
+          onClick={() => void ungroup.run()}
+        />
+      </div>
+      <ol aria-label={`Parts of ${group.name}`} className="grid gap-2">
+        {members.map((m, i) => {
+          const run = runs?.get(m.id)
+          const clipLabel =
+            m.clip_start != null || m.clip_end != null
+              ? `${format.runningTime(m.clip_start ?? 0)}–${m.clip_end != null ? format.runningTime(m.clip_end) : 'end'}`
+              : null
+          return (
+            <li key={m.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 type-body-sm">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <TextLink to={`/projects/${projectId}/sources/${m.id}`}>
+                  Part {i + 1}: {m.name}
+                </TextLink>
+                {m.duration != null && <span className="tabular-nums text-muted-foreground">{format.runningTime(m.duration)}</span>}
+                {clipLabel && <span className="tabular-nums text-muted-foreground">({clipLabel})</span>}
+                {run && <WorkflowSummary stages={run.stages} running={isWorkflowRunning(run, FINISHED)} words={{ running: 'Analysing' }} />}
+              </div>
+              {members.length > 2 && <RemovePartButton groupId={group.id} sourceId={m.id} onRemoved={invalidate} />}
+            </li>
+          )
+        })}
+      </ol>
+    </div>
+  )
 }
 
 /** Each tape's run through its pipeline, read again while any runs. A read of its own: a slow one never holds the list. */
@@ -131,14 +312,108 @@ export function useRuns() {
   return useLoad({ queryKey: keys.runs, queryFn: allRuns, refetchInterval: q => followRuns(q.state.data) })
 }
 
+function GroupSelectionButton({ sourceIds, canGroup, onGrouped }: { sourceIds: number[]; canGroup: boolean; onGrouped: () => void }) {
+  const queryClient = useQueryClient()
+  const groupAction = useAsyncAction(async () => {
+    await api.post('/api/source-groups', { json: { source_ids: sourceIds } })
+    onGrouped()
+    await queryClient.invalidateQueries({ queryKey: keys.sources })
+    await queryClient.invalidateQueries({ queryKey: keys.projects })
+  })
+  return (
+    <AsyncButton
+      size="sm"
+      variant="default"
+      disabled={!canGroup}
+      phase={groupAction.phase}
+      error={groupAction.error}
+      labels={{
+        idle: `Group ${format.count(sourceIds.length, 'source')}`,
+        pending: 'Grouping…',
+        done: 'Grouped',
+        error: 'Try again',
+      }}
+      onClick={() => void groupAction.run()}
+    />
+  )
+}
+
+function RemoveSelectionButton({
+  projectId,
+  projectName,
+  sourceIds,
+  onRemoved,
+}: {
+  projectId: number
+  projectName: string
+  sourceIds: number[]
+  onRemoved: () => void
+}) {
+  const queryClient = useQueryClient()
+  const countLabel = format.count(sourceIds.length, 'source')
+  const removeSelected = async () => {
+    let removed = 0
+    try {
+      for (const sourceId of sourceIds) {
+        await api.delete('/api/projects/{project_id}/sources/{source_id}', {
+          path: { project_id: projectId, source_id: sourceId },
+        })
+        removed += 1
+      }
+      onRemoved()
+    } finally {
+      if (removed > 0) {
+        await queryClient.invalidateQueries({ queryKey: keys.project(projectId) })
+        await queryClient.invalidateQueries({ queryKey: keys.projects })
+        await queryClient.invalidateQueries({ queryKey: keys.sources })
+        await queryClient.invalidateQueries({ queryKey: keys.runs })
+      }
+    }
+  }
+  return (
+    <AlertDialog
+      title={`Remove ${countLabel} from ${projectName}?`}
+      description="This removes the selected footage from this project. Your media files on disk are not deleted."
+      confirm={`Remove ${countLabel}`}
+      onConfirm={removeSelected}
+      trigger={
+        <Button size="sm" variant="outline">
+          Remove from project
+        </Button>
+      }
+    />
+  )
+}
+
 export function SourcesPanel({ project }: { project: ProjectDetail }) {
   const runs = useRuns()
   const known = runs.status === 'ready' ? runs.data : null
+  const rows = useMemo(() => buildSourceRows(project.members, project.source_groups), [project.members, project.source_groups])
   const columns = useMemo(() => columnsFor(known, project.id), [known, project.id])
+  const expanded = useExpanded()
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const { activeSelected, selectedIds, allSelectedVideo } = useMemo(() => {
+    const active = new Set<string>()
+    const ids: number[] = []
+    let allVideo = true
+    for (const row of rows) {
+      if (!selected.has(row.key)) continue
+      active.add(row.key)
+      if (row.kind === 'group') {
+        ids.push(...row.members.map(m => m.id))
+      } else {
+        ids.push(row.source.id)
+        if (row.source.kind !== 'video') allVideo = false
+      }
+    }
+    return { activeSelected: active, selectedIds: ids, allSelectedVideo: allVideo }
+  }, [rows, selected])
+  const videoRowCount = rows.filter(r => r.kind === 'group' || r.source.kind === 'video').length
+  const hasSelection = activeSelected.size > 0
   return (
     <div className="grid gap-8">
       <UploadFootage projectId={project.id} />
-      <AddSource projectId={project.id} />
+      <AddSource projectId={project.id} primary={!hasSelection} />
       <section aria-labelledby="footage" className="grid gap-3">
         <h2 id="footage" className="type-heading">
           Footage
@@ -147,6 +422,23 @@ export function SourcesPanel({ project }: { project: ProjectDetail }) {
           <div role="alert">
             <LoadError message={`Each tape’s analysis could not be read: ${runs.message}`} retry={runs.retry} />
           </div>
+        )}
+        {hasSelection && (
+          <BulkBar count={selectedIds.length} noun="source" onClear={() => setSelected(new Set())}>
+            {videoRowCount >= 2 && (
+              <GroupSelectionButton
+                sourceIds={selectedIds}
+                canGroup={activeSelected.size >= 2 && allSelectedVideo}
+                onGrouped={() => setSelected(new Set())}
+              />
+            )}
+            <RemoveSelectionButton
+              projectId={project.id}
+              projectName={project.name}
+              sourceIds={selectedIds}
+              onRemoved={() => setSelected(new Set())}
+            />
+          </BulkBar>
         )}
         {project.members.length === 0 ? (
           <EmptyState title="No footage yet">
@@ -158,9 +450,23 @@ export function SourcesPanel({ project }: { project: ProjectDetail }) {
           <DataTable
             caption="Sources, in the project's order"
             columns={columns}
-            rows={project.members}
-            rowKey={s => String(s.id)}
+            rows={rows}
+            rowKey={r => r.key}
             sortParam="sort"
+            selection={{
+              selected: activeSelected,
+              onChange: setSelected,
+              rowLabel: rowName,
+            }}
+            expansion={{
+              ...expanded,
+              rowLabel: r => `Parts of ${rowName(r)}`,
+              isExpandable: r => r.kind === 'group',
+              detail: r => {
+                const g = r as Extract<SourceRow, { kind: 'group' }>
+                return <GroupPartsDetail group={g.group} members={g.members} runs={known} projectId={project.id} />
+              },
+            }}
           />
         )}
       </section>
@@ -169,7 +475,7 @@ export function SourcesPanel({ project }: { project: ProjectDetail }) {
 }
 
 /** Add a file by its path on the server's disk. Its own component so typing does not re-render the table. */
-export function AddSource({ projectId }: { projectId: number }) {
+export function AddSource({ projectId, primary = true }: { projectId: number; primary?: boolean }) {
   const queryClient = useQueryClient()
   const [path, setPath] = useState('')
   const add = useAsyncAction(
@@ -195,7 +501,7 @@ export function AddSource({ projectId }: { projectId: number }) {
         action={
           <AsyncButton
             type="submit"
-            variant="default"
+            variant={primary ? 'default' : 'outline'}
             phase={add.phase}
             error={add.error}
             labels={{ idle: 'Add', pending: 'Reading…', done: 'Added' }}

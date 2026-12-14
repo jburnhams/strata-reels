@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from strata_python import media, mediatime, render
 from strata_python.grade import Look
 
-from app import colour, looks, projects, reels, renders, results, timeline_doc, timeline_render, timelines
+from app import colour, looks, projects, reels, renders, results, sources, timeline_doc, timeline_render, timelines
 from app.models import Project, ProjectSource, Reel, Revision, Source
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -81,7 +81,7 @@ def source_still(db: Session, source: Source, at: float, *, project_id: int | No
 
     spans = colour.spans(db, source, t0, t1, fix=fix)
     grade = spans[0].grade if spans else None
-    clip_off = mediatime.rational(f"{source.clip_start:.6f}") if source.clip_start else Fraction(0)
+    clip_off, _ = sources.clip_exact_bounds(source)
     cuts: list[render.Cut | render.Gap] = [
         render.Cut(source.path, mediatime.Span(t0 + clip_off, t1 + clip_off), grade=grade, look=cut_look)
     ]
@@ -137,7 +137,7 @@ def timeline_still(db: Session, project: Project, at: float, *, lane: int | None
         src = db.get(Source, it.source_id)
         if src is None:
             raise KeyError(f"source {it.source_id} is gone")
-        clip_off = mediatime.rational(f"{src.clip_start:.6f}") if src.clip_start else Fraction(0)
+        clip_off, _ = sources.clip_exact_bounds(src)
         span = mediatime.Span(mediatime.rational(it.start) + clip_off, mediatime.rational(it.end) + clip_off)
         cuts.append(render.Cut(src.path, span, grade=it.grade, look=it.look, effects=it.fx))
 
@@ -189,7 +189,7 @@ def reel_still(db: Session, reel: Reel, at: float, *, revision_id: int | None = 
     pieces = snap.pieces[picked_idx]
     mine, _ = snap.cut_looks[picked_idx]
     grade = next((g for a, b, g in pieces if mediatime.rational(a) <= t0 < mediatime.rational(b)), pieces[0][2])
-    clip_off = mediatime.rational(f"{src.clip_start:.6f}") if src.clip_start else Fraction(0)
+    clip_off, _ = sources.clip_exact_bounds(src)
     cuts: list[render.Cut | render.Gap] = [
         render.Cut(src.path, mediatime.Span(t0 + clip_off, t1 + clip_off), grade=grade, look=mine)
     ]

@@ -49,6 +49,7 @@ import {
 } from 'strata-react'
 import { type AlignTimeline, api, keys, type ProjectDetail, type Scenes, type Step, type TimelineEdit, type TimelineState } from '../api'
 import { ExportStillButton } from '../components/ExportStillButton'
+import { parseAspectRatio } from '../components/ProjectAspectSelect'
 import { FilterPanel } from './FilterPanel'
 import {
   filterEditOfChange,
@@ -144,10 +145,11 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     enabled: doc.shots.length > 0,
   })
   const hasVisionMixer = filters.some(f => f.kind === 'visionmixer')
+  const projectAspect = parseAspectRatio(project.aspect_ratio)
   const visionMixQuery = useQuery({
-    queryKey: ['timeline-visionmixer', project.id, tl.revision],
+    queryKey: ['timeline-visionmixer', project.id, tl.revision, project.aspect_ratio ?? ''],
     queryFn: () => api.get('/api/projects/{project_id}/timeline/visionmixer', { path: { project_id: project.id } }),
-    enabled: hasVisionMixer,
+    enabled: hasVisionMixer || projectAspect !== undefined,
   })
 
   const uniqueSources = useMemo(() => [...new Set(doc.shots.map(s => s.source_id))], [doc.shots])
@@ -326,6 +328,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   )
   const useMultiTrack =
     hasVisionMixer ||
+    projectAspect !== undefined ||
     videoNums.length > 1 ||
     videoNums.some(n => n > 0) ||
     audioNums.length > 0 ||
@@ -635,6 +638,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     [primaryShots, nameOf],
   )
   const first = project.members.find(m => m.id === primaryShots[0]?.source_id) ?? project.members[0]
+  const effectiveAspect = projectAspect ?? aspectNumber(first)
 
   const savedSubPct = Math.round((refAudio && doc.subtract_audio?.reference_shot_id === refAudio.id ? doc.subtract_audio.amount : 0) * 100)
   const displaySubPct = liveSubPct ?? savedSubPct
@@ -668,7 +672,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
               onPositionChange={setPosition}
               activeVideoLane={activeVideoLane}
               onActiveVideoLaneChange={setActiveVideoLane}
-              aspect={aspectNumber(first)}
+              aspect={effectiveAspect}
               projectId={project.id}
               subtractAmount={displaySubPct / 100}
               gainOverrides={liveGains}
@@ -683,7 +687,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
               <EditListPlayer
                 label="Preview of the timeline"
                 clips={clips}
-                aspect={aspectNumber(first)}
+                aspect={effectiveAspect}
                 fps={first ? frameRate(first) : undefined}
                 playerRef={player}
                 empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape on the left.</EmptyState>}
@@ -865,7 +869,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         onEdit={e => void send.run(e)}
         onChoose={id => setSelected(new Set([`fx:${id}`]))}
         projectId={project.id}
-        outputAspect={aspectNumber(first)}
+        outputAspect={effectiveAspect}
       />
       <TimelineRenders tl={tl} span={windowOf(doc.shots, selected)} empty={doc.shots.length === 0} />
       {one && (

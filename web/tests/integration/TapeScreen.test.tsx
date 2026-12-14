@@ -334,7 +334,7 @@ describe('a tape', () => {
         within(within(shots).getAllByRole('listitem')[0])
           .getAllByRole('button')
           .map(b => b.textContent),
-      ).toEqual(['Play shot 1', 'Date shot 1'])
+      ).toEqual(['Play shot 1', 'Export shot 1', 'Date shot 1', 'Delete shot 1'])
       await user.click(within(shots).getByRole('button', { name: 'Play shot 2' }))
       await user.click(within(shots).getByRole('button', { name: 'Start a new scene at shot 2' }))
       expect(await within(shots).findByText('You started a scene here')).toBeInTheDocument()
@@ -572,6 +572,178 @@ describe('a tape', () => {
       // Record a 1-5 moment rating from the tape preview player
       await user.click(screen.getByRole('button', { name: 'Rate 5 (best)' }))
       expect(await screen.findByRole('button', { name: /Rating 5 at/ })).toBeInTheDocument()
+    })
+
+    it('deletes a chapter at the start by trimming clip_start and at the end by trimming clip_end', async () => {
+      const { user } = openApp('/projects/1/sources/5')
+      const list = await screen.findByRole('list', { name: 'Chapters' })
+      await user.click(within(list).getByRole('button', { name: 'Delete chapter 1' }))
+      const chapterDialog = await screen.findByRole('dialog', { name: 'Delete chapter 1' })
+      expect(within(chapterDialog).getByText(/Trims the start of this video/)).toBeInTheDocument()
+      await user.click(within(chapterDialog).getByRole('button', { name: 'Delete chapter 1' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete chapter 1' })).not.toBeInTheDocument())
+      expect(mock.sources.find(s => s.id === 5)?.clip_start).toBe(tapeScenes.chapters?.[0].end)
+    })
+
+    it('deletes the final chapter by trimming clip_end', async () => {
+      const { user } = openApp('/projects/1/sources/5')
+      const list = await screen.findByRole('list', { name: 'Chapters' })
+      await user.click(within(list).getByRole('button', { name: 'Delete chapter 3' }))
+      const chapterDialog = await screen.findByRole('dialog', { name: 'Delete chapter 3' })
+      expect(within(chapterDialog).getByText(/Trims the end of this video/)).toBeInTheDocument()
+      await user.click(within(chapterDialog).getByRole('button', { name: 'Delete chapter 3' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete chapter 3' })).not.toBeInTheDocument())
+      expect(mock.sources.find(s => s.id === 5)?.clip_end).toBe(tapeScenes.chapters?.[2].start)
+    })
+
+    it('deletes a middle scene by splitting into a group, shows sibling parts, and offers shot delete', async () => {
+      const { user } = openApp('/projects/1/sources/5')
+      const list = await screen.findByRole('list', { name: 'Chapters' })
+      await user.click(within(list).getByRole('button', { name: 'Delete scene 2' }))
+      const sceneDialog = await screen.findByRole('dialog', { name: 'Delete scene 2' })
+      expect(within(sceneDialog).getByText(/Splits this video around/)).toBeInTheDocument()
+      await user.click(within(sceneDialog).getByRole('button', { name: 'Delete scene 2' }))
+      expect(await screen.findByRole('link', { name: /Part 2/ })).toBeInTheDocument()
+      const groupList = await screen.findByRole('list', { name: /Parts of/ })
+      expect(within(groupList).getByText(/Part 1:/)).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Ungroup' }))
+      await waitFor(() => expect(screen.queryByRole('list', { name: /Parts of/ })).not.toBeInTheDocument())
+
+      await user.click(within(list).getByText('The shots of scene 1'))
+      const shots = await within(list).findByRole('list', { name: 'Shots of scene 1' })
+      await user.click(within(shots).getByRole('button', { name: 'Delete shot 1' }))
+      const shotDialog = await screen.findByRole('dialog', { name: 'Delete shot 1' })
+      await user.click(within(shotDialog).getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete shot 1' })).not.toBeInTheDocument())
+
+      // Confirm deleting shot 1
+      await user.click(within(shots).getByRole('button', { name: 'Delete shot 1' }))
+      const shotDialog2 = await screen.findByRole('dialog', { name: 'Delete shot 1' })
+      await user.click(within(shotDialog2).getByRole('button', { name: 'Delete shot 1' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete shot 1' })).not.toBeInTheDocument())
+      expect(mock.sources.find(s => s.id === 5)?.clip_start).toBe(tapeScenes.scenes[0].cuts[0].end)
+    })
+
+    it('shows standalone sibling links in SourceGroupBar, handles group load errors, and surfaces a refused delete error', async () => {
+      const { user } = openApp('/sources/5')
+      const list = await screen.findByRole('list', { name: 'Chapters' })
+
+      // Server error during delete shows an alert inside the popover
+      server.use(
+        http.delete('*/api/sources/:id/chapters/:chapter', () => HttpResponse.json({ detail: 'Cannot trim right now' }, { status: 400 })),
+      )
+      await user.click(within(list).getByRole('button', { name: 'Delete chapter 1' }))
+      const chDialog = await screen.findByRole('dialog', { name: 'Delete chapter 1' })
+      await user.click(within(chDialog).getByRole('button', { name: 'Delete chapter 1' }))
+      expect(await within(chDialog).findByRole('alert')).toHaveTextContent('Cannot trim right now')
+      await user.click(within(chDialog).getByRole('button', { name: 'Cancel' }))
+
+      // Simulate a transient error loading the group bar, then retry to see standalone sibling links
+      let failOnce = true
+      server.use(
+        http.get('*/api/source-groups/:id', () => {
+          if (failOnce) {
+            failOnce = false
+            return HttpResponse.json({ detail: 'Group service unavailable' }, { status: 500 })
+          }
+          return undefined
+        }),
+      )
+      await user.click(within(list).getByRole('button', { name: 'Delete scene 2' }))
+      const sceneDialog = await screen.findByRole('dialog', { name: 'Delete scene 2' })
+      await user.click(within(sceneDialog).getByRole('button', { name: 'Delete scene 2' }))
+      const errAlert = await screen.findByRole('alert')
+      expect(errAlert).toHaveTextContent(/The group’s parts could not be read/)
+      await user.click(within(errAlert).getByRole('button', { name: 'Try again' }))
+      const groupList = await screen.findByRole('list', { name: /Parts of/ })
+      const sibling = within(groupList).getByRole('link', { name: /Part 2:/ })
+      expect(sibling).toHaveAttribute('href', expect.stringMatching(/^\/sources\/\d+$/))
+    })
+
+    it('resets a clipped video back to the full source', async () => {
+      const { user } = openApp('/sources/5')
+      await screen.findByRole('list', { name: 'Chapters' })
+      expect(screen.queryByRole('button', { name: 'Reset to full video' })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      await user.click(await screen.findByRole('button', { name: 'Split here' }))
+      await screen.findByRole('link', { name: /Part 2/ })
+
+      // After splitting at 1:30:06, the clipped duration is half; opening Split video shows 45:03.
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      expect(await screen.findByRole('textbox', { name: 'Split at' })).toHaveValue('45:03')
+      await user.keyboard('{Escape}')
+
+      const resetBtn = await screen.findByRole('button', { name: 'Reset to full video' })
+      await user.click(resetBtn)
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Reset to full video' })).not.toBeInTheDocument()
+      })
+      expect(screen.queryByRole('link', { name: /Part 2/ })).not.toBeInTheDocument()
+
+      // Full duration is restored (midpoint back to 1:30:06 instead of 45:03).
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      expect(await screen.findByRole('textbox', { name: 'Split at' })).toHaveValue('1:30:06')
+      await user.keyboard('{Escape}')
+
+      // Resetting a grouped part also dissolves/invalidates its SourceGroup.
+      const list = await screen.findByRole('list', { name: 'Chapters' })
+      await user.click(within(list).getByRole('button', { name: 'Delete scene 2' }))
+      const sceneDialog = await screen.findByRole('dialog', { name: 'Delete scene 2' })
+      await user.click(within(sceneDialog).getByRole('button', { name: 'Delete scene 2' }))
+      await screen.findByRole('list', { name: /Parts of/ })
+      await user.click(await screen.findByRole('button', { name: 'Reset to full video' }))
+      await waitFor(() => {
+        expect(screen.queryByRole('list', { name: /Parts of/ })).not.toBeInTheDocument()
+      })
+    })
+
+    it('splits at an exact frame number from a sub-second playhead or #frame input', async () => {
+      const sentBodies: Array<Record<string, unknown>> = []
+      server.use(
+        http.post('*/api/sources/:id/split', async ({ request }) => {
+          sentBodies.push((await request.clone().json()) as Record<string, unknown>)
+          return undefined
+        }),
+      )
+      const { user } = openApp('/sources/5')
+      await screen.findByRole('list', { name: 'Chapters' })
+
+      // Sub-second playhead time (10.04s at 25 fps = frame 251) prefills #251 directly.
+      const video = document.querySelector('video')
+      expect(video).not.toBeNull()
+      if (video) {
+        video.currentTime = 10.04
+        video.dispatchEvent(new Event('timeupdate'))
+      }
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      const atField = await screen.findByRole('textbox', { name: 'Split at' })
+      expect(atField).toHaveValue('#251')
+      await user.click(screen.getByRole('button', { name: 'Split here' }))
+      await screen.findByRole('link', { name: /Part 2/ })
+      expect(sentBodies).toEqual([{ at_frame: 251, name: null }])
+    })
+
+    it('falls back to timestamp splitting when the source has no frame rate', async () => {
+      const target = mock.sources.find(s => s.id === 5)
+      if (target?.video) target.video.rate = null
+      const sentBodies: Array<Record<string, unknown>> = []
+      server.use(
+        http.post('*/api/sources/:id/split', async ({ request }) => {
+          sentBodies.push((await request.clone().json()) as Record<string, unknown>)
+          return undefined
+        }),
+      )
+      const { user } = openApp('/sources/5')
+      await screen.findByRole('list', { name: 'Chapters' })
+
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      const atField = await screen.findByRole('textbox', { name: 'Split at' })
+      await user.clear(atField)
+      await user.type(atField, '45')
+      await user.click(screen.getByRole('button', { name: 'Split here' }))
+      await screen.findByRole('link', { name: /Part 2/ })
+      expect(sentBodies).toEqual([{ at: 45, name: null }])
     })
   })
 })

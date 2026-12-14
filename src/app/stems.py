@@ -54,6 +54,14 @@ SAMPLE_RATE = 48_000
 FADE_S = 0.015
 MIN_OVERLAP_S = 0.25
 MIN_SOLO_REF_S = 0.5
+# Fallback `separate-audio` model when the primary 3-stem CASS model drops speech/singing into music/sfx
+# (e.g. VHS hiss, child voices, or singing): MossFormer2_SE_48K denoises speech+singing into `speech` and
+# puts background/hiss in `sfx` while keeping `speech + music + sfx + residual == mix`.
+FALLBACK_SPEECH_MODEL = "mossformer2-sep"
+SPEECH_CHECK_RATE = 8_000
+SPEECH_CHECK_MIN_RAW_DB = -55.0
+SPEECH_DROP_DB = 10.0
+SPEECH_DROP_FRACTION = 0.30
 
 
 def _folder(key: str, sub: str = "stems") -> str:
@@ -134,6 +142,10 @@ def decompose(
         planned = results.Provenance(role=ROLE, model=now.model, settings_hash=now.settings_hash)
         found = results.find(db, results.cache_key(KIND, [src_sha], planned, PARAMETERS))
         if found is not None and _all_present(found):
+            return found, False
+    if model is not None:
+        found = current(db, source)
+        if found is not None and found.model == model and src_sha in (found.inputs or ()) and _all_present(found):
             return found, False
 
     ask = {"path": os.path.abspath(src_path), **PARAMETERS}
@@ -311,6 +323,126 @@ def _apply_faded_slice(
         idx = start_idx + i
         scale = (1.0 / divisor[idx]) if (divisor is not None and divisor[idx] > 1) else 1.0
         dest[idx] = src[src_offset + i] * w * scale
+
+
+@dataclasses.dataclass(frozen=True)
+class SpeechRetention:
+    """How much vocal energy the Stage-1 `speech` stem retained inside diarization turns compared to the raw audio."""
+
+    active_turns: int
+    dropped_turns: int
+    median_delta_db: float
+
+    @property
+    def should_fallback(self) -> bool:
+        return self.active_turns > 0 and (
+            self.median_delta_db < -SPEECH_DROP_DB or (self.dropped_turns / self.active_turns) >= SPEECH_DROP_FRACTION
+        )
+
+
+def _rms_db(samples: array.array[float], start_i: int, end_i: int) -> float | None:
+    """RMS level in dBFS over `samples[start_i:end_i]`, or None if empty or non-finite."""
+    n = end_i - start_i
+    if n <= 0:
+        return None
+    acc = 0.0
+    for i in range(start_i, end_i):
+        x = samples[i]
+        if not math.isfinite(x):
+            return None
+        acc += x * x
+    return max(-120.0, 20.0 * math.log10(math.sqrt(acc / n) + 1e-12))
+
+
+def measure_speech_retention(
+    raw_path: str,
+    speech_path: str,
+    turns: Sequence[tuple[float, float, str]],
+    *,
+    sample_rate: int = SPEECH_CHECK_RATE,
+) -> SpeechRetention | None:
+    """Compare RMS energy of `speech_path` vs `raw_path` inside `turns`. Returns None if audio cannot be decoded
+    or has no active turns above `SPEECH_CHECK_MIN_RAW_DB`."""
+    if not turns:
+        return None
+    try:
+        raw = _read_f32_mono(raw_path, sample_rate=sample_rate)
+        speech = _read_f32_mono(speech_path, sample_rate=sample_rate)
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        log.warning("speech retention check could not decode %s / %s: %s", raw_path, speech_path, e)
+        return None
+    limit = min(len(raw), len(speech))
+    if limit <= 0:
+        return None
+    deltas: list[float] = []
+    for start, end, _ in turns:
+        s_i = max(0, min(limit, round(float(start) * sample_rate)))
+        e_i = max(s_i, min(limit, round(float(end) * sample_rate)))
+        raw_db = _rms_db(raw, s_i, e_i)
+        if raw_db is None or raw_db < SPEECH_CHECK_MIN_RAW_DB:
+            continue
+        speech_db = _rms_db(speech, s_i, e_i)
+        if speech_db is None:
+            continue
+        deltas.append(speech_db - raw_db)
+    if not deltas:
+        return None
+    deltas.sort()
+    mid = len(deltas) // 2
+    median_delta = deltas[mid] if len(deltas) % 2 == 1 else 0.5 * (deltas[mid - 1] + deltas[mid])
+    dropped = sum(1 for d in deltas if d < -SPEECH_DROP_DB)
+    return SpeechRetention(
+        active_turns=len(deltas),
+        dropped_turns=dropped,
+        median_delta_db=round(median_delta, 2),
+    )
+
+
+def ensure_speech_stems(
+    db: Session,
+    source: Source,
+    audio_res: Result,
+    turns: Sequence[tuple[float, float, str]],
+    *,
+    job_id: int | None = None,
+) -> Result:
+    """If `audio_res`'s `speech` stem dropped too much energy during diarization `turns` (e.g. VHS hiss, child
+    voices, or singing misclassified as music/sfx), re-run `separate-audio` with `FALLBACK_SPEECH_MODEL`
+    (`mossformer2-sep`) so speaker separation runs on clean denoised speech+singing while preserving the lossless
+    4-stem sum. Returns the fallback `Result` (superseding `audio_res`) or `audio_res` unchanged."""
+    from strata_python import files
+
+    if not turns or audio_res.model == FALLBACK_SPEECH_MODEL:
+        return audio_res
+    speech_path = stem_paths(audio_res).get("speech")
+    if speech_path is None:
+        return audio_res
+    if not os.path.isfile(source.path):
+        raise FileNotFoundError(f"{source.path} is not there: add the tape again from where it is now")
+    if files.quick_fingerprint(source.path) != source.fingerprint:
+        raise ValueError(f"{os.path.basename(source.path)} has changed since it was added: it is not the same footage")
+    raw_path, _, _ = derived.media_info(db, source)
+    source_name = source.name
+    orig_model = audio_res.model or ROLE
+    results.release(db)
+    retention = measure_speech_retention(raw_path, speech_path, turns)
+    if retention is None or not retention.should_fallback:
+        return audio_res
+    log.warning(
+        "%s: %s dropped speech energy in %d/%d turns (median %+.1f dB); falling back to %s",
+        source_name,
+        orig_model,
+        retention.dropped_turns,
+        retention.active_turns,
+        retention.median_delta_db,
+        FALLBACK_SPEECH_MODEL,
+    )
+    try:
+        fallback_res, _ = decompose(db, source, model=FALLBACK_SPEECH_MODEL, job_id=job_id)
+    except (sm.Unavailable, sm.JobFailed, ValueError, OSError) as e:
+        log.warning("%s: %s fallback failed (%s); keeping %s stems", source_name, FALLBACK_SPEECH_MODEL, e, orig_model)
+        return audio_res
+    return fallback_res
 
 
 def build_speaker_stems(

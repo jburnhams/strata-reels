@@ -27,7 +27,7 @@ from strata_python.contracts import ApiModel
 from app import chapters, dates, derived, describe, people, results, scenes, shots, speech
 from app.dates import EffectiveDate
 from app.models import Result, Source
-from app.sources import Described
+from app.sources import Described, is_clipped
 
 PEAK_BUCKETS = 4000  # the default: a slice per pixel of a wide screen, twice over
 MAX_BUCKETS = 20000
@@ -478,8 +478,8 @@ def peaks_of(db: Session, source: Source, buckets: int = PEAK_BUCKETS) -> Peaks:
 
 
 def _browser_playable_mp4(source: Source) -> bool:
-    """True when the raw source is an existing H.264 MP4 that browsers can play directly before the proxy step runs."""
-    if not os.path.isfile(source.path):
+    """True when the raw source is an existing, unclipped H.264 MP4 that browsers can play directly before the proxy step runs."""
+    if is_clipped(source) or not os.path.isfile(source.path):
         return False
     probe = media.Probe.from_json(source.path, source.probe)
     parts = {p.strip().lower() for p in (probe.format or "").split(",")}

@@ -226,4 +226,116 @@ describe('Sending footage to a project', () => {
     await waitFor(() => expect(sent.getAllByText('Added')).toHaveLength(2))
     expect(order).toEqual(['a.mkv', 'b.mkv'])
   })
+
+  it('groups selected video sources into one expandable row and ungroups them', async () => {
+    const sideB = mock.sources.find(s => s.id === 2)
+    const sideA = mock.sources.find(s => s.id === 1)
+    if (sideB) sideB.clip_end = 100
+    if (sideA) sideA.clip_start = 100
+    const { user } = openApp('/projects/1')
+    await screen.findByRole('link', { name: 'christmas-1996.mkv' })
+
+    // Select one row and clear selection via BulkBar
+    await user.click(screen.getByRole('checkbox', { name: 'Select wedding-1994-side-a.mkv' }))
+    await user.click(await screen.findByRole('button', { name: /Clear/ }))
+    expect(screen.queryByRole('button', { name: /Group 1\ssource/ })).not.toBeInTheDocument()
+
+    // Select two video rows and group them via BulkBar
+    await user.click(screen.getByRole('checkbox', { name: 'Select wedding-1994-side-a.mkv' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Select wedding-1994-side-b.mkv' }))
+    await user.click(await screen.findByRole('button', { name: /Group 2\ssources/ }))
+
+    // Both rows collapse into one grouped row showing "(2 parts)"
+    expect(await screen.findByText(/\(2\sparts\)/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'wedding-1994-side-a.mkv' })).not.toBeInTheDocument()
+
+    // Expand the grouped row and ungroup
+    await user.click(screen.getByRole('button', { name: 'Parts of wedding-1994-side-b.mkv' }))
+    await screen.findByRole('list', { name: 'Parts of wedding-1994-side-b.mkv' })
+    await user.click(screen.getByRole('button', { name: 'Ungroup' }))
+    expect(await screen.findByRole('link', { name: 'wedding-1994-side-a.mkv' })).toBeInTheDocument()
+  })
+
+  it('adds a third video to an existing group and removes one part back to a standalone row', async () => {
+    mock.sourceGroups.push({ id: 1, name: 'wedding-1994-side-b.mkv' })
+    for (const id of [1, 2]) {
+      const s = mock.sources.find(x => x.id === id)
+      if (s) s.group_id = 1
+    }
+    const { user } = openApp('/projects/1')
+    await screen.findByText(/\(2\sparts\)/)
+
+    // Select the collapsed group row + a third video to expand the group to 3 parts
+    await user.click(screen.getByRole('checkbox', { name: 'Select wedding-1994-side-b.mkv' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Select beach.mp4' }))
+    await user.click(await screen.findByRole('button', { name: /Group 3\ssources/ }))
+    expect(await screen.findByText(/\(3\sparts\)/)).toBeInTheDocument()
+
+    // Expand and remove beach.mp4; it reappears as its own row while the other two stay grouped
+    await user.click(screen.getByRole('button', { name: 'Parts of wedding-1994-side-b.mkv' }))
+    const parts = await screen.findByRole('list', { name: 'Parts of wedding-1994-side-b.mkv' })
+    expect(within(parts).getByRole('link', { name: /Part 1: beach\.mp4/ })).toBeInTheDocument()
+    await user.click(within(parts).getAllByRole('button', { name: 'Remove from group' })[0])
+    expect(await screen.findByText(/\(2\sparts\)/)).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'beach.mp4' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'wedding-1994-side-a.mkv' })).not.toBeInTheDocument()
+  })
+
+  it('allows selecting and removing sources on a single-source project without showing the Group button', async () => {
+    mock.projects[0].sourceIds = [5]
+    const { user } = openApp('/projects/1')
+    await screen.findByRole('link', { name: 'christmas-1996.mkv' })
+    await user.click(screen.getByRole('checkbox', { name: 'Select christmas-1996.mkv' }))
+    expect(screen.queryByRole('button', { name: /Group/ })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Remove from project' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent(/Remove 1\ssource from/)
+    expect(dialog).toHaveTextContent(/not deleted/i)
+
+    // Cancel leaves the source intact
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'christmas-1996.mkv' })).toBeInTheDocument()
+
+    // Confirming removes the source from the project
+    await user.click(screen.getByRole('button', { name: 'Remove from project' }))
+    const confirmDialog = await screen.findByRole('alertdialog')
+    await user.click(within(confirmDialog).getByRole('button', { name: /Remove 1\ssource/ }))
+    await waitFor(() => expect(mock.projects[0].sourceIds).toEqual([]))
+    expect(await screen.findByText('No footage yet')).toBeInTheDocument()
+  })
+
+  it('disables Group when a non-video source is selected, removes multiple selected sources, and surfaces server refusals', async () => {
+    const { user } = openApp('/projects/1')
+    await screen.findByRole('link', { name: 'interview.wav' })
+
+    // Selecting an audio file + video disables Group (only videos can be grouped)
+    await user.click(screen.getByRole('checkbox', { name: 'Select interview.wav' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Select beach.mp4' }))
+    expect(screen.getByRole('button', { name: /Group 2\ssources/ })).toBeDisabled()
+
+    // Refuse removal on the first request (removed === 0): dialog stays open with error
+    server.use(
+      http.delete('*/api/projects/1/sources/:source', () =>
+        HttpResponse.json({ detail: 'A reel still uses this source' }, { status: 400 }),
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: 'Remove from project' }))
+    const errDialog = await screen.findByRole('alertdialog')
+    await user.click(within(errDialog).getByRole('button', { name: /Remove 2\ssources/ }))
+    expect(await within(errDialog).findByText(/A reel still uses this source/)).toBeInTheDocument()
+    await user.click(within(errDialog).getByRole('button', { name: 'Cancel' }))
+
+    // Now allow removal and confirm removing both sources
+    server.resetHandlers()
+    await user.click(screen.getByRole('button', { name: 'Remove from project' }))
+    const okDialog = await screen.findByRole('alertdialog')
+    await user.click(within(okDialog).getByRole('button', { name: /Remove 2\ssources/ }))
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'interview.wav' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'beach.mp4' })).not.toBeInTheDocument()
+    })
+  })
 })

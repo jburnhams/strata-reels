@@ -285,6 +285,9 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
+        group_id: null,
       },
       {
         id: unknownAudioId,
@@ -297,6 +300,9 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
+        group_id: null,
       },
     )
     mock.projects[0]!.sourceIds.push(audioId, unknownAudioId)
@@ -347,6 +353,9 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
+        group_id: null,
       },
       {
         id: clipId,
@@ -359,6 +368,9 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
+        group_id: null,
       },
     )
     mock.projects[0]!.sourceIds = [audioId, clipId]
@@ -433,6 +445,9 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
+        group_id: null,
       },
       {
         id: cam2Id,
@@ -445,6 +460,9 @@ describe('Timeline tab', () => {
         added: '2026-12-10T09:00:00Z',
         clip_start: null,
         clip_end: null,
+        clip_start_frame: null,
+        clip_end_frame: null,
+        group_id: null,
       },
     )
     mock.projects[0]!.sourceIds = [5, cam2Id, audioId]
@@ -500,11 +518,23 @@ describe('Timeline tab', () => {
 
       // Manual zoom in/out, keyboard zoom on the timeline, and Fit to view (with non-zero measured width)
       const tl = screen.getByRole('group', { name: 'Project timeline' })
+      const barWidth = () => {
+        const bars = Array.from(tl.querySelectorAll<HTMLElement>('[style*="px"]'))
+        const widths = bars.map(b => parseFloat(b.style.width)).filter(n => Number.isFinite(n) && n > 0)
+        return widths[0] ?? 0
+      }
+      const fitWidth = barWidth()
+      expect(fitWidth).toBeGreaterThan(0)
       await user.click(screen.getByRole('button', { name: 'Zoom in' }))
+      const zoomedInWidth = barWidth()
+      expect(zoomedInWidth).toBeGreaterThan(fitWidth)
       await user.click(screen.getByRole('button', { name: 'Zoom out' }))
+      expect(barWidth()).toBeLessThan(zoomedInWidth)
       const { fireEvent } = await import('@testing-library/react')
       fireEvent.keyDown(tl, { key: '+' })
+      expect(barWidth()).toBeGreaterThan(fitWidth)
       await user.click(screen.getByRole('button', { name: 'Fit to view' }))
+      expect(barWidth()).toBe(fitWidth)
 
       await user.click(screen.getByRole('button', { name: `Disable video on Video 1 · ${TAPE}` }))
       await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.video_mute).toBe(true))
@@ -519,9 +549,12 @@ describe('Timeline tab', () => {
     setupMultiCam()
     const { user } = openApp('/projects/1?tab=timeline')
     const unfold = await screen.findByRole('button', { name: `Unfold Video 1 · ${TAPE}` })
+    const tl = screen.getByRole('group', { name: 'Project timeline' })
+    expect(within(tl).queryByText(/Speech/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: `Enable Speech on Video 1 · ${TAPE}` })).not.toBeInTheDocument()
     await user.click(unfold)
     expect(await screen.findByRole('button', { name: `Enable Speech on Video 1 · ${TAPE}` })).toBeInTheDocument()
+    expect(within(tl).getByText('Main audio')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: `Mute main audio on Video 1 · ${TAPE}` }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.mute).toBe(true))
