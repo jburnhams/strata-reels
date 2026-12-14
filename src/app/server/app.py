@@ -194,7 +194,8 @@ class SourceIn(BaseModel):
 
 
 class SplitSourceIn(BaseModel):
-    at: float
+    at: float | None = None
+    at_frame: int | None = None
     name: str | None = None
 
 
@@ -920,11 +921,17 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
 
     @app.post("/api/sources/{source_id}/split", status_code=201)
     def post_split_source(source_id: int, b: SplitSourceIn, s: DbSession) -> SplitSourceOut:
-        first, second = sources.split(s, one(s, source_id), b.at, name=b.name)
+        first, second = sources.split(s, one(s, source_id), b.at, at_frame=b.at_frame, name=b.name)
         q = jobs.queue(records.engine())
         jobs.ingest_later(q, first)
         jobs.ingest_later(q, second)
         return SplitSourceOut(first=sources.Described.of(first), second=sources.Described.of(second))
+
+    @app.post("/api/sources/{source_id}/reset-clip")
+    def post_reset_source_clip(source_id: int, s: DbSession) -> sources.Described:
+        source = sources.reset_clip(s, one(s, source_id))
+        jobs.ingest_later(jobs.queue(records.engine()), source)
+        return sources.Described.of(source)
 
     def _delete_segment(s: Session, source_id: int, level: clips.Level, index: int) -> sources.DeleteSegmentOut:
         # Lock the source before resolving the segment span so concurrent deletes cannot apply stale bounds.

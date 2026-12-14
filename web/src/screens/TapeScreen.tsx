@@ -468,25 +468,61 @@ export function parseSplitTime(raw: string): number | null {
 /** Matches `sources.MIN_SPLIT_S` on the server: minimum remaining part length and edge tolerance for trim vs split. */
 const EDGE_S = 0.1
 
+function ResetClipButton({ source, onReset }: { source: Source; onReset: () => void }) {
+  const action = useAsyncAction(async () => {
+    await api.post('/api/sources/{source_id}/reset-clip', { path: { source_id: source.id } })
+    onReset()
+  })
+  return (
+    <AsyncButton
+      size="sm"
+      variant="outline"
+      phase={action.phase}
+      error={action.error}
+      labels={{ idle: 'Reset to full video', pending: 'Resetting…', done: 'Reset', error: 'Try again' }}
+      onClick={() => void action.run()}
+    />
+  )
+}
+
+/** Parse a frame number (`#123` or `123f`) when `fps` is known, or a timestamp (`45.5`, `MM:SS`). */
+function parseSplitPoint(raw: string, fps: number | undefined): { at: number | null; atFrame: number | null } {
+  const s = raw.trim()
+  if (fps != null) {
+    const frameMatch = s.match(/^#?(\d+)f$/i) ?? s.match(/^#(\d+)$/)
+    if (frameMatch) {
+      const f = Number(frameMatch[1])
+      return Number.isSafeInteger(f) ? { at: f / fps, atFrame: f } : { at: null, atFrame: null }
+    }
+  }
+  const parsed = parseSplitTime(s)
+  if (parsed == null) return { at: null, atFrame: null }
+  return { at: parsed, atFrame: fps != null ? Math.round(parsed * fps) : null }
+}
+
 function SplitVideo({
   source,
   duration,
   time,
+  getPlayheadTime,
   onDone,
 }: {
   source: Source
   duration: number
   time: number
+  getPlayheadTime?: () => number | null
   onDone: (res: SplitSource) => void
 }) {
+  const fps = frameRate(source)
   const [open, setOpen] = useState(false)
   const [atText, setAtText] = useState('')
+  const [exactFrame, setExactFrame] = useState<number | null>(null)
   const [name, setName] = useState('')
   const action = useAsyncAction(
-    async ({ at, nextName }: { at: number; nextName: string }) => {
+    async ({ at, atFrame, nextName }: { at: number; atFrame: number | null; nextName: string }) => {
       const res = await api.post('/api/sources/{source_id}/split', {
         path: { source_id: source.id },
-        json: { at, name: nextName.trim() || null },
+        json: atFrame != null ? { at_frame: atFrame, name: nextName.trim() || null } : { at, name: nextName.trim() || null },
       })
       setOpen(false)
       onDone(res)
@@ -499,8 +535,12 @@ function SplitVideo({
   )
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
-    const parsed = parseSplitTime(atText)
-    void action.run({ at: parsed ?? -1, nextName: name })
+    if (exactFrame != null && fps != null) {
+      void action.run({ at: exactFrame / fps, atFrame: exactFrame, nextName: name })
+      return
+    }
+    const { at, atFrame } = parseSplitPoint(atText, fps)
+    void action.run({ at: at ?? -1, atFrame, nextName: name })
   }
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -510,7 +550,11 @@ function SplitVideo({
         onOpenChange={o => {
           setOpen(o)
           if (o) {
-            setAtText(formatSplitTime(time > EDGE_S && time < duration - EDGE_S ? time : Math.round(duration / 2)))
+            const live = getPlayheadTime?.() ?? 0
+            const playhead = live > 0 ? live : time
+            const target = playhead > EDGE_S && playhead < duration - EDGE_S ? playhead : Math.round(duration / 2)
+            setAtText(formatSplitTime(target))
+            setExactFrame(fps != null ? Math.round(target * fps) : null)
             setName('')
           }
         }}
@@ -524,10 +568,21 @@ function SplitVideo({
         <form onSubmit={onSubmit} noValidate className="grid gap-3">
           <Field
             label="Split at"
-            hint="Seconds or MM:SS (defaults to the playhead). Ends this video here and creates a new one for the rest."
+            hint={
+              fps != null
+                ? 'Seconds, MM:SS, or #frame (defaults to the exact playhead frame). Ends this video here and creates a new one for the rest.'
+                : 'Seconds or MM:SS (defaults to the playhead). Ends this video here and creates a new one for the rest.'
+            }
             error={action.fieldErrors.at ?? (action.phase === 'error' ? action.error : undefined)}
           >
-            <Input value={atText} onChange={e => setAtText(e.target.value)} placeholder="1:23" />
+            <Input
+              value={atText}
+              onChange={e => {
+                setAtText(e.target.value)
+                setExactFrame(null)
+              }}
+              placeholder="1:23"
+            />
           </Field>
           <Field label="Second video name" hint="Optional; defaults to Part 2.">
             <Input value={name} onChange={e => setName(e.target.value)} placeholder="Part 2" />
@@ -827,19 +882,39 @@ function Tape({
           </EmptyState>
         )}
         {analysis.peaks && <TapeSound sourceId={source.id} time={time} onSeek={seek} marks={marks} />}
-        {source.kind === 'video' && source.duration != null && source.duration > 0.2 && (
-          <SplitVideo
-            source={source}
-            duration={source.duration}
-            time={time}
-            onDone={res => {
-              setSplitCreated(res.second)
-              void queryClient.invalidateQueries({ queryKey: keys.sources })
-              void queryClient.invalidateQueries({ queryKey: keys.projects })
-              void queryClient.invalidateQueries({ queryKey: keys.scenes(source.id) })
-              poll()
-            }}
-          />
+        {source.kind === 'video' && (
+          <div className="flex flex-wrap items-center gap-3">
+            {source.duration != null && source.duration > 0.2 && (
+              <SplitVideo
+                source={source}
+                duration={source.duration}
+                time={time}
+                getPlayheadTime={getPlayheadTime}
+                onDone={res => {
+                  setSplitCreated(res.second)
+                  void queryClient.invalidateQueries({ queryKey: keys.sources })
+                  void queryClient.invalidateQueries({ queryKey: keys.projects })
+                  void queryClient.invalidateQueries({ queryKey: keys.scenes(source.id) })
+                  poll()
+                }}
+              />
+            )}
+            {(source.clip_start != null || source.clip_end != null || source.clip_start_frame != null || source.clip_end_frame != null) && (
+              <ResetClipButton
+                source={source}
+                onReset={() => {
+                  setSplitCreated(null)
+                  void queryClient.invalidateQueries({ queryKey: keys.sources })
+                  void queryClient.invalidateQueries({ queryKey: keys.projects })
+                  void queryClient.invalidateQueries({ queryKey: keys.scenes(source.id) })
+                  if (source.group_id != null) {
+                    void queryClient.invalidateQueries({ queryKey: keys.sourceGroup(source.group_id) })
+                  }
+                  poll()
+                }}
+              />
+            )}
+          </div>
         )}
         {splitCreated && (
           <p className="type-body-sm text-muted-foreground">

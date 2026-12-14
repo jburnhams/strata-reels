@@ -2,6 +2,12 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-14
+
+**Reset clipped or split sources back to the full video, and split by exact frame number.** Add `POST /api/sources/{source_id}/reset-clip` and a "Reset to full video" action on `TapeScreen` so any split or trimmed source can be restored to its full underlying file, and accept exact frame numbers (`at_frame`) when splitting.
+- `src/app/sources.py`, `src/app/server/app.py`, `tests/unit/test_split_source.py`: added `sources.reset_clip` (clearing `clip_start`, `clip_end`, `clip_start_frame`, and `clip_end_frame`, restoring `duration` from `raw_duration`, removing from any `SourceGroup` with small-group cleanup, and guarding against duplicate unclipped sources with the same fingerprint), `POST /api/sources/{source_id}/reset-clip` (queuing re-ingest), `at_frame` on `sources.split` and `SplitSourceIn` for exact integer frame splitting, and unit tests; regenerated `web/openapi.json` and `web/src/api.generated.ts`.
+- `web/src/screens/TapeScreen.tsx`, `web/src/mocks/handlers.ts`, `web/tests/integration/TapeScreen.test.tsx`: added `ResetClipButton` ("Reset to full video") beside `Split video` when a source is clipped, updated `SplitVideo` to use `getPlayheadTime()` and send `at_frame` (supporting `#frame` / `framef` input as well as timestamps), added MSW handlers, and added integration tests.
+
 ## 2026-12-13
 
 **Project resolution, film grain, and cached full-pipeline exports at source, chapter, scene, and cut levels (branch `full-pipeline-export`).** Jonathan: add project-level output resolution (vertical lines, horizontal width computed from source aspect ratio) and film grain settings, plus full-pipeline Export buttons (upscale/enhance + colour/look + optional film grain) at the source video, chapter, scene, and cut levels backed by background jobs with content-addressed caching and live status.

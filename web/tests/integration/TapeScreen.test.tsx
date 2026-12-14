@@ -659,5 +659,41 @@ describe('a tape', () => {
       const sibling = within(groupList).getByRole('link', { name: /Part 2:/ })
       expect(sibling).toHaveAttribute('href', expect.stringMatching(/^\/sources\/\d+$/))
     })
+
+    it('resets a clipped video back to the full source', async () => {
+      const { user } = openApp('/sources/5')
+      await screen.findByRole('list', { name: 'Chapters' })
+      expect(screen.queryByRole('button', { name: 'Reset to full video' })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      await user.click(await screen.findByRole('button', { name: 'Split here' }))
+      await screen.findByRole('link', { name: /Part 2/ })
+
+      const resetBtn = await screen.findByRole('button', { name: 'Reset to full video' })
+      await user.click(resetBtn)
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Reset to full video' })).not.toBeInTheDocument()
+      })
+    })
+
+    it('splits at an exact frame number when entered as #frame', async () => {
+      const sentBodies: Array<Record<string, unknown>> = []
+      server.use(
+        http.post('*/api/sources/:id/split', async ({ request }) => {
+          sentBodies.push((await request.clone().json()) as Record<string, unknown>)
+          return undefined
+        }),
+      )
+      const { user } = openApp('/sources/5')
+      await screen.findByRole('list', { name: 'Chapters' })
+
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      const atField = await screen.findByRole('textbox', { name: 'Split at' })
+      await user.clear(atField)
+      await user.type(atField, '#251')
+      await user.click(screen.getByRole('button', { name: 'Split here' }))
+      await screen.findByRole('link', { name: /Part 2/ })
+      expect(sentBodies).toEqual([{ at_frame: 251, name: null }])
+    })
   })
 })

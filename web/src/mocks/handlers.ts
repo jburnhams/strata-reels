@@ -284,6 +284,7 @@ export const paths = {
   projectSource: '/api/projects/:id/sources/:source',
   source: '/api/sources/:id',
   sourceSplit: '/api/sources/:id/split',
+  sourceResetClip: '/api/sources/:id/reset-clip',
   deleteChapter: '/api/sources/:id/chapters/:chapter',
   deleteScene: '/api/sources/:id/scenes/:scene',
   deleteShot: '/api/sources/:id/shots/:shot',
@@ -1302,14 +1303,37 @@ export const handlers = [
   http.post(at(paths.sourceSplit), async ({ params, request }) => {
     const s = sourceOf(params.id)
     if (!s) return notFound(`there is no source ${String(params.id)}`)
-    const body = (await request.json()) as { at: number; name?: string | null }
+    const body = (await request.json()) as { at?: number | null; at_frame?: number | null; name?: string | null }
     if (s.kind !== 'video') return refused(`${s.name} is not a video: only videos can be split`)
-    if (s.duration == null || !(body.at >= 0.1 && body.at <= s.duration - 0.1)) {
-      return refused(`split point ${body.at}s is out of range`)
+    if (s.duration == null) return refused(`${s.name} has no known duration to split`)
+    const fpsMatch = s.video?.rate?.match(/^(\d+)\/(\d+)$/)
+    const fps = fpsMatch ? Number(fpsMatch[1]) / Number(fpsMatch[2]) : Number(s.video?.rate ?? 0) || null
+    let splitOffsetS: number
+    let splitFrame: number | null = null
+    if (body.at_frame != null) {
+      if (!fps) return refused(`${s.name} has no frame rate to split by frame`)
+      const baseFrame = s.clip_start_frame ?? (s.clip_start != null ? Math.round(s.clip_start * fps) : 0)
+      splitFrame = baseFrame + body.at_frame
+      splitOffsetS = body.at_frame / fps
+      if (splitOffsetS < 0.1 || splitOffsetS > s.duration - 0.1) {
+        return refused(`split frame ${body.at_frame} is out of range`)
+      }
+    } else if (body.at != null) {
+      splitOffsetS = body.at
+      if (!(splitOffsetS >= 0.1 && splitOffsetS <= s.duration - 0.1)) {
+        return refused(`split point ${splitOffsetS}s is out of range`)
+      }
+      if (fps) {
+        const baseFrame = s.clip_start_frame ?? (s.clip_start != null ? Math.round(s.clip_start * fps) : 0)
+        splitFrame = baseFrame + Math.round(splitOffsetS * fps)
+        splitOffsetS = Math.round(splitOffsetS * fps) / fps
+      }
+    } else {
+      return refused('provide a split frame or timestamp')
     }
     const baseStart = s.clip_start ?? 0
     const oldEnd = s.clip_end ?? baseStart + s.duration
-    const splitAt = Math.round((baseStart + body.at) * 1e6) / 1e6
+    const splitAt = Math.round((baseStart + splitOffsetS) * 1e6) / 1e6
     const dot = s.name.lastIndexOf('.')
     const defaultName = dot > 0 ? `${s.name.slice(0, dot)} (Part 2)${s.name.slice(dot)}` : `${s.name} (Part 2)`
     const nextId = Math.max(...mock.sources.map(x => x.id)) + 1
@@ -1320,8 +1344,11 @@ export const handlers = [
       duration: Math.round((oldEnd - splitAt) * 1e6) / 1e6,
       clip_start: splitAt,
       clip_end: s.clip_end ?? null,
+      clip_start_frame: splitFrame,
+      clip_end_frame: s.clip_end_frame ?? null,
     }
     s.clip_end = splitAt
+    s.clip_end_frame = splitFrame
     s.duration = Math.round((splitAt - baseStart) * 1e6) / 1e6
     mock.sources.push(second)
     for (const p of mock.projects) {
@@ -1329,6 +1356,33 @@ export const handlers = [
       if (idx >= 0) p.sourceIds.splice(idx + 1, 0, second.id)
     }
     return HttpResponse.json({ first: s, second }, { status: 201 })
+  }),
+  http.post(at(paths.sourceResetClip), ({ params }) => {
+    const s = sourceOf(params.id)
+    if (!s) return notFound(`there is no source ${String(params.id)}`)
+    if (s.clip_start == null && s.clip_end == null && s.clip_start_frame == null && s.clip_end_frame == null) {
+      return refused(`${s.name} is already the full video`)
+    }
+    const existingWhole = mock.sources.find(
+      other => other.path === s.path && other.id !== s.id && other.clip_start == null && other.clip_end == null,
+    )
+    if (existingWhole) {
+      return refused(`cannot reset ${s.name}: full video ${existingWhole.name} (#${existingWhole.id}) already exists`)
+    }
+    s.clip_start = null
+    s.clip_end = null
+    s.clip_start_frame = null
+    s.clip_end_frame = null
+    if (s.group_id != null) {
+      const gid = s.group_id
+      s.group_id = null
+      const remaining = mockGroupMembers(gid)
+      if (remaining.length < 2) {
+        for (const r of remaining) r.group_id = null
+        mock.sourceGroups = mock.sourceGroups.filter(g => g.id !== gid)
+      }
+    }
+    return HttpResponse.json(s)
   }),
   http.delete(at(paths.deleteChapter), ({ params }) => mockDeleteSegment(params.id, 'chapter', Number(params.chapter))),
   http.delete(at(paths.deleteScene), ({ params }) => mockDeleteSegment(params.id, 'scene', Number(params.scene))),
