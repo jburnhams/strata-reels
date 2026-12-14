@@ -669,14 +669,36 @@ describe('a tape', () => {
       await user.click(await screen.findByRole('button', { name: 'Split here' }))
       await screen.findByRole('link', { name: /Part 2/ })
 
+      // After splitting at 1:30:06, the clipped duration is half; opening Split video shows 45:03.
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      expect(await screen.findByRole('textbox', { name: 'Split at' })).toHaveValue('45:03')
+      await user.keyboard('{Escape}')
+
       const resetBtn = await screen.findByRole('button', { name: 'Reset to full video' })
       await user.click(resetBtn)
       await waitFor(() => {
         expect(screen.queryByRole('button', { name: 'Reset to full video' })).not.toBeInTheDocument()
       })
+      expect(screen.queryByRole('link', { name: /Part 2/ })).not.toBeInTheDocument()
+
+      // Full duration is restored (midpoint back to 1:30:06 instead of 45:03).
+      await user.click(screen.getByRole('button', { name: 'Split video' }))
+      expect(await screen.findByRole('textbox', { name: 'Split at' })).toHaveValue('1:30:06')
+      await user.keyboard('{Escape}')
+
+      // Resetting a grouped part also dissolves/invalidates its SourceGroup.
+      const list = await screen.findByRole('list', { name: 'Chapters' })
+      await user.click(within(list).getByRole('button', { name: 'Delete scene 2' }))
+      const sceneDialog = await screen.findByRole('dialog', { name: 'Delete scene 2' })
+      await user.click(within(sceneDialog).getByRole('button', { name: 'Delete scene 2' }))
+      await screen.findByRole('list', { name: /Parts of/ })
+      await user.click(await screen.findByRole('button', { name: 'Reset to full video' }))
+      await waitFor(() => {
+        expect(screen.queryByRole('list', { name: /Parts of/ })).not.toBeInTheDocument()
+      })
     })
 
-    it('splits at an exact frame number when entered as #frame', async () => {
+    it('splits at an exact frame number from a sub-second playhead or #frame input', async () => {
       const sentBodies: Array<Record<string, unknown>> = []
       server.use(
         http.post('*/api/sources/:id/split', async ({ request }) => {
@@ -687,10 +709,16 @@ describe('a tape', () => {
       const { user } = openApp('/sources/5')
       await screen.findByRole('list', { name: 'Chapters' })
 
+      // Sub-second playhead time (10.04s at 25 fps = frame 251) prefills #251 directly.
+      const video = document.querySelector('video')
+      expect(video).not.toBeNull()
+      if (video) {
+        video.currentTime = 10.04
+        video.dispatchEvent(new Event('timeupdate'))
+      }
       await user.click(screen.getByRole('button', { name: 'Split video' }))
       const atField = await screen.findByRole('textbox', { name: 'Split at' })
-      await user.clear(atField)
-      await user.type(atField, '#251')
+      expect(atField).toHaveValue('#251')
       await user.click(screen.getByRole('button', { name: 'Split here' }))
       await screen.findByRole('link', { name: /Part 2/ })
       expect(sentBodies).toEqual([{ at_frame: 251, name: null }])

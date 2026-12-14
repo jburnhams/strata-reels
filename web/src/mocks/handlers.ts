@@ -121,6 +121,7 @@ export function startNaming() {
 
 const mockMotion = new Map<number, Record<string, unknown>>()
 const mockExports = new Map<string, Record<string, unknown>>()
+const mockRawDuration = new Map<string, number>()
 let nextRatingId = 1
 let nextExportId = 1
 
@@ -128,6 +129,7 @@ let nextExportId = 1
 export function resetMock() {
   mockMotion.clear()
   mockExports.clear()
+  mockRawDuration.clear()
   nextExportId = 1
   mock.sources = structuredClone(initialSources)
   mock.projects = initialProjects()
@@ -398,6 +400,7 @@ function mockDeleteSegment(rawId: unknown, level: 'chapter' | 'scene' | 'shot', 
   else seg = sc.scenes.flatMap(x => x.cuts).find(c => c.shot === index)
   if (!seg) return notFound(`${s.name} has no ${level} ${index + 1}`)
 
+  if (!mockRawDuration.has(s.path)) mockRawDuration.set(s.path, s.duration)
   const dur = s.duration
   const baseStart = s.clip_start ?? 0
   const oldEnd = s.clip_end ?? baseStart + dur
@@ -1306,6 +1309,7 @@ export const handlers = [
     const body = (await request.json()) as { at?: number | null; at_frame?: number | null; name?: string | null }
     if (s.kind !== 'video') return refused(`${s.name} is not a video: only videos can be split`)
     if (s.duration == null) return refused(`${s.name} has no known duration to split`)
+    if (!mockRawDuration.has(s.path)) mockRawDuration.set(s.path, s.duration)
     const fpsMatch = s.video?.rate?.match(/^(\d+)\/(\d+)$/)
     const fps = fpsMatch ? Number(fpsMatch[1]) / Number(fpsMatch[2]) : Number(s.video?.rate ?? 0) || null
     let splitOffsetS: number
@@ -1373,6 +1377,7 @@ export const handlers = [
     s.clip_end = null
     s.clip_start_frame = null
     s.clip_end_frame = null
+    s.duration = mockRawDuration.get(s.path) ?? initialSources.find(x => x.path === s.path)?.duration ?? s.duration
     if (s.group_id != null) {
       const gid = s.group_id
       s.group_id = null

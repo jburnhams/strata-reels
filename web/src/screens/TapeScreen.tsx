@@ -444,8 +444,11 @@ function TapeSteps({ id, run }: { id: number; run: Job<WorkflowRun> }) {
   )
 }
 
-/** Format seconds as `M:SS` (or `H:MM:SS`) so the pre-filled value round-trips through `parseSplitTime`. */
-function formatSplitTime(seconds: number): string {
+/** Format seconds as `M:SS` (or `H:MM:SS`), or `#frame` when `fps` is known and `seconds` is not on a whole second. */
+function formatSplitTime(seconds: number, fps?: number): string {
+  if (fps != null && Math.abs(seconds - Math.round(seconds)) >= 0.5 / fps) {
+    return `#${Math.max(0, Math.round(seconds * fps))}`
+  }
   const whole = Math.max(0, Math.round(seconds))
   const h = Math.floor(whole / 3600)
   const m = Math.floor((whole % 3600) / 60)
@@ -516,7 +519,6 @@ function SplitVideo({
   const fps = frameRate(source)
   const [open, setOpen] = useState(false)
   const [atText, setAtText] = useState('')
-  const [exactFrame, setExactFrame] = useState<number | null>(null)
   const [name, setName] = useState('')
   const action = useAsyncAction(
     async ({ at, atFrame, nextName }: { at: number; atFrame: number | null; nextName: string }) => {
@@ -535,10 +537,6 @@ function SplitVideo({
   )
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
-    if (exactFrame != null && fps != null) {
-      void action.run({ at: exactFrame / fps, atFrame: exactFrame, nextName: name })
-      return
-    }
     const { at, atFrame } = parseSplitPoint(atText, fps)
     void action.run({ at: at ?? -1, atFrame, nextName: name })
   }
@@ -553,8 +551,7 @@ function SplitVideo({
             const live = getPlayheadTime?.() ?? 0
             const playhead = live > 0 ? live : time
             const target = playhead > EDGE_S && playhead < duration - EDGE_S ? playhead : Math.round(duration / 2)
-            setAtText(formatSplitTime(target))
-            setExactFrame(fps != null ? Math.round(target * fps) : null)
+            setAtText(formatSplitTime(target, fps))
             setName('')
           }
         }}
@@ -570,19 +567,12 @@ function SplitVideo({
             label="Split at"
             hint={
               fps != null
-                ? 'Seconds, MM:SS, or #frame (defaults to the exact playhead frame). Ends this video here and creates a new one for the rest.'
+                ? 'Seconds, MM:SS, or #frame (defaults to the playhead). Ends this video here and creates a new one for the rest.'
                 : 'Seconds or MM:SS (defaults to the playhead). Ends this video here and creates a new one for the rest.'
             }
             error={action.fieldErrors.at ?? (action.phase === 'error' ? action.error : undefined)}
           >
-            <Input
-              value={atText}
-              onChange={e => {
-                setAtText(e.target.value)
-                setExactFrame(null)
-              }}
-              placeholder="1:23"
-            />
+            <Input value={atText} onChange={e => setAtText(e.target.value)} placeholder="1:23" />
           </Field>
           <Field label="Second video name" hint="Optional; defaults to Part 2.">
             <Input value={name} onChange={e => setName(e.target.value)} placeholder="Part 2" />

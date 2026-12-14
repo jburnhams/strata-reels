@@ -478,7 +478,23 @@ def reset_clip(db: Session, source: Source) -> Source:
     db.flush()
     if old_group_id is not None:
         _cleanup_small_group(db, old_group_id)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        other = db.scalars(
+            select(Source).where(
+                Source.fingerprint == source.fingerprint,
+                Source.id != source.id,
+                Source.clip_start.is_(None),
+                Source.clip_end.is_(None),
+            )
+        ).first()
+        if other is not None:
+            raise ValueError(
+                f"cannot reset {source.name}: full video {other.name} (#{other.id}) already exists"
+            ) from exc
+        raise
     return source
 
 
