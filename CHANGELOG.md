@@ -2,6 +2,11 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-14
+
+**Reusable VHS/archival audio cleanup and diagnostics (`app.audio_cleanup`, branch `vhs-audio-cleanup`).** Jonathan: add reusable audio cleanup code to `strata-reels` for removing PAL 50 Hz hum, 15.625 kHz scanline whine, VHS hiss carried by `sfx` stems, and camcorder AGC dynamic squashing.
+- `src/app/audio_cleanup.py` **new**, `tests/unit/test_audio_cleanup.py` **new**, `AGENTS.md`: added `AudioCleanupParams`, `SfxCleanupParams`, `AudioDiagnostics`, `build_speech_filter`, `build_sfx_filter`, `clean_audio_file`, `clean_speech_stem`, `clean_sfx_stem`, and `measure_diagnostics` with real-ffmpeg unit tests verifying hum, scanline whine, and high-frequency hiss attenuation.
+
 ## 2026-12-13
 
 **Project resolution, film grain, and cached full-pipeline exports at source, chapter, scene, and cut levels (branch `full-pipeline-export`).** Jonathan: add project-level output resolution (vertical lines, horizontal width computed from source aspect ratio) and film grain settings, plus full-pipeline Export buttons (upscale/enhance + colour/look + optional film grain) at the source video, chapter, scene, and cut levels backed by background jobs with content-addressed caching and live status.
