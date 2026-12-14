@@ -401,3 +401,92 @@ def test_sources_frame_rate_and_clip_bounds_edge_cases(engine: Engine, tmp_path)
         assert projects.contains(s, proj, v_src) is False
         with pytest.raises(KeyError, match="not in the project"):
             projects.set_source_look(s, proj, v_src, None, 1.0)
+
+
+def test_reset_clip_restores_full_video_and_guards_duplicates(client: TestClient, engine: Engine, tmp_path):
+    with Session(engine) as s:
+        f = tmp_path / "reset-me.mkv"
+        f.write_bytes(b"reset-bytes" * 100)
+        src, _ = sources.add(s, str(f), probe=answer(TAPE))
+        s.commit()
+        src_id = src.id
+        full_dur = src.duration
+
+    # Unclipped source cannot be reset; missing source is 404.
+    assert client.post(f"/api/sources/{src_id}/reset-clip").status_code == 400
+    assert client.post("/api/sources/999999/reset-clip").status_code == 404
+
+    split_res = client.post(f"/api/sources/{src_id}/split", json={"at": 30.0})
+    assert split_res.status_code == 201
+    second_id = split_res.json()["second"]["id"]
+
+    # Group both parts so we verify reset-clip dissolves a 2-member group.
+    grp_res = client.post("/api/source-groups", json={"source_ids": [src_id, second_id], "name": "Parts"})
+    assert grp_res.status_code == 201
+    grp_id = grp_res.json()["id"]
+
+    reset_res = client.post(f"/api/sources/{src_id}/reset-clip")
+    assert reset_res.status_code == 200
+    body = reset_res.json()
+    assert body["clip_start"] is None
+    assert body["clip_end"] is None
+    assert body["clip_start_frame"] is None
+    assert body["clip_end_frame"] is None
+    assert body["duration"] == full_dur
+    assert body["group_id"] is None
+
+    # The 2-member group was dissolved, and resetting the sibling now fails because the full video exists.
+    assert client.get(f"/api/source-groups/{grp_id}").status_code == 404
+    dup_res = client.post(f"/api/sources/{second_id}/reset-clip")
+    assert dup_res.status_code == 400
+    assert "already exists" in dup_res.json()["detail"]
+
+    with Session(engine) as s:
+        ghost = Source(fingerprint="ff", path="/nope", name="nope.mkv", size=1, duration=10.0, probe={})
+        ghost.id = 999999
+        with pytest.raises(KeyError, match="no source"):
+            sources.reset_clip(s, ghost)
+
+
+def test_split_by_frame_number_is_exact(client: TestClient, engine: Engine, tmp_path):
+    with Session(engine) as s:
+        f = tmp_path / "pal-frames.mkv"
+        f.write_bytes(b"frame-bytes" * 100)
+        src, _ = sources.add(s, str(f), probe=answer(TAPE))
+        s.commit()
+        src_id = src.id
+
+    # Split at exact frame 251 (10.04s at 25 fps), then split Part 2 at relative frame 100 (14.04s = frame 351).
+    res1 = client.post(f"/api/sources/{src_id}/split", json={"at_frame": 251})
+    assert res1.status_code == 201
+    p1 = res1.json()["first"]
+    p2 = res1.json()["second"]
+    assert p1["clip_end_frame"] == 251
+    assert p1["clip_end"] == 10.04
+    assert p2["clip_start_frame"] == 251
+    assert p2["clip_start"] == 10.04
+
+    res2 = client.post(f"/api/sources/{p2['id']}/split", json={"at_frame": 100})
+    assert res2.status_code == 201
+    p2_a = res2.json()["first"]
+    p2_b = res2.json()["second"]
+    assert p2_a["clip_start_frame"] == 251
+    assert p2_a["clip_end_frame"] == 351
+    assert p2_b["clip_start_frame"] == 351
+
+    # Out-of-range frame and missing both at/at_frame return 400.
+    assert client.post(f"/api/sources/{src_id}/split", json={"at_frame": 1}).status_code == 400
+    assert client.post(f"/api/sources/{src_id}/split", json={}).status_code == 400
+
+    # Video without frame rate rejects at_frame.
+    no_rate_probe = {
+        "format": {"duration": "20.0", "size": "1000", "format_name": "matroska,webm"},
+        "streams": [{"index": 0, "codec_type": "video", "codec_name": "h264", "width": 720, "height": 576}],
+    }
+    with Session(engine) as s:
+        f2 = tmp_path / "norate.mkv"
+        f2.write_bytes(b"norate" * 100)
+        nr, _ = sources.add(s, str(f2), probe=answer(no_rate_probe))
+        s.commit()
+        nr_id = nr.id
+    assert client.post(f"/api/sources/{nr_id}/split", json={"at_frame": 10}).status_code == 400

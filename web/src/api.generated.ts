@@ -1513,6 +1513,23 @@ export interface paths {
         patch: operations["patch_source_rating_api_sources__source_id__ratings__rating_id__patch"];
         trace?: never;
     };
+    "/api/sources/{source_id}/reset-clip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Reset Source Clip */
+        post: operations["post_reset_source_clip_api_sources__source_id__reset_clip_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}/scenes": {
         parameters: {
             query?: never;
@@ -4528,7 +4545,9 @@ export interface components {
         /** SplitSourceIn */
         SplitSourceIn: {
             /** At */
-            at: number;
+            at?: number | null;
+            /** At Frame */
+            at_frame?: number | null;
             /** Name */
             name?: string | null;
         };
@@ -8438,6 +8457,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RatingChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_reset_source_clip_api_sources__source_id__reset_clip_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Described"];
                 };
             };
             /** @description Validation Error */

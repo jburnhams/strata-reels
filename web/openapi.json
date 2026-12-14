@@ -5768,8 +5768,26 @@
    "SplitSourceIn": {
     "properties": {
      "at": {
-      "title": "At",
-      "type": "number"
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "At"
+     },
+     "at_frame": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "At Frame"
      },
      "name": {
       "anyOf": [
@@ -5783,9 +5801,6 @@
       "title": "Name"
      }
     },
-    "required": [
-     "at"
-    ],
     "title": "SplitSourceIn",
     "type": "object"
    },
@@ -12580,6 +12595,45 @@
      }
     },
     "summary": "Patch Source Rating"
+   }
+  },
+  "/api/sources/{source_id}/reset-clip": {
+   "post": {
+    "operationId": "post_reset_source_clip_api_sources__source_id__reset_clip_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Described"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Reset Source Clip"
    }
   },
   "/api/sources/{source_id}/scenes": {
