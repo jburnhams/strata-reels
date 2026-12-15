@@ -31,7 +31,7 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <ToProjects /> },
       { path: 'projects', element: <ProjectsScreen /> },
-      { path: 'projects/:projectId', element: <ProjectScreen /> },
+      { path: 'projects/:projectId', element: <ProjectScreen />, handle: { wide: true } },
       { path: 'projects/:projectId/sources/:id', element: <TapeScreen />, handle: { wide: true } },
       { path: 'projects/:projectId/reels/:id', element: <ReelScreen />, handle: { wide: true } },
       // Older links, from before projects: the tape and the reel are the same pages, without a project to go back to.

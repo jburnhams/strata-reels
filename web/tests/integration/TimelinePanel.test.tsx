@@ -253,7 +253,9 @@ describe('Timeline tab', () => {
     await user.click(screen.getByRole('switch', { name: 'Mute Speech' }))
     await user.click(screen.getByRole('button', { name: 'Apply sound' }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toEqual([{ stem: 'speech', gain_db: 0, mute: true }]))
-    // The stem has its own lane under the shot, and its bar names it muted; pressing it chooses the shot again.
+    // The stem has its own sub-lane under the shot (collapsed by default); unfolding reveals its bar, which chooses the shot.
+    expect(screen.queryByRole('button', { name: /Speech \(muted\)/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Unfold Video' }))
     const bar = await screen.findByRole('button', { name: /Speech \(muted\)/ })
     await user.click(bar)
     expect(screen.getByRole('region', { name: 'Sound of the chosen shot' })).toBeInTheDocument()
@@ -503,22 +505,56 @@ describe('Timeline tab', () => {
 
   it('switches the live preview camera and toggles video lane visibility', async () => {
     setupMultiCam()
-    const { user } = openApp('/projects/1?tab=timeline')
-    expect(await screen.findByRole('button', { name: 'Play preview' })).toBeInTheDocument()
+    const cwSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000)
+    try {
+      const { user } = openApp('/projects/1?tab=timeline')
+      expect(await screen.findByRole('button', { name: 'Play preview' })).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Show cam2.mp4' }))
-    expect(screen.getByText('Video 2: cam2.mp4')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Show cam2.mp4' }))
+      expect(screen.getByText('Video 2: cam2.mp4')).toBeInTheDocument()
+      // Pressing Show again toggles back to Auto (top visible video)
+      await user.click(screen.getByRole('button', { name: 'Show cam2.mp4' }))
+      expect(screen.getByText(`Video 1: ${TAPE}`)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: `Disable video on Video 1 · ${TAPE}` }))
-    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.video_mute).toBe(true))
-    await user.click(await screen.findByRole('button', { name: `Enable video on Video 1 · ${TAPE}` }))
-    await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.video_mute).toBeUndefined())
+      // Manual zoom in/out, keyboard zoom on the timeline, and Fit to view (with non-zero measured width)
+      const tl = screen.getByRole('group', { name: 'Project timeline' })
+      const barWidth = () => {
+        const bars = Array.from(tl.querySelectorAll<HTMLElement>('[style*="px"]'))
+        const widths = bars.map(b => parseFloat(b.style.width)).filter(n => Number.isFinite(n) && n > 0)
+        return widths[0] ?? 0
+      }
+      const fitWidth = barWidth()
+      expect(fitWidth).toBeGreaterThan(0)
+      await user.click(screen.getByRole('button', { name: 'Zoom in' }))
+      const zoomedInWidth = barWidth()
+      expect(zoomedInWidth).toBeGreaterThan(fitWidth)
+      await user.click(screen.getByRole('button', { name: 'Zoom out' }))
+      expect(barWidth()).toBeLessThan(zoomedInWidth)
+      const { fireEvent } = await import('@testing-library/react')
+      fireEvent.keyDown(tl, { key: '+' })
+      expect(barWidth()).toBeGreaterThan(fitWidth)
+      await user.click(screen.getByRole('button', { name: 'Fit to view' }))
+      expect(barWidth()).toBe(fitWidth)
+
+      await user.click(screen.getByRole('button', { name: `Disable video on Video 1 · ${TAPE}` }))
+      await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.video_mute).toBe(true))
+      await user.click(await screen.findByRole('button', { name: `Enable video on Video 1 · ${TAPE}` }))
+      await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.video_mute).toBeUndefined())
+    } finally {
+      cwSpy.mockRestore()
+    }
   })
 
   it('toggles grouped main audio and stem sub-lanes under a video lane', async () => {
     setupMultiCam()
     const { user } = openApp('/projects/1?tab=timeline')
+    const unfold = await screen.findByRole('button', { name: `Unfold Video 1 · ${TAPE}` })
+    const tl = screen.getByRole('group', { name: 'Project timeline' })
+    expect(within(tl).queryByText(/Speech/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: `Enable Speech on Video 1 · ${TAPE}` })).not.toBeInTheDocument()
+    await user.click(unfold)
     expect(await screen.findByRole('button', { name: `Enable Speech on Video 1 · ${TAPE}` })).toBeInTheDocument()
+    expect(within(tl).getByText('Main audio')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: `Mute main audio on Video 1 · ${TAPE}` }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.mute).toBe(true))
@@ -529,6 +565,10 @@ describe('Timeline tab', () => {
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toEqual([{ stem: 'speech', gain_db: 0, mute: false }]))
     await user.click(await screen.findByRole('button', { name: `Disable Speech on Video 1 · ${TAPE}` }))
     await waitFor(() => expect(mock.timelines[1]?.at(-1)?.doc.shots[0]?.stems).toEqual([{ stem: 'speech', gain_db: 0, mute: true }]))
+
+    // Folding collapses the sub-lanes back away
+    await user.click(screen.getByRole('button', { name: `Fold Video 1 · ${TAPE}` }))
+    expect(screen.queryByRole('button', { name: `Enable Speech on Video 1 · ${TAPE}` })).not.toBeInTheDocument()
   })
 
   it('toggles mute on a standalone audio lane', async () => {
@@ -561,6 +601,8 @@ describe('Timeline tab', () => {
     setupMultiCam()
     const { user } = openApp('/projects/1?tab=timeline')
 
+    // Groups are collapsed by default; unfold Video 1 to access its Main audio and stem controls
+    await user.click(await screen.findByRole('button', { name: `Unfold Video 1 · ${TAPE}` }))
     // By default, video-level Main audio Normalise is checked, while stem and standalone audio Normalise are unchecked
     const v1Norm = await screen.findByRole('checkbox', { name: `Normalise main audio on Video 1 · ${TAPE}` })
     const a1Norm = screen.getByRole('checkbox', { name: 'Normalise Audio · jingle.mp3' })

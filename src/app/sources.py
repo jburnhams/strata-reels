@@ -344,12 +344,22 @@ def _insert_after_in_projects(db: Session, source: Source, second: Source) -> No
         )
 
 
-def split(db: Session, source: Source, at: float, *, name: str | None = None) -> tuple[Source, Source]:
-    """Split a video `source` at `at` seconds (relative to the start of `source`).
+def split(
+    db: Session,
+    source: Source,
+    at: float | None = None,
+    *,
+    at_frame: int | None = None,
+    name: str | None = None,
+) -> tuple[Source, Source]:
+    """Split a video `source` at `at_frame` frames (or `at` seconds) relative to the start of `source`.
 
-    Ends `source` at `at` (`clip_end`) and creates a new `Source` record referencing the same underlying file from `at`
-    to the previous end, adding the new source to every project `source` belongs to right after it. Raises `ValueError`
-    for non-video sources or an out-of-range split point."""
+    Prefers exact integer frame numbers when `at_frame` is given (or derives them from `video_rate(source)`). Ends
+    `source` at the split point (`clip_end`/`clip_end_frame`) and creates a new `Source` record referencing the same
+    underlying file from the split point to the previous end, adding the new source to every project `source` belongs
+    to right after it. Raises `ValueError` for non-video sources or an out-of-range split point."""
+    if at_frame is None and at is None:
+        raise ValueError("provide a split frame or timestamp")
     # Lock and reload `source` so concurrent splits on the same video cannot compute overlapping intervals.
     locked = db.scalars(select(Source).where(Source.id == source.id).with_for_update()).first()
     if locked is None:
@@ -360,8 +370,6 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
     dur = source.duration
     if dur is None or dur <= MIN_SPLIT_S * 2:
         raise ValueError(f"{source.name} has no known duration to split")
-    if not (MIN_SPLIT_S <= at <= dur - MIN_SPLIT_S):
-        raise ValueError(f"split point {at:.2f}s must be between {MIN_SPLIT_S:.1f}s and {dur - MIN_SPLIT_S:.2f}s")
 
     base_start, old_end = clip_bounds(source)
     raw_dur = raw_duration(source)
@@ -369,10 +377,24 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
     rate = video_rate(source)
     base_frame, old_end_frame = clip_frame_bounds(source)
     if rate is not None:
-        rel_frame = rate.frame_at(rate.snap(mediatime.rational(f"{float(at):.6f}")))
+        if at_frame is not None:
+            rel_frame = int(at_frame)
+        else:
+            if at is None:
+                raise ValueError("provide a split frame or timestamp")
+            if not (MIN_SPLIT_S <= at <= dur - MIN_SPLIT_S):
+                raise ValueError(
+                    f"split point {at:.2f}s must be between {MIN_SPLIT_S:.1f}s and {dur - MIN_SPLIT_S:.2f}s"
+                )
+            rel_frame = rate.frame_at(rate.snap(mediatime.rational(f"{float(at):.6f}")))
         split_frame: int | None = base_frame + rel_frame
         total_end_frame = _total_end_frame(source, rate, effective_end, old_end_frame)
-        if split_frame - base_frame < MIN_PART_FRAMES or total_end_frame - split_frame < MIN_PART_FRAMES:
+        if rel_frame < MIN_PART_FRAMES or total_end_frame - split_frame < MIN_PART_FRAMES:
+            if at_frame is not None or at is None:
+                max_frame = total_end_frame - base_frame - MIN_PART_FRAMES
+                raise ValueError(
+                    f"split frame {rel_frame} must be between {MIN_PART_FRAMES} and {max_frame} for {source.name}"
+                )
             raise ValueError(
                 f"split point {at:.2f}s must leave at least {MIN_PART_FRAMES} frames on each side of {source.name}"
             )
@@ -380,6 +402,12 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
         base_exact = float(rate.time_of(base_frame))
         second_dur = round(float(rate.time_of(total_end_frame - split_frame)), 6)
     else:
+        if at_frame is not None:
+            raise ValueError(f"{source.name} has no frame rate to split by frame")
+        if at is None:
+            raise ValueError("provide a split frame or timestamp")
+        if not (MIN_SPLIT_S <= at <= dur - MIN_SPLIT_S):
+            raise ValueError(f"split point {at:.2f}s must be between {MIN_SPLIT_S:.1f}s and {dur - MIN_SPLIT_S:.2f}s")
         split_frame = None
         split_file_t = round(base_start + float(at), 6)
         base_exact = base_start
@@ -413,6 +441,61 @@ def split(db: Session, source: Source, at: float, *, name: str | None = None) ->
     _insert_after_in_projects(db, source, second)
     db.commit()
     return source, second
+
+
+def reset_clip(db: Session, source: Source) -> Source:
+    """Clear sub-clip bounds on `source`, restoring it to the full underlying file duration.
+
+    Removes `source` from any `SourceGroup` (dissolving the group if fewer than two members remain) and raises
+    `ValueError` if `source` is not clipped or if another unclipped `Source` for the same file already exists."""
+    locked = db.scalars(select(Source).where(Source.id == source.id).with_for_update()).first()
+    if locked is None:
+        raise KeyError(f"there is no source {source.id}")
+    source = locked
+    if not is_clipped(source):
+        raise ValueError(f"{source.name} is already the full video")
+
+    existing_whole = db.scalars(
+        select(Source).where(
+            Source.fingerprint == source.fingerprint,
+            Source.id != source.id,
+            Source.clip_start.is_(None),
+            Source.clip_end.is_(None),
+        )
+    ).first()
+    if existing_whole is not None:
+        raise ValueError(
+            f"cannot reset {source.name}: full video {existing_whole.name} (#{existing_whole.id}) already exists"
+        )
+
+    source.clip_start = None
+    source.clip_end = None
+    source.clip_start_frame = None
+    source.clip_end_frame = None
+    source.duration = raw_duration(source)
+    old_group_id = source.group_id
+    source.group_id = None
+    db.flush()
+    if old_group_id is not None:
+        _cleanup_small_group(db, old_group_id)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        other = db.scalars(
+            select(Source).where(
+                Source.fingerprint == source.fingerprint,
+                Source.id != source.id,
+                Source.clip_start.is_(None),
+                Source.clip_end.is_(None),
+            )
+        ).first()
+        if other is not None:
+            raise ValueError(
+                f"cannot reset {source.name}: full video {other.name} (#{other.id}) already exists"
+            ) from exc
+        raise
+    return source
 
 
 def delete_span(

@@ -329,6 +329,10 @@ def test_multilane_video_and_audio_shots_overlap_across_lanes_but_not_on_the_sam
     # Moving back to lane 0 after v0 ends clears the explicit `lane` key.
     back = td.move(moved, shot=v1[0], at="10", lane=0)
     assert "lane" not in td.by_id(back, v1[0])
+    # Adding a video with no explicit `at` appends to the end of the whole timeline across all lanes.
+    stacked, _ = td.add(doc, 4, [("0", "5")], how="source", name="Late.mp4", at="20", lane=1, domain="video")
+    appended, late_ids = td.add(stacked, 5, [("0", "3")], how="source", name="Next.mp4", lane=0, domain="video")
+    assert td.by_id(appended, late_ids[0])["at"] == "25"
     assert td.shot_domain(td.by_id(back, a0[0])) == "audio"
     assert td.shot_lane(td.by_id(back, v0[0])) == 0
     # Helpers validate corrupt lane/domain values, and group moves refuse lane changes.

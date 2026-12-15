@@ -14,8 +14,8 @@
 //   ungrouping act on the selection.
 // - Layout is plain panes in a grid, not a Workspace: v1 has one editing view and no pane the person would resize or fold yet.
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CornerDownRight, Eye, EyeOff, Monitor, Volume2, VolumeX } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { Eye, EyeOff, Monitor, Volume2, VolumeX } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   AsyncButton,
@@ -123,13 +123,20 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [position, setPosition] = useState(0)
   const [activeVideoLane, setActiveVideoLane] = useState<number | null>(null)
+  const [unfoldedLanes, setUnfoldedLanes] = useState<ReadonlySet<string>>(() => new Set())
   const [alignReport, setAlignReport] = useState<AlignTimeline | null>(null)
   const [liveSubPct, setLiveSubPct] = useState<number | null>(null)
   const [liveGains, setLiveGains] = useState<Record<string, number>>({})
   const [liveNorms, setLiveNorms] = useState<Record<string, boolean>>({})
   const editQueueRef = useRef<Promise<void>>(Promise.resolve())
   const genRef = useRef(new Map<string, number>())
-  const zoom = useTimelineZoom({ initial: 1, min: 0.02, max: 120 })
+  const timelineWrapRef = useRef<HTMLDivElement | null>(null)
+  const [trackWidth, setTrackWidth] = useState(0)
+  const [autoFit, setAutoFit] = useState(true)
+  // Room past the last shot, or nothing could be moved later: the axis is always a little longer than the edit.
+  const end = Math.max(tl.duration_seconds + 30, 60)
+  const fitWidth = trackWidth > 0 ? trackWidth : 900
+  const zoom = useTimelineZoom({ initial: fitWidth / end, min: 0.02, max: 120 })
   const player = useRef<EditListState | null>(null)
 
   const levelsQuery = useQuery({
@@ -278,7 +285,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
     const f = isFilterItem(id) ? filterById.get(filterOfItem(id)) : undefined
     if (f) return void send.run(filterEditOfChange(f, next))
     // Every item the Timeline reports is one of `doc.shots`, so the shot is there.
-    void send.run(editOfChange(byId.get(id) as DocShot, next))
+    void send.run(editOfChange(byId.get(id) as DocShot, next, doc.shots))
   }
   const onGroupMove = (groupId: string, by: number) => {
     void send.run({ op: 'move', group: groupId, at: text(groupStart(doc, groupId) + by) })
@@ -399,9 +406,9 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
         builtLanes.push({
           id: subId,
           label: stemLabel(st),
+          parent: laneId,
           header: (
-            <span className="flex flex-wrap items-center gap-1 pl-2">
-              <CornerDownRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="flex flex-wrap items-center gap-1">
               {iconBtn(
                 isOn ? `Disable ${stemLabel(st)} on ${parentLabel}` : `Enable ${stemLabel(st)} on ${parentLabel}`,
                 isOn,
@@ -473,7 +480,7 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
             )}
             {videoNums.length > 1 &&
               iconBtn(`Show ${nameOf(lead.source_id)}`, isFocused, <Monitor className="size-3.5" aria-hidden="true" />, () =>
-                setActiveVideoLane(n),
+                setActiveVideoLane(isFocused ? null : n),
               )}
           </span>
         ),
@@ -496,9 +503,9 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
       builtLanes.push({
         id: mainLaneId,
         label: 'Main audio',
+        parent: laneId,
         header: (
-          <span className="flex flex-wrap items-center gap-1 pl-2">
-            <CornerDownRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="flex flex-wrap items-center gap-1">
             {iconBtn(
               isMainOn ? `Mute main audio on ${baseLabel}` : `Enable main audio on ${baseLabel}`,
               isMainOn,
@@ -579,7 +586,45 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   }, [doc, videoNums, audioNums, nameOf, availableStemsBySource, activeVideoLane, send, liveGains, liveNorms, commitGain, commitNorm])
 
   const lanes = useMemo(() => lanesWithFilters(groupedLanes, filters), [groupedLanes, filters])
-  const allItems = useMemo(() => [...items, ...filterItems(filters)], [items, filters])
+  const foldedLanes = useMemo(() => {
+    const parents = new Set(lanes.flatMap(l => (l.parent === undefined ? [] : [l.parent])))
+    const out = new Set<string>()
+    for (const id of parents) if (!unfoldedLanes.has(id)) out.add(id)
+    return out
+  }, [lanes, unfoldedLanes])
+  // Exclude sub-lane items of folded parents so dragging a video snaps to other videos' edges rather than its own hidden audio bar.
+  const visibleItems = useMemo(() => {
+    const parentByLane = new Map(lanes.map(l => [l.id, l.parent]))
+    return items.filter(i => {
+      const p = parentByLane.get(i.lane)
+      return p === undefined || !foldedLanes.has(p)
+    })
+  }, [items, lanes, foldedLanes])
+  const allItems = useMemo(() => [...visibleItems, ...filterItems(filters)], [visibleItems, filters])
+  const snapPoints = useMemo(() => [0], [])
+  const onFoldChange = useCallback((laneId: string, isFolded: boolean) => {
+    setUnfoldedLanes(prev => {
+      const next = new Set(prev)
+      if (isFolded) next.delete(laneId)
+      else next.add(laneId)
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    const wrap = timelineWrapRef.current as HTMLDivElement
+    const ruler = wrap.querySelector('[data-ruler]') as HTMLElement
+    const target = (ruler.parentElement as HTMLElement).parentElement as HTMLElement
+    const measure = () => setTrackWidth(target.clientWidth)
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(target)
+    return () => ro.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (autoFit) zoom.setZoom(fitWidth / Math.max(end, 1e-6))
+  }, [autoFit, fitWidth, end, zoom.setZoom])
 
   const clips = useMemo(
     () =>
@@ -594,8 +639,6 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
   )
   const first = project.members.find(m => m.id === primaryShots[0]?.source_id) ?? project.members[0]
   const effectiveAspect = projectAspect ?? aspectNumber(first)
-  // Room past the last shot, or nothing could be moved later: the axis is always a little longer than the edit.
-  const end = Math.max(tl.duration_seconds + 30, 60)
 
   const savedSubPct = Math.round((refAudio && doc.subtract_audio?.reference_shot_id === refAudio.id ? doc.subtract_audio.amount : 0) * 100)
   const displaySubPct = liveSubPct ?? savedSubPct
@@ -693,7 +736,22 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
           <Button variant="outline" disabled={selected.size === 0} onPress={() => onDelete([...selected])}>
             Delete selection
           </Button>
-          <TimelineZoomControls zoom={{ zoomIn: zoom.zoomIn, zoomOut: zoom.zoomOut, fit: () => zoom.fit(900, end) }} />
+          <TimelineZoomControls
+            zoom={{
+              zoomIn: () => {
+                setAutoFit(false)
+                zoom.zoomIn()
+              },
+              zoomOut: () => {
+                setAutoFit(false)
+                zoom.zoomOut()
+              },
+              fit: () => {
+                setAutoFit(true)
+                zoom.fit(fitWidth, end)
+              },
+            }}
+          />
         </div>
         {refAudio && (
           <div className="flex flex-wrap items-center gap-6 rounded-panel border border-border bg-muted/30 px-3 py-2">
@@ -763,34 +821,43 @@ function Editor({ project, tl }: { project: ProjectDetail; tl: TimelineState }) 
             </ul>
           </Alert>
         )}
-        <Timeline
-          label="Project timeline"
-          lanes={lanes}
-          items={allItems}
-          groups={groups}
-          to={end}
-          zoom={zoom.zoom}
-          onZoomChange={zoom.setZoom}
-          position={position}
-          onPositionChange={setPosition}
-          selectedIds={selected}
-          // A press on a stem's bar chooses its shot: the sound is edited with the shot, below.
-          onSelect={ids => setSelected(new Set(ids.map(i => (isFilterItem(i) ? i : shotOfItem(i)))))}
-          validate={(id, next) => {
-            const f = isFilterItem(id) ? filterById.get(filterOfItem(id)) : undefined
-            if (f) return validateFilterChange(f, next)
-            if (id.includes(':')) return 'Move the shot, not its sound.'
-            return validateShotChange(byId.get(id) as DocShot, next)
-          }}
-          onItemChange={onItemChange}
-          onGroupMove={onGroupMove}
-          validateGroupMove={noGroupOverlap(items)}
-          onDelete={onDelete}
-          minLength={0.1}
-          step={0.5}
-          formatTime={format.runningTime}
-          empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape.</EmptyState>}
-        />
+        <div ref={timelineWrapRef} className="min-w-0">
+          <Timeline
+            label="Project timeline"
+            lanes={lanes}
+            items={allItems}
+            groups={groups}
+            folded={foldedLanes}
+            onFoldChange={onFoldChange}
+            to={end}
+            zoom={zoom.zoom}
+            onZoomChange={z => {
+              setAutoFit(false)
+              zoom.setZoom(z)
+            }}
+            position={position}
+            onPositionChange={setPosition}
+            selectedIds={selected}
+            // A press on a stem's bar chooses its shot: the sound is edited with the shot, below.
+            onSelect={ids => setSelected(new Set(ids.map(i => (isFilterItem(i) ? i : shotOfItem(i)))))}
+            validate={(id, next) => {
+              const f = isFilterItem(id) ? filterById.get(filterOfItem(id)) : undefined
+              if (f) return validateFilterChange(f, next)
+              if (id.includes(':')) return 'Move the shot, not its sound.'
+              return validateShotChange(byId.get(id) as DocShot, next)
+            }}
+            onItemChange={onItemChange}
+            onGroupMove={onGroupMove}
+            validateGroupMove={noGroupOverlap(items)}
+            onDelete={onDelete}
+            snap
+            snapPoints={snapPoints}
+            minLength={0.1}
+            step={0.5}
+            formatTime={format.runningTime}
+            empty={<EmptyState title="Nothing on the timeline yet">Add a chapter, scene or shot from a tape.</EmptyState>}
+          />
+        </div>
       </section>
       <FilterPanel
         filters={filters}
