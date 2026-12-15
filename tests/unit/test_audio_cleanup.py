@@ -149,3 +149,56 @@ def test_measure_diagnostics_short_and_windowed(tmp_path: Path) -> None:
 
     # Empty frequency band helper returns floor
     assert audio_cleanup._band_db(np.ones(4), np.array([0.0, 10.0, 20.0, 30.0]), 100.0, 200.0) == -180.0
+
+
+def test_splice_bypass_spans_edge_middle_and_validation(tmp_path: Path) -> None:
+    sr = audio_cleanup.SAMPLE_RATE
+    n = sr  # 1.0 s
+    # Constant DC-like levels make exact envelope checking deterministic:
+    # cleaned = 0.0, raw = 0.5 -> mixed equals 0.5 * weight.
+    raw = _write_test_flac(tmp_path / "raw.flac", np.full(n, 0.5, dtype=np.float32), sample_rate=sr)
+    cleaned = _write_test_flac(tmp_path / "cleaned.flac", np.zeros(n, dtype=np.float32), sample_rate=sr)
+
+    # Edge span starting at t=0 (0.0 -> 0.25s) plus middle span (0.55 -> 0.80s) with 0.10s crossfade.
+    dst = tmp_path / "spliced.flac"
+    out = audio_cleanup.splice_bypass_spans(
+        raw,
+        cleaned,
+        dst,
+        [(0.0, 0.25), (0.55, 0.80)],
+        crossfade_s=0.10,
+        raw_gain_db=0.0,
+        sample_rate=sr,
+    )
+    assert out == str(dst)
+    mixed = np.asarray(stems._read_f32_mono(str(dst), sample_rate=sr), dtype=np.float64)
+
+    # At t=0.01s (inside leading span), no fade-in attenuation -> full raw amplitude ~0.5
+    assert mixed[int(0.01 * sr)] == pytest.approx(0.5, abs=0.01)
+    # At t=0.40s (between spans), pure cleaned -> ~0.0
+    assert mixed[int(0.40 * sr)] == pytest.approx(0.0, abs=0.01)
+    # At t=0.55s (midpoint of fade-in), raised-cosine hits 0.5 -> 0.25 amplitude, with no step jump
+    mid_in = int(0.55 * sr)
+    assert mixed[mid_in] == pytest.approx(0.25, abs=0.02)
+    assert abs(mixed[mid_in + 1] - mixed[mid_in]) < 0.01
+    # At t=0.675s (centre of middle span), full raw amplitude ~0.5
+    assert mixed[int(0.675 * sr)] == pytest.approx(0.5, abs=0.01)
+    # At t=0.95s (after middle span), pure cleaned -> ~0.0
+    assert mixed[int(0.95 * sr)] == pytest.approx(0.0, abs=0.01)
+
+    # Short span where fade-in and fade-out overlap + out-of-range span ignored
+    short_dst = tmp_path / "short_splice.flac"
+    audio_cleanup.splice_bypass_spans(
+        raw, cleaned, short_dst, [(0.45, 0.49), (2.0, 3.0)], crossfade_s=0.20, sample_rate=sr
+    )
+    assert short_dst.is_file()
+
+    # Validation errors
+    with pytest.raises(ValueError, match="crossfade_s"):
+        audio_cleanup.splice_bypass_spans(raw, cleaned, dst, [(0.0, 0.1)], crossfade_s=-0.1)
+    with pytest.raises(ValueError, match="raw_gain_db"):
+        audio_cleanup.splice_bypass_spans(raw, cleaned, dst, [(0.0, 0.1)], raw_gain_db=float("nan"))
+    with pytest.raises(ValueError, match="sample_rate"):
+        audio_cleanup.splice_bypass_spans(raw, cleaned, dst, [(0.0, 0.1)], sample_rate=0)
+    with pytest.raises(ValueError, match="bypass span"):
+        audio_cleanup.splice_bypass_spans(raw, cleaned, dst, [(0.5, 0.2)])

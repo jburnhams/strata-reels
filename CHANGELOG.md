@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-15
+
+**Reusable archival/4K mastering helpers: bypass-span audio splicing, VapourSynth 60 fps interpolation, pre-upscale aspect cropping, and monotonic `video-refine` frame alignment (branch `vhs-audio-cleanup`).** Jonathan: extract the reusable audio/video mastering code written during archival VHS + modern clip editing into `strata-reels`, with comments documenting real-world gotchas and tweaks.
+- `src/app/audio_cleanup.py`, `tests/unit/test_audio_cleanup.py`: added `splice_bypass_spans` to splice a lightly notched raw track back over spans where neural speech separation (`mossformer2-sep`) routes expressive vocalisations (laughter, children's shrieks) into `sfx`, with smooth raised-cosine crossfades and edge-span handling.
+- `src/app/video_interp.py` **new**, `tests/unit/test_video_interp.py` **new**: added `InterpParams`, `validate_params`, `build_vapoursynth_script`, and `interpolate_video` for per-cut VapourSynth `mvtools` 60 fps interpolation (`mv.FlowFPS`) with optional pan motion blur (`mv.FlowBlur`, recomputing `mv.Super` after blur, resolution-aware `blksize`).
+- `src/app/refine_align.py` **new**, `tests/unit/test_refine_align.py` **new**, `AGENTS.md`: added `AspectCropPlan`, `plan_aspect_crop`, `align_frame_indices`, `build_aligned_tape`, `scale_focus_sigma`, and `scale_grain_size` with comments covering FlashVSR+ 4:3 `engine_size` squishing / 12 GB VRAM limits, `video-refine` temporal-drift doubling on deinterlaced VHS, 4K `focus` `peak_sigma` scaling, `shaped` vs `boolean` film grain sizing, and `colour-transfer` / `builtin:` look ID gotchas.
+
 ## 2026-12-14
 
 **Reusable VHS/archival audio cleanup and diagnostics (`app.audio_cleanup`, branch `vhs-audio-cleanup`).** Jonathan: add reusable audio cleanup code to `strata-reels` for removing PAL 50 Hz hum, 15.625 kHz scanline whine, VHS hiss carried by `sfx` stems, and camcorder AGC dynamic squashing.

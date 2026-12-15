@@ -319,3 +319,128 @@ def measure_diagnostics(
         hum_50hz_db=hum50,
         whine_15625hz_db=whine,
     )
+
+
+def _write_flac_mono_f32(samples: NDArray[np.float32], dst: str, *, sample_rate: int = SAMPLE_RATE) -> str:
+    parent = os.path.dirname(os.path.abspath(dst))
+    os.makedirs(parent, exist_ok=True)
+    exe = media.tool("ffmpeg")
+    fd, tmp = tempfile.mkstemp(prefix=".splice-", suffix=".flac", dir=parent)
+    os.close(fd)
+    try:
+        cmd = [
+            exe,
+            "-y",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "f32le",
+            "-ar",
+            str(sample_rate),
+            "-ac",
+            "1",
+            "-i",
+            "pipe:0",
+            "-c:a",
+            "flac",
+            "-sample_fmt",
+            "s32",
+            "-bits_per_raw_sample",
+            "24",
+            tmp,
+        ]
+        subprocess.run(cmd, input=samples.astype(np.float32, copy=False).tobytes(), check=True, timeout=CLEAN_TIMEOUT_S)  # noqa: S603 - fixed argv
+        os.replace(tmp, dst)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return dst
+
+
+def splice_bypass_spans(
+    raw_path: str | os.PathLike[str],
+    cleaned_path: str | os.PathLike[str],
+    dst: str | os.PathLike[str],
+    bypass_spans: list[tuple[float, float]],
+    *,
+    crossfade_s: float = 0.30,
+    raw_gain_db: float = 0.0,
+    sample_rate: int = SAMPLE_RATE,
+) -> str:
+    """Splice `raw_path` back into `cleaned_path` over `bypass_spans` `[(start_s, end_s), ...]` with cosine crossfades.
+
+    Gotchas & why this exists:
+    - Neural speech separators (`mossformer2-sep`) classify non-speech vocalisations — children's shrieks, laughter,
+      singing, cheering — into the `sfx` stem. When `sfx` is attenuated by -12 to -14 dB to suppress VHS tape hiss,
+      those expressive moments disappear along with the hiss.
+    - Passing a lightly notched raw track (e.g. hum + PAL whine notches only, no stem attenuation) as `raw_path` and
+      splicing it back over just the affected timestamps restores those moments while keeping the cleaned + diarized
+      voice-boosted mix everywhere else.
+    - Edge spans (`start_s == 0.0` or `end_s >= duration`) intentionally skip the fade-in / fade-out ramp on the
+      clamped edge so a sound right at `t = 0` is not dimmed.
+    - Each span builds its own raised-cosine `[0, 1]` envelope before taking `np.maximum` across spans, so both
+      isolated and overlapping bypass spans transition smoothly without step discontinuities or clicks.
+    """
+    if crossfade_s < 0.0 or not math.isfinite(crossfade_s):
+        raise ValueError(f"crossfade_s must be non-negative and finite, got {crossfade_s!r}")
+    if not math.isfinite(raw_gain_db):
+        raise ValueError(f"raw_gain_db must be finite, got {raw_gain_db!r}")
+    if sample_rate <= 0:
+        raise ValueError(f"sample_rate must be positive, got {sample_rate!r}")
+    for start_s, end_s in bypass_spans:
+        if end_s <= start_s or start_s < 0.0:
+            raise ValueError(f"bypass span must satisfy 0 <= start < end, got ({start_s}, {end_s})")
+
+    raw_buf = _decode_f32_mono(os.fspath(raw_path), sample_rate=sample_rate)
+    clean_buf = _decode_f32_mono(os.fspath(cleaned_path), sample_rate=sample_rate)
+    n = min(len(raw_buf), len(clean_buf))
+    if n == 0:
+        raise ValueError("cannot splice empty audio track")
+
+    raw_scale = float(10.0 ** (raw_gain_db / 20.0))
+    # Weight array `w` in [0, 1]: 0.0 = cleaned track, 1.0 = raw bypass track.
+    weights = np.zeros(n, dtype=np.float32)
+    half_xf = round((crossfade_s / 2.0) * sample_rate)
+    for start_s, end_s in bypass_spans:
+        i0 = max(0, min(n, round(start_s * sample_rate)))
+        i1 = max(i0, min(n, round(end_s * sample_rate)))
+        if i1 <= i0:
+            continue
+
+        # Build this span's full envelope independently before merging with `np.maximum`, so a fade-in ramp
+        # straddling `i0` is never overwritten by a premature `weights[i0:i1] = 1.0`.
+        span_w = np.zeros(n, dtype=np.float32)
+        in_end = i0
+        out_start = i1
+        if half_xf > 0:
+            # Fade in straddling `i0` (skip when span starts right at t = 0).
+            if i0 > 0:
+                f0 = max(0, i0 - half_xf)
+                f1 = min(i1, i0 + half_xf)
+                if f1 > f0:
+                    t = np.linspace(0.0, 1.0, f1 - f0, dtype=np.float32)
+                    span_w[f0:f1] = 0.5 * (1.0 - np.cos(np.pi * t))
+                    in_end = f1
+            # Fade out straddling `i1` (skip when span runs all the way to the end).
+            if i1 < n:
+                f0 = max(i0, i1 - half_xf)
+                f1 = min(n, i1 + half_xf)
+                if f1 > f0:
+                    t = np.linspace(0.0, 1.0, f1 - f0, dtype=np.float32)
+                    ramp = 0.5 * (1.0 + np.cos(np.pi * t))
+                    # When a short span's fade-in and fade-out overlap, multiply the two halves cleanly.
+                    existing = span_w[f0:f1]
+                    combined = ramp.copy()
+                    mask = existing > 0.0
+                    combined[mask] = existing[mask] * ramp[mask]
+                    span_w[f0:f1] = combined
+                    out_start = f0
+        if out_start > in_end:
+            span_w[in_end:out_start] = 1.0
+        weights = np.maximum(weights, span_w)
+
+    mixed = ((1.0 - weights) * clean_buf[:n] + weights * (raw_buf[:n] * raw_scale)).astype(np.float32)
+    return _write_flac_mono_f32(mixed, os.fspath(dst), sample_rate=sample_rate)
