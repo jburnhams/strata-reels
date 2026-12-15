@@ -46,10 +46,9 @@ def _make_tiny_mp4(path: Path, *, width: int = 32, height: int = 24, frames: int
 
 def _make_fake_vs_python(tmp_path: Path, *, mode: str = "ok") -> Path:
     """Create an executable script standing in for a VapourSynth Python binary for real-ffmpeg pipe tests."""
-    exe = tmp_path / f"fake_vs_{mode}.py"
+    helper = tmp_path / f"fake_vs_{mode}.py"
     if mode == "ok":
         body = (
-            f"#!{sys.executable}\n"
             "import sys\n"
             "w, h = 32, 24\n"
             "out = sys.stdout.buffer\n"
@@ -62,14 +61,17 @@ def _make_fake_vs_python(tmp_path: Path, *, mode: str = "ok") -> Path:
             "out.flush()\n"
         )
     elif mode == "vs_fail":
-        body = f"#!{sys.executable}\nimport sys\nsys.stderr.write('simulated vapoursynth failure\\n')\nsys.exit(2)\n"
+        body = "import sys\nsys.stderr.write('simulated vapoursynth failure\\n')\nsys.exit(2)\n"
     else:
-        body = (
-            f"#!{sys.executable}\nimport sys\nsys.stdout.buffer.write(b'not-a-y4m-stream')\nsys.stdout.buffer.flush()\n"
-        )
-    exe.write_text(body, encoding="utf-8")
-    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
-    return exe
+        body = "import sys\nsys.stdout.buffer.write(b'not-a-y4m-stream')\nsys.stdout.buffer.flush()\n"
+    if sys.platform == "win32":
+        helper.write_text(body, encoding="utf-8")
+        wrapper = tmp_path / f"fake_vs_{mode}.cmd"
+        wrapper.write_text(f'@"{sys.executable}" "{helper}"\r\n', encoding="utf-8")
+        return wrapper
+    helper.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+    helper.chmod(helper.stat().st_mode | stat.S_IXUSR)
+    return helper
 
 
 @pytest.mark.parametrize(
