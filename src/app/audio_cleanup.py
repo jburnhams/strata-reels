@@ -111,16 +111,20 @@ def build_speech_filter(params: AudioCleanupParams = AudioCleanupParams()) -> st
 
 
 def build_sfx_filter(params: SfxCleanupParams = SfxCleanupParams()) -> str:
-    """Build the ffmpeg `-af` filtergraph for band-limiting a VHS `sfx` stem to warm room ambience."""
+    """Build the ffmpeg `-af` filtergraph for band-limiting and attenuating a VHS `sfx` stem."""
     _validate_freq("highpass_hz", params.highpass_hz)
     _validate_freq("lowpass_hz", params.lowpass_hz)
     if params.highpass_hz > 0 and params.lowpass_hz > 0 and params.highpass_hz >= params.lowpass_hz:
         raise ValueError(f"highpass_hz ({params.highpass_hz}) must be below lowpass_hz ({params.lowpass_hz})")
+    if not math.isfinite(params.gain_db):
+        raise ValueError(f"gain_db must be finite, got {params.gain_db!r}")
     chain: list[str] = []
     if params.highpass_hz > 0.0:
         chain.append(f"highpass=f={params.highpass_hz:g}:poles=2")
     if params.lowpass_hz > 0.0:
         chain.append(f"lowpass=f={params.lowpass_hz:g}:poles=2")
+    if params.gain_db != 0.0:
+        chain.append(f"volume={params.gain_db:g}dB")
     return ",".join(chain) if chain else "anull"
 
 
@@ -396,6 +400,10 @@ def splice_bypass_spans(
 
     raw_buf = _decode_f32_mono(os.fspath(raw_path), sample_rate=sample_rate)
     clean_buf = _decode_f32_mono(os.fspath(cleaned_path), sample_rate=sample_rate)
+    if abs(len(raw_buf) - len(clean_buf)) > 1:
+        raise ValueError(
+            f"raw and cleaned audio tracks must match in length (got {len(raw_buf)} vs {len(clean_buf)} samples)"
+        )
     n = min(len(raw_buf), len(clean_buf))
     if n == 0:
         raise ValueError("cannot splice empty audio track")
@@ -410,24 +418,26 @@ def splice_bypass_spans(
         if i1 <= i0:
             continue
 
-        # Build this span's full envelope independently before merging with `np.maximum`, so a fade-in ramp
-        # straddling `i0` is never overwritten by a premature `weights[i0:i1] = 1.0`.
-        span_w = np.zeros(n, dtype=np.float32)
-        in_end = i0
-        out_start = i1
+        # Allocate only the local window `[win0, win1]` touched by this span (O(span_len), not O(track_len)),
+        # so multi-hour archival tapes with dozens of bypass spans never churn gigabytes of temporaries.
+        win0 = max(0, i0 - half_xf) if (half_xf > 0 and i0 > 0) else i0
+        win1 = min(n, i1 + half_xf) if (half_xf > 0 and i1 < n) else i1
+        span_w = np.zeros(win1 - win0, dtype=np.float32)
+        in_end = i0 - win0
+        out_start = i1 - win0
         if half_xf > 0:
             # Fade in straddling `i0` (skip when span starts right at t = 0).
             if i0 > 0:
-                f0 = max(0, i0 - half_xf)
-                f1 = min(i1, i0 + half_xf)
+                f0 = max(0, i0 - half_xf) - win0
+                f1 = min(i1, i0 + half_xf) - win0
                 if f1 > f0:
                     t = np.linspace(0.0, 1.0, f1 - f0, dtype=np.float32)
                     span_w[f0:f1] = 0.5 * (1.0 - np.cos(np.pi * t))
                     in_end = f1
             # Fade out straddling `i1` (skip when span runs all the way to the end).
             if i1 < n:
-                f0 = max(i0, i1 - half_xf)
-                f1 = min(n, i1 + half_xf)
+                f0 = max(i0, i1 - half_xf) - win0
+                f1 = min(n, i1 + half_xf) - win0
                 if f1 > f0:
                     t = np.linspace(0.0, 1.0, f1 - f0, dtype=np.float32)
                     ramp = 0.5 * (1.0 + np.cos(np.pi * t))
@@ -440,7 +450,7 @@ def splice_bypass_spans(
                     out_start = f0
         if out_start > in_end:
             span_w[in_end:out_start] = 1.0
-        weights = np.maximum(weights, span_w)
+        np.maximum(weights[win0:win1], span_w, out=weights[win0:win1])
 
     mixed = ((1.0 - weights) * clean_buf[:n] + weights * (raw_buf[:n] * raw_scale)).astype(np.float32)
     return _write_flac_mono_f32(mixed, os.fspath(dst), sample_rate=sample_rate)

@@ -111,10 +111,12 @@ def test_interpolate_video_pipes_y4m_to_real_ffmpeg(tmp_path: Path) -> None:
     assert out == str(dst)
     assert dst.is_file()
     info = media.probe(str(dst))
-    v = info.streams[0]
+    v = next(s for s in info.streams if s.kind == "video")
     assert v.width == 32
     assert v.height == 24
     assert v.fps == pytest.approx(60.0, abs=0.1)
+    assert v.frames == 6
+    assert any(s.kind == "audio" for s in info.streams)
 
 
 def test_interpolate_video_error_paths_and_cleanup(tmp_path: Path) -> None:

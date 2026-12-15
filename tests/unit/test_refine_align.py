@@ -38,6 +38,8 @@ def test_plan_aspect_crop_horizontal_and_vertical_with_remap() -> None:
     "kwargs",
     [
         {"src_w": 0, "src_h": 576, "target_w": 4, "target_h": 3},
+        {"src_w": 1, "src_h": 576, "target_w": 4, "target_h": 3},
+        {"src_w": 1024, "src_h": 1, "target_w": 4, "target_h": 3},
         {"src_w": 1024, "src_h": 576, "target_w": 4, "target_h": 0},
         {"src_w": 1024, "src_h": 576, "target_w": 4, "target_h": 3, "center_x": -0.1},
         {"src_w": 1024, "src_h": 576, "target_w": 4, "target_h": 3, "center_y": 1.1},

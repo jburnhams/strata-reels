@@ -73,10 +73,15 @@ def test_build_speech_filter_validation(params: audio_cleanup.AudioCleanupParams
 
 
 def test_build_sfx_filter_defaults_disabled_and_invalid() -> None:
-    assert audio_cleanup.build_sfx_filter() == "highpass=f=120:poles=2,lowpass=f=3500:poles=2"
-    assert audio_cleanup.build_sfx_filter(audio_cleanup.SfxCleanupParams(highpass_hz=0.0, lowpass_hz=0.0)) == "anull"
+    assert audio_cleanup.build_sfx_filter() == "highpass=f=120:poles=2,lowpass=f=3500:poles=2,volume=-14dB"
+    assert (
+        audio_cleanup.build_sfx_filter(audio_cleanup.SfxCleanupParams(highpass_hz=0.0, lowpass_hz=0.0, gain_db=0.0))
+        == "anull"
+    )
     with pytest.raises(ValueError, match="must be below"):
         audio_cleanup.build_sfx_filter(audio_cleanup.SfxCleanupParams(highpass_hz=4000.0, lowpass_hz=3000.0))
+    with pytest.raises(ValueError, match="gain_db"):
+        audio_cleanup.build_sfx_filter(audio_cleanup.SfxCleanupParams(gain_db=float("nan")))
 
 
 def test_clean_speech_removes_pal_hum_and_scanline_whine(tmp_path: Path) -> None:
@@ -122,6 +127,11 @@ def test_clean_sfx_band_limits_high_frequency_hiss(tmp_path: Path) -> None:
     low_mag = float(np.max(spec[(freqs >= 450) & (freqs <= 550)]))
     high_mag = float(np.max(spec[(freqs >= 7800) & (freqs <= 8200)]))
     assert high_mag < low_mag * 0.25
+    # Verify default -14 dB gain_db actually attenuates the passband (~0.20x linear amplitude)
+    raw_spec = np.abs(np.fft.rfft(sig))
+    raw_low_mag = float(np.max(raw_spec[(freqs >= 450) & (freqs <= 550)]))
+    attenuation_db = 20.0 * math.log10(max(low_mag, 1e-12) / raw_low_mag)
+    assert attenuation_db == pytest.approx(-14.0, abs=1.5)
 
 
 def test_clean_audio_file_errors_and_cleanup(tmp_path: Path) -> None:
@@ -191,7 +201,18 @@ def test_splice_bypass_spans_edge_middle_and_validation(tmp_path: Path) -> None:
     audio_cleanup.splice_bypass_spans(
         raw, cleaned, short_dst, [(0.45, 0.49), (2.0, 3.0)], crossfade_s=0.20, sample_rate=sr
     )
-    assert short_dst.is_file()
+    short_mixed = np.asarray(stems._read_f32_mono(str(short_dst), sample_rate=sr), dtype=np.float64)
+    # Outside the fade window ([0.35s..0.59s]), pure cleaned (~0.0)
+    assert short_mixed[int(0.20 * sr)] == pytest.approx(0.0, abs=0.01)
+    assert short_mixed[int(0.80 * sr)] == pytest.approx(0.0, abs=0.01)
+    # At the midpoint (0.47s), symmetric overlapping raised-cosine halves peak cleanly without any step jump
+    assert short_mixed[int(0.47 * sr)] > 0.15
+    assert float(np.max(np.abs(np.diff(short_mixed)))) < 0.01
+
+    # Mismatched track lengths raise a clear ValueError rather than silently truncating
+    shorter = _write_test_flac(tmp_path / "shorter.flac", np.zeros(n // 2, dtype=np.float32), sample_rate=sr)
+    with pytest.raises(ValueError, match="must match in length"):
+        audio_cleanup.splice_bypass_spans(raw, shorter, dst, [(0.0, 0.1)], sample_rate=sr)
 
     # Validation errors
     with pytest.raises(ValueError, match="crossfade_s"):

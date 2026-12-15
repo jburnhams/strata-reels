@@ -90,8 +90,10 @@ def plan_aspect_crop(
     center_y: float = 0.5,
 ) -> AspectCropPlan:
     """Compute the largest even-pixel crop inside `(src_w, src_h)` matching `target_w:target_h`, centered near `(center_x, center_y)`."""
-    if src_w <= 0 or src_h <= 0 or target_w <= 0 or target_h <= 0:
-        raise ValueError("source and target dimensions must be positive")
+    if src_w < 2 or src_h < 2:
+        raise ValueError("source dimensions must be >= 2 for even-pixel cropping")
+    if target_w <= 0 or target_h <= 0:
+        raise ValueError("target dimensions must be positive")
     if not (math.isfinite(center_x) and 0.0 <= center_x <= 1.0):
         raise ValueError(f"center_x must be in [0, 1], got {center_x!r}")
     if not (math.isfinite(center_y) and 0.0 <= center_y <= 1.0):
@@ -286,6 +288,7 @@ def build_aligned_tape(
         for proc in (dec, enc):
             if proc is not None and proc.poll() is None:
                 proc.kill()
+                proc.wait(timeout=5.0)
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise

@@ -106,64 +106,69 @@ def interpolate_video(
     os.close(fd)
     vs_proc: subprocess.Popen[bytes] | None = None
     ff_proc: subprocess.Popen[bytes] | None = None
-    try:
-        vs_proc = subprocess.Popen(  # noqa: S603 - controlled executable & generated script
-            [vs_exe, "-c", script],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        vs_out = vs_proc.stdout
-        if vs_out is None:  # pragma: no cover - PIPE always attached
-            raise RuntimeError("failed to attach vapoursynth stdout pipe")
-        ff_proc = subprocess.Popen(  # noqa: S603 - fixed ffmpeg argv
-            [
-                ffmpeg,
-                "-y",
-                "-nostdin",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "yuv4mpegpipe",
-                "-i",
-                "-",
-                "-i",
-                src_path,
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0?",
-                "-c:v",
-                "libx264",
-                "-crf",
-                str(params.crf),
-                "-preset",
-                params.preset,
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "copy",
-                tmp,
-            ],
-            stdin=vs_out,
-            stderr=subprocess.PIPE,
-        )
-        vs_out.close()
-        _, ff_err = ff_proc.communicate(timeout=timeout_s)
-        vs_rc = vs_proc.wait(timeout=30.0)
-        vs_err = vs_proc.stderr.read() if vs_proc.stderr is not None else b""
-        if vs_rc != 0:
-            raise RuntimeError(f"vapoursynth failed ({vs_rc}): {vs_err.decode(errors='replace').strip()[-300:]}")
-        if ff_proc.returncode != 0:
-            raise RuntimeError(
-                f"ffmpeg encode failed ({ff_proc.returncode}): {ff_err.decode(errors='replace').strip()[-300:]}"
+    # Spill VapourSynth stderr to a temp file rather than PIPE so verbose warnings on long clips can never
+    # fill the ~64 KiB OS pipe buffer and deadlock `vs_proc` while `ff_proc.communicate()` is running.
+    with tempfile.TemporaryFile() as vs_stderr_file:
+        try:
+            vs_proc = subprocess.Popen(  # noqa: S603 - controlled executable & generated script
+                [vs_exe, "-c", script],
+                stdout=subprocess.PIPE,
+                stderr=vs_stderr_file,
             )
-        os.replace(tmp, dst_path)
-    except BaseException:
-        for proc in (vs_proc, ff_proc):
-            if proc is not None and proc.poll() is None:
-                proc.kill()
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+            vs_out = vs_proc.stdout
+            if vs_out is None:  # pragma: no cover - PIPE always attached
+                raise RuntimeError("failed to attach vapoursynth stdout pipe")
+            ff_proc = subprocess.Popen(  # noqa: S603 - fixed ffmpeg argv
+                [
+                    ffmpeg,
+                    "-y",
+                    "-nostdin",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "yuv4mpegpipe",
+                    "-i",
+                    "-",
+                    "-i",
+                    src_path,
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0?",
+                    "-c:v",
+                    "libx264",
+                    "-crf",
+                    str(params.crf),
+                    "-preset",
+                    params.preset,
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "copy",
+                    tmp,
+                ],
+                stdin=vs_out,
+                stderr=subprocess.PIPE,
+            )
+            vs_out.close()
+            _, ff_err = ff_proc.communicate(timeout=timeout_s)
+            vs_rc = vs_proc.wait(timeout=30.0)
+            vs_stderr_file.seek(0)
+            vs_err = vs_stderr_file.read()
+            if vs_rc != 0:
+                raise RuntimeError(f"vapoursynth failed ({vs_rc}): {vs_err.decode(errors='replace').strip()[-300:]}")
+            if ff_proc.returncode != 0:
+                raise RuntimeError(
+                    f"ffmpeg encode failed ({ff_proc.returncode}): {ff_err.decode(errors='replace').strip()[-300:]}"
+                )
+            os.replace(tmp, dst_path)
+        except BaseException:
+            for proc in (vs_proc, ff_proc):
+                if proc is not None and proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5.0)
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
     return dst_path
