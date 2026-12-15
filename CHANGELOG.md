@@ -2,7 +2,17 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-15
+
+**Reusable archival/4K mastering helpers: bypass-span audio splicing, VapourSynth 60 fps interpolation, pre-upscale aspect cropping, and monotonic `video-refine` frame alignment (branch `vhs-audio-cleanup`).** Jonathan: extract the reusable audio/video mastering code written during archival VHS + modern clip editing into `strata-reels`, with comments documenting real-world gotchas and tweaks.
+- `src/app/audio_cleanup.py`, `tests/unit/test_audio_cleanup.py`: added `splice_bypass_spans` to splice a lightly notched raw track back over spans where neural speech separation (`mossformer2-sep`) routes expressive vocalisations (laughter, children's shrieks) into `sfx`, with smooth raised-cosine crossfades and edge-span handling.
+- `src/app/video_interp.py` **new**, `tests/unit/test_video_interp.py` **new**: added `InterpParams`, `validate_params`, `build_vapoursynth_script`, and `interpolate_video` for per-cut VapourSynth `mvtools` 60 fps interpolation (`mv.FlowFPS`) with optional pan motion blur (`mv.FlowBlur`, recomputing `mv.Super` after blur, resolution-aware `blksize`).
+- `src/app/refine_align.py` **new**, `tests/unit/test_refine_align.py` **new**, `AGENTS.md`: added `AspectCropPlan`, `plan_aspect_crop`, `align_frame_indices`, `build_aligned_tape`, `scale_focus_sigma`, and `scale_grain_size` with comments covering FlashVSR+ 4:3 `engine_size` squishing / 12 GB VRAM limits, `video-refine` temporal-drift doubling on deinterlaced VHS, 4K `focus` `peak_sigma` scaling, `shaped` vs `boolean` film grain sizing, and `colour-transfer` / `builtin:` look ID gotchas.
+
 ## 2026-12-14
+
+**Reusable VHS/archival audio cleanup and diagnostics (`app.audio_cleanup`, branch `vhs-audio-cleanup`).** Jonathan: add reusable audio cleanup code to `strata-reels` for removing PAL 50 Hz hum, 15.625 kHz scanline whine, VHS hiss carried by `sfx` stems, and camcorder AGC dynamic squashing.
+- `src/app/audio_cleanup.py` **new**, `tests/unit/test_audio_cleanup.py` **new**, `AGENTS.md`: added `AudioCleanupParams`, `SfxCleanupParams`, `AudioDiagnostics`, `build_speech_filter`, `build_sfx_filter`, `clean_audio_file`, `clean_speech_stem`, `clean_sfx_stem`, and `measure_diagnostics` with real-ffmpeg unit tests verifying hum, scanline whine, and high-frequency hiss attenuation.
 
 **Full-width auto-fitting timeline, collapsed track groups by default, Auto preview selector, append-to-end video adds, edge snapping, and MP4 proxy fallback (branch `timeline-fullwidth-auto-play`).** Jonathan: make the project timeline full width with time markings adjusted to match, collapse lane sub-groups by default so only videos show initially, fix playback on Project 3, add an Auto button on the video selector under preview (selected by default, playing whichever video is topmost/visible at the playhead), append newly added videos to the end of the timeline by default, and snap dragged videos to the beginning/end of other videos.
 - `src/app/browse.py`, `tests/unit/test_browse.py`: fall back to the raw source file on `GET /api/sources/{id}/proxy` and `/audio` when the proxy step has not run yet and the source is already an existing browser-playable H.264 MP4 (non-clipped sources only, or derived clip); switches to the derived proxy once built.
