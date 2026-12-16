@@ -5588,6 +5588,80 @@
     "title": "SourceLookOut",
     "type": "object"
    },
+   "SourceStills": {
+    "description": "The extracted stills of a source video, filtered to its `[clip_start, clip_end]` range.",
+    "properties": {
+     "clip_end": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "end offset in underlying file seconds, if clipped",
+      "title": "Clip End"
+     },
+     "clip_start": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "start offset in underlying file seconds, if clipped",
+      "title": "Clip Start"
+     },
+     "duration": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "effective duration of this source in seconds",
+      "title": "Duration"
+     },
+     "ready": {
+      "description": "whether still extraction has completed for this file hash",
+      "title": "Ready",
+      "type": "boolean"
+     },
+     "source_id": {
+      "title": "Source Id",
+      "type": "integer"
+     },
+     "stills": {
+      "items": {
+       "$ref": "#/components/schemas/StillItem"
+      },
+      "title": "Stills",
+      "type": "array"
+     },
+     "total_in_file": {
+      "default": 0,
+      "description": "total stills extracted across the whole underlying file",
+      "title": "Total In File",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "ready",
+     "source_id",
+     "duration",
+     "clip_start",
+     "clip_end",
+     "total_in_file",
+     "stills"
+    ],
+    "title": "SourceStills",
+    "type": "object"
+   },
    "SpeakerIdentityOut": {
     "description": "Human-confirmed speaker-to-identity mapping on the active `speaker-stems` result.",
     "properties": {
@@ -6189,6 +6263,64 @@
      "created"
     ],
     "title": "StepOut",
+    "type": "object"
+   },
+   "StillItem": {
+    "description": "One extracted still frame in a source video's active range.",
+    "properties": {
+     "faces": {
+      "default": 0,
+      "description": "number of detected faces visible in this still",
+      "title": "Faces",
+      "type": "integer"
+     },
+     "file_time": {
+      "description": "seconds from the start of the underlying video file",
+      "title": "File Time",
+      "type": "number"
+     },
+     "frame": {
+      "description": "0-based frame index in the underlying video file",
+      "title": "Frame",
+      "type": "integer"
+     },
+     "reason": {
+      "description": "why this still was chosen: cut, pan, action, or coverage",
+      "enum": [
+       "cut",
+       "pan",
+       "action",
+       "coverage"
+      ],
+      "title": "Reason",
+      "type": "string"
+     },
+     "sharpness": {
+      "description": "Laplacian variance sharpness score measured at scan resolution",
+      "title": "Sharpness",
+      "type": "number"
+     },
+     "time": {
+      "description": "seconds from the start of this source (0-based for clipped sources)",
+      "title": "Time",
+      "type": "number"
+     },
+     "url": {
+      "description": "app-root image URL for this still JPEG",
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "frame",
+     "time",
+     "file_time",
+     "url",
+     "sharpness",
+     "faces",
+     "reason"
+    ],
+    "title": "StillItem",
     "type": "object"
    },
    "StrataReelsSystemInfo": {
@@ -13898,7 +14030,7 @@
   },
   "/api/sources/{source_id}/still": {
    "get": {
-    "description": "Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds.",
+    "description": "Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds or exact raw `frame`.",
     "operationId": "get_source_still_api_sources__source_id__still_get",
     "parameters": [
      {
@@ -13935,6 +14067,22 @@
        ],
        "title": "Project Id"
       }
+     },
+     {
+      "in": "query",
+      "name": "frame",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Frame"
+      }
      }
     ],
     "responses": {
@@ -13956,6 +14104,87 @@
      }
     },
     "summary": "Get Source Still"
+   }
+  },
+  "/api/sources/{source_id}/stills": {
+   "get": {
+    "description": "Extracted sharp stills for a video source, filtered to its `[clip_start, clip_end]` range.",
+    "operationId": "get_source_stills_api_sources__source_id__stills_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SourceStills"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Source Stills"
+   }
+  },
+  "/api/sources/{source_id}/stills/{name}": {
+   "get": {
+    "operationId": "get_source_still_file_api_sources__source_id__stills__name__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "source_id",
+      "required": true,
+      "schema": {
+       "title": "Source Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Source Still File"
    }
   },
   "/api/sources/{source_id}/thumbnails/{name}": {

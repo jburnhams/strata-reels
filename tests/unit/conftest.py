@@ -134,6 +134,27 @@ def made(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
         ("frames", frames),
     ]:
         monkeypatch.setattr(derive, name, fn)
+
+    from app import still_extract
+
+    def scan_video(src_path, info, rate, **_):
+        calls.append((os.path.basename(src_path), "stills_scan"))
+        dur = float(info.duration or 10.0)
+        step = max(1, round(float(rate.fps) / still_extract.SAMPLE_FPS))
+        count = max(2, min(20, int(dur * still_extract.SAMPLE_FPS)))
+        return [
+            still_extract.FrameAnalysis(
+                frame=i * step,
+                seconds=float(rate.time_of(i * step)),
+                sharpness=100.0 + (i % 5) * 10.0,
+                mean_luma=120.0,
+                std_luma=40.0,
+                cum_x=i * 0.15,
+            )
+            for i in range(count)
+        ]
+
+    monkeypatch.setattr(still_extract, "scan_video", scan_video)
     return calls
 
 

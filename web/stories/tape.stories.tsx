@@ -42,6 +42,8 @@ export const Corrected: Story = { beforeEach: ({ msw }) => msw.use(scenesCorrect
 export const Regrouping: Story = { beforeEach: ({ msw }) => msw.use(scenesRegrouping) }
 /** A scene opened: what it saw, what it guessed and why its start is a boundary (?scene=3 in the URL). */
 export const SceneOpen: Story = { render: () => <AppAt route="/sources/5?scene=3" /> }
+/** Sharp, pan-aware, face-prioritised stills extracted for the tape (?view=stills in the URL). */
+export const Stills: Story = { render: () => <AppAt route="/sources/5?view=stills" /> }
 export const Transcript: Story = { render: () => <AppAt route="/sources/5?view=transcript" /> }
 export const TranscriptToCome: Story = {
   render: () => <AppAt route="/sources/5?view=transcript" />,

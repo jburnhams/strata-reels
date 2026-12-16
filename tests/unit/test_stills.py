@@ -259,3 +259,51 @@ def test_source_still_applies_both_source_and_project_looks(engine: Engine, monk
         assert out_look is not None
         assert out_look.strength == 0.7
         assert "family-film-cinema" in str(out_look.path)
+
+
+def test_source_still_exact_frame_export(client: TestClient, engine: Engine, monkeypatch, tmp_path) -> None:
+    """`GET /api/sources/{id}/still?frame=N` exports exact rational frame time and rejects out-of-range frames."""
+    captured: list[Fraction] = []
+
+    def fake_render(cuts, dest, *, output, **_k):
+        del output
+        captured.append(cuts[0].span.start)
+        with open(dest, "wb") as f:
+            f.write(b"fake-mp4")
+
+    monkeypatch.setattr(render, "render", fake_render)
+    monkeypatch.setattr(media, "ffmpeg", lambda *_a, **_k: b"\x89PNG-frame")
+
+    with Session(engine) as s:
+        f = tmp_path / "clipped.mp4"
+        f.write_bytes(b"v" * 200)
+        src, _ = sources.add(s, str(f), probe=answer(TAPE))
+        src.clip_start = 1.0
+        src.clip_end = 3.0
+        src.clip_start_frame = 25
+        src.clip_end_frame = 75
+        src.duration = 2.0
+        s.commit()
+        src_id = src.id
+
+    ok = client.get(f"/api/sources/{src_id}/still?frame=40")
+    assert ok.status_code == 200
+    assert ok.content == b"\x89PNG-frame"
+    assert captured[-1] == Fraction(40, 25)
+
+    assert client.get(f"/api/sources/{src_id}/still?frame=-1").status_code == 400
+    assert client.get(f"/api/sources/{src_id}/still?frame=10").status_code == 400
+    assert client.get(f"/api/sources/{src_id}/still?frame=75").status_code == 400
+
+    # Unclipped source: frame=N exports exact rational time and clamps past-the-end frames cleanly.
+    with Session(engine) as s:
+        f2 = tmp_path / "whole.mp4"
+        f2.write_bytes(b"w" * 200)
+        whole, _ = sources.add(s, str(f2), probe=answer(TAPE))
+        s.commit()
+        whole_id = whole.id
+
+    ok_whole = client.get(f"/api/sources/{whole_id}/still?frame=30")
+    assert ok_whole.status_code == 200
+    assert captured[-1] == Fraction(30, 25)
+    assert client.get(f"/api/sources/{whole_id}/still?frame=9999999").status_code == 200

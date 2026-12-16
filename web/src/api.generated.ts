@@ -1984,9 +1984,46 @@ export interface paths {
         };
         /**
          * Get Source Still
-         * @description Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds.
+         * @description Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds or exact raw `frame`.
          */
         get: operations["get_source_still_api_sources__source_id__still_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Source Stills
+         * @description Extracted sharp stills for a video source, filtered to its `[clip_start, clip_end]` range.
+         */
+        get: operations["get_source_stills_api_sources__source_id__stills_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{source_id}/stills/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Source Still File */
+        get: operations["get_source_still_file_api_sources__source_id__stills__name__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4475,6 +4512,42 @@ export interface components {
             source_id: number;
         };
         /**
+         * SourceStills
+         * @description The extracted stills of a source video, filtered to its `[clip_start, clip_end]` range.
+         */
+        SourceStills: {
+            /**
+             * Clip End
+             * @description end offset in underlying file seconds, if clipped
+             */
+            clip_end: number | null;
+            /**
+             * Clip Start
+             * @description start offset in underlying file seconds, if clipped
+             */
+            clip_start: number | null;
+            /**
+             * Duration
+             * @description effective duration of this source in seconds
+             */
+            duration: number | null;
+            /**
+             * Ready
+             * @description whether still extraction has completed for this file hash
+             */
+            ready: boolean;
+            /** Source Id */
+            source_id: number;
+            /** Stills */
+            stills: components["schemas"]["StillItem"][];
+            /**
+             * Total In File
+             * @description total stills extracted across the whole underlying file
+             * @default 0
+             */
+            total_in_file: number;
+        };
+        /**
          * SpeakerIdentityOut
          * @description Human-confirmed speaker-to-identity mapping on the active `speaker-stems` result.
          */
@@ -4700,6 +4773,49 @@ export interface components {
             id: number;
             /** Label */
             label: string;
+        };
+        /**
+         * StillItem
+         * @description One extracted still frame in a source video's active range.
+         */
+        StillItem: {
+            /**
+             * Faces
+             * @description number of detected faces visible in this still
+             * @default 0
+             */
+            faces: number;
+            /**
+             * File Time
+             * @description seconds from the start of the underlying video file
+             */
+            file_time: number;
+            /**
+             * Frame
+             * @description 0-based frame index in the underlying video file
+             */
+            frame: number;
+            /**
+             * Reason
+             * @description why this still was chosen: cut, pan, action, or coverage
+             * @enum {string}
+             */
+            reason: "cut" | "pan" | "action" | "coverage";
+            /**
+             * Sharpness
+             * @description Laplacian variance sharpness score measured at scan resolution
+             */
+            sharpness: number;
+            /**
+             * Time
+             * @description seconds from the start of this source (0-based for clipped sources)
+             */
+            time: number;
+            /**
+             * Url
+             * @description app-root image URL for this still JPEG
+             */
+            url: string;
         };
         /** StrataReelsSystemInfo */
         StrataReelsSystemInfo: {
@@ -9366,6 +9482,7 @@ export interface operations {
             query?: {
                 at?: number;
                 project_id?: number | null;
+                frame?: number | null;
             };
             header?: never;
             path: {
@@ -9383,6 +9500,67 @@ export interface operations {
                 content: {
                     "image/png": unknown;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_stills_api_sources__source_id__stills_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceStills"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_source_still_file_api_sources__source_id__stills__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: number;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -31,6 +31,7 @@ STAGES = [
     "still_colour",
     "faces",
     "face_tracks",
+    "stills",
     "store_faces",
     "name_people",
     "cast",
@@ -130,7 +131,7 @@ def test_a_cleared_stage_runs_again_and_finds_its_result_stored(engine: Engine, 
     # the shots and what follows them ran again, each finding the same request stored; the rest were not touched
     assert made(source) == {"hash": None, "clip": None, "proxy": True, "thumbnails": True, "peaks": True, "transcript": True, "speakers": True, "audio_stems": True, "speaker_stems": True} | {
         "shots": False, "keyframes": False, "scenes": False, "colour": False, "faces": False, "describe": 0,
-        "chapters": False, "name_chapters": 0, "face_tracks": False, "store_faces": False, "name_people": None,
+        "chapters": False, "name_chapters": 0, "face_tracks": False, "stills": False, "store_faces": False, "name_people": None,
         "cast": False, "still_colour": None,
     }  # fmt: skip
 
@@ -256,7 +257,7 @@ def test_a_tape_added_again_checks_each_step_against_what_is_stored(engine: Engi
     jobs.ingest_later(q, source, again=True, by="ada")  # added again: each step looks
     (job,) = jobs.work(q)
     assert job.state == "done"
-    assert made(source) == {"hash": None, "clip": None, "proxy": True, "thumbnails": False, "peaks": False, "shots": True} | {
+    assert made(source) == {"hash": None, "clip": None, "proxy": True, "thumbnails": False, "stills": False, "peaks": False, "shots": True} | {
         "transcript": False, "speakers": False, "audio_stems": False, "speaker_stems": False, "keyframes": True, "scenes": True, "colour": True, "faces": True, "describe": 2,
         "chapters": True, "name_chapters": 2, "face_tracks": True, "store_faces": True, "name_people": None,
         "cast": True, "still_colour": None,

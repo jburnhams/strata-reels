@@ -258,6 +258,8 @@ export const paths = {
   timelineVisionMixer: '/api/projects/:id/timeline/visionmixer',
   timelineStill: '/api/projects/:id/timeline/still',
   sourceStill: '/api/sources/:id/still',
+  sourceStills: '/api/sources/:id/stills',
+  sourceStillFile: '/api/sources/:id/stills/:name',
   sourceRatings: '/api/sources/:id/ratings',
   sourceRating: '/api/sources/:id/ratings/:ratingId',
   reelStill: '/api/reels/:id/still',
@@ -1849,6 +1851,56 @@ export const handlers = [
   http.get(at(paths.thumbnail), ({ params }) => {
     const svg = thumbnailSvg(String(params.name))
     return svg ? new HttpResponse(svg, { headers: { 'Content-Type': 'image/svg+xml' } }) : notFound(`no thumbnail ${String(params.name)}`)
+  }),
+  http.get(at(paths.sourceStills), ({ params }) => {
+    const found = sourceOf(params.id)
+    if (!found) return notFound(`there is no source ${String(params.id)}`)
+    if (found.id !== tapeId) {
+      return HttpResponse.json({
+        ready: false,
+        source_id: found.id,
+        duration: found.duration,
+        clip_start: found.clip_start ?? null,
+        clip_end: found.clip_end ?? null,
+        total_in_file: 0,
+        stills: [],
+      })
+    }
+    const all = [
+      { frame: 50, file_time: 2.0, sharpness: 184.2, faces: 1, reason: 'coverage' as const },
+      { frame: 350, file_time: 14.0, sharpness: 245.8, faces: 2, reason: 'pan' as const },
+      { frame: 675, file_time: 27.0, sharpness: 212.4, faces: 0, reason: 'pan' as const },
+      { frame: 1125, file_time: 45.0, sharpness: 310.1, faces: 3, reason: 'cut' as const },
+      { frame: 1800, file_time: 72.0, sharpness: 196.5, faces: 1, reason: 'action' as const },
+    ]
+    const clipStart = found.clip_start ?? 0
+    const clipEnd = found.clip_end ?? null
+    const inRange = all
+      .filter(s => s.file_time >= clipStart && (clipEnd === null || s.file_time < clipEnd))
+      .map(s => ({
+        frame: s.frame,
+        time: Number(Math.max(0, s.file_time - clipStart).toFixed(3)),
+        file_time: s.file_time,
+        url: `/api/sources/${found.id}/stills/${String(s.frame).padStart(6, '0')}.jpg?v=mockv1`,
+        sharpness: s.sharpness,
+        faces: s.faces,
+        reason: s.reason,
+      }))
+    return HttpResponse.json({
+      ready: true,
+      source_id: found.id,
+      duration: found.duration,
+      clip_start: found.clip_start ?? null,
+      clip_end: found.clip_end ?? null,
+      total_in_file: all.length,
+      stills: inRange,
+    })
+  }),
+  http.get(at(paths.sourceStillFile), ({ params }) => {
+    const svg =
+      thumbnailSvg(String(params.name)) ??
+      '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#334"/></svg>'
+    return new HttpResponse(svg, { headers: { 'Content-Type': 'image/svg+xml' } })
   }),
   http.get(at(paths.jobCounts), () =>
     HttpResponse.json(Object.fromEntries(Object.entries(Object.groupBy(mock.jobs, j => j.state)).map(([k, v]) => [k, v?.length ?? 0]))),

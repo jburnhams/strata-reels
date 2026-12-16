@@ -71,7 +71,22 @@ from strata_python.tasks.queue import Handler, Job, Queue, Worker
 from strata_python.workflow import Context, Pipeline, gate, request_key, step
 from strata_python.workflow.store import DbStore, enqueue
 
-from app import chapters, colour, db, derived, describe, people, scenes, shots, songs, sources, speakers, speech, stems
+from app import (
+    chapters,
+    colour,
+    db,
+    derived,
+    describe,
+    people,
+    scenes,
+    shots,
+    songs,
+    sources,
+    speakers,
+    speech,
+    stems,
+    still_extract,
+)
 from app.models import JOBS, STAGES, Result, Source
 
 log = logging.getLogger(__name__)
@@ -206,6 +221,14 @@ def _asset(kind: str) -> Callable[[Context], dict[str, Any]]:
 
     make.__name__ = make.__qualname__ = f"make_{kind}"
     return make
+
+
+def _stills(ctx: Context) -> dict[str, Any]:
+    with Session(_records(), expire_on_commit=False) as s:
+        source = _source(s, ctx)
+        _same_footage(source.path, source.fingerprint)
+        r, new = still_extract.extract(s, source, job_id=ctx.app.job_id)
+        return _found(ctx, r, new, stills=len(r.payload["stills"]), file=r.file)
 
 
 def _shots(ctx: Context) -> dict[str, Any]:
@@ -400,6 +423,7 @@ TAPE = Pipeline(
         step("still_colour", _still_colour, needs=("hash",), version=colour.VERSION, label="Work out a still's colour fix"),
         step("faces", _video_only(_faces), needs=("keyframes",), version=_version(describe.FACE_FIELDS), label="Find the faces"),
         step("face_tracks", _video_only(_face_tracks), needs=("shots",), version=_version(people.ASK), resources=("disk",), label="Follow the faces"),
+        step("stills", _video_only(_stills), needs=("hash", "face_tracks"), version=_version(still_extract.PARAMETERS), resources=("disk",), label="Extract sharp stills"),
         step("store_faces", _video_only(_store_faces), needs=("face_tracks",), version=_version(people.TAG), label="Keep the faces"),
         gate("name_people", needs=("store_faces",), auto=_all_named, label="Name the people"),
         step("cast", _video_only(_cast), needs=("name_people", "scenes", "keyframes"), keys=("face_said",), version=people.VERSION, label="Find who is in each scene"),
@@ -432,6 +456,7 @@ RECHECKED = (
     "clip",
     "proxy",
     "thumbnails",
+    "stills",
     "peaks",
     "shots",
     "transcript",

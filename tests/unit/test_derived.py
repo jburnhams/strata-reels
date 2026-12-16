@@ -122,7 +122,7 @@ def test_a_tape_added_again_makes_nothing_again(engine, tmp_path, made, tape_mod
     assert os.path.basename(proxy["file"]) == "proxy.mp4"  # under the result's folder, in the OS's separators
     jobs.ingest_later(q, source)  # done for the same inputs: the job runs no stage
     jobs.work(q)
-    assert len(made) == 4
+    assert len(made) == 6
     # asked once each (a description per scene)
     assert [j["role"] for j in tape_models.jobs] == [
         "shot-boundaries", "image-embed", "colour-estimate", "faces", "face-tracks", "transcribe", "diarize", "separate-audio", "scene-describe", "scene-describe", "chapter-name", "chapter-name",

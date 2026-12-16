@@ -53,8 +53,15 @@ def _project_for_source(db: Session, source: Source, project_id: int | None) -> 
     return None if row is None else db.get(Project, row.project_id)
 
 
-def source_still(db: Session, source: Source, at: float, *, project_id: int | None = None) -> tuple[bytes, str]:
-    """Export a full-resolution, full-pipeline PNG still of `source` at `at` seconds."""
+def source_still(
+    db: Session,
+    source: Source,
+    at: float = 0.0,
+    *,
+    project_id: int | None = None,
+    frame: int | None = None,
+) -> tuple[bytes, str]:
+    """Export a full-resolution, full-pipeline PNG still of `source` at `at` seconds (or exact raw-file `frame`)."""
     probe = media.Probe.from_json(source.path, source.probe)
     if probe.video is None:
         raise ValueError(f"{source.name} has no video stream to export a still from")
@@ -62,11 +69,28 @@ def source_still(db: Session, source: Source, at: float, *, project_id: int | No
     dur_s = float(source.duration or probe.duration or 0.0)
     if dur_s <= 0.0:
         raise ValueError(f"{source.name} has no playable duration")
-    clamped = max(0.0, min(float(at), max(0.0, dur_s - float(step))))
-    t0 = mediatime.rational(f"{clamped:.6f}")
-    t1 = min(mediatime.rational(f"{dur_s:.6f}"), t0 + step * 2)
-    if t1 <= t0:
-        t0 = max(Fraction(0), t1 - step * 2)
+    clip_off, _ = sources.clip_exact_bounds(source)
+    if frame is not None:
+        if frame < 0:
+            raise ValueError("frame must be 0 or greater")
+        rate = sources.video_rate(source)
+        if rate is None:
+            raise ValueError(f"{source.name} has no frame rate for exact frame export")
+        if sources.is_clipped(source):
+            sf, ef = sources.clip_frame_bounds(source)
+            if frame < sf or (ef is not None and frame >= ef):
+                raise ValueError(f"frame {frame} is outside {source.name}'s clip range")
+        t0 = max(Fraction(0), rate.time_of(frame) - clip_off)
+        t1 = min(mediatime.rational(f"{dur_s:.6f}"), t0 + step * 2)
+        if t1 <= t0:
+            t0 = max(Fraction(0), t1 - step * 2)
+        clamped = float(t0)
+    else:
+        clamped = max(0.0, min(float(at), max(0.0, dur_s - float(step))))
+        t0 = mediatime.rational(f"{clamped:.6f}")
+        t1 = min(mediatime.rational(f"{dur_s:.6f}"), t0 + step * 2)
+        if t1 <= t0:
+            t0 = max(Fraction(0), t1 - step * 2)
 
     proj = _project_for_source(db, source, project_id)
     fix = proj.neutralise if proj is not None else True
@@ -81,7 +105,6 @@ def source_still(db: Session, source: Source, at: float, *, project_id: int | No
 
     spans = colour.spans(db, source, t0, t1, fix=fix)
     grade = spans[0].grade if spans else None
-    clip_off, _ = sources.clip_exact_bounds(source)
     cuts: list[render.Cut | render.Gap] = [
         render.Cut(source.path, mediatime.Span(t0 + clip_off, t1 + clip_off), grade=grade, look=cut_look)
     ]
