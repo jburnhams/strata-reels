@@ -14030,7 +14030,7 @@
   },
   "/api/sources/{source_id}/still": {
    "get": {
-    "description": "Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds.",
+    "description": "Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds or exact raw `frame`.",
     "operationId": "get_source_still_api_sources__source_id__still_get",
     "parameters": [
      {
@@ -14066,6 +14066,22 @@
         }
        ],
        "title": "Project Id"
+      }
+     },
+     {
+      "in": "query",
+      "name": "frame",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Frame"
       }
      }
     ],

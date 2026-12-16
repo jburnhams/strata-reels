@@ -33,6 +33,7 @@ import math
 import os
 import random
 import subprocess
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -40,6 +41,7 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python import derive, media, mediatime
 from strata_python.contracts import ApiModel
@@ -640,91 +642,118 @@ def scan_video(
     window = _hann_window(h, w)
     total_s = int(info.duration or 0) or None
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)  # noqa: S603 - fixed ffmpeg argv
-    stdout = proc.stdout
-    if stdout is None:
-        raise media.MediaError("ffmpeg stills scan could not open stdout pipe")
-    samples: list[FrameAnalysis] = []
-    prev_fft: NDArray[np.complex128] | None = None
-    prev_small: NDArray[np.float32] | None = None
-    prev_hist: NDArray[np.float32] | None = None
-    prev_std = 0.0
-    cum_x = 0.0
-    cum_y = 0.0
-    cur_shot = 0
-    sample_idx = 0
-    try:
-        while True:
-            buf = stdout.read(frame_bytes)
-            if len(buf) < frame_bytes:
-                break
-            gray = np.asarray(memoryview(buf), dtype=np.uint8).reshape((h, w)).astype(np.float32)
-            frame_num = sample_idx * step
-            sec = float(rate.time_of(frame_num))
-            sharp, mean_l, std_l = sharpness_score(gray)
-            centered = ((gray - mean_l) * window).astype(np.float64)
-            fft = np.fft.rfft2(centered)
-            small = _downsample(gray)
-            hist = _intensity_hist(gray)
+    # Redirect stderr to a temporary file rather than a pipe so heavy decoder diagnostics on damaged footage
+    # can never fill the OS pipe buffer and deadlock while we read frames from stdout.
+    with tempfile.TemporaryFile() as stderr_file:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=stderr_file)  # noqa: S603 - fixed ffmpeg argv
+        stdout = proc.stdout
+        if stdout is None:
+            raise media.MediaError("ffmpeg stills scan could not open stdout pipe")
+        samples: list[FrameAnalysis] = []
+        prev_fft: NDArray[np.complex128] | None = None
+        prev_small: NDArray[np.float32] | None = None
+        prev_hist: NDArray[np.float32] | None = None
+        prev_std = 0.0
+        cum_x = 0.0
+        cum_y = 0.0
+        cur_shot = 0
+        sample_idx = 0
+        try:
+            while True:
+                buf = stdout.read(frame_bytes)
+                if len(buf) < frame_bytes:
+                    break
+                gray = np.asarray(memoryview(buf), dtype=np.uint8).reshape((h, w)).astype(np.float32)
+                frame_num = sample_idx * step
+                sec = float(rate.time_of(frame_num))
+                sharp, mean_l, std_l = sharpness_score(gray)
+                centered = ((gray - mean_l) * window).astype(np.float64)
+                fft = np.fft.rfft2(centered)
+                small = _downsample(gray)
+                hist = _intensity_hist(gray)
 
-            if prev_fft is not None and prev_small is not None and prev_hist is not None:
-                hist_l1 = 0.5 * float(np.sum(np.abs(prev_hist - hist)))
-                c_diff = content_diff(prev_small, small, prev_hist, hist)
-                dx = dy = peak = 0.0
-                if prev_std >= 2.0 and std_l >= 2.0:
-                    dx, dy, peak = phase_shift(prev_fft, fft, (h, w))
-                sx, sy = abs(dx) / max(w, 1), abs(dy) / max(h, 1)
-                is_cut = (c_diff >= 0.48 and hist_l1 >= 0.22 and peak < 0.20) or (c_diff >= 0.62 and peak < 0.15)
-                if is_cut:
-                    cur_shot += 1
-                    cum_x = 0.0
-                    cum_y = 0.0
-                elif peak >= PHASE_PEAK_MIN and sx < 0.35 and sy < 0.35:
-                    cum_x += dx / max(w, 1)
-                    cum_y += dy / max(h, 1)
+                if prev_fft is not None and prev_small is not None and prev_hist is not None:
+                    hist_l1 = 0.5 * float(np.sum(np.abs(prev_hist - hist)))
+                    c_diff = content_diff(prev_small, small, prev_hist, hist)
+                    dx = dy = peak = 0.0
+                    if prev_std >= 2.0 and std_l >= 2.0:
+                        dx, dy, peak = phase_shift(prev_fft, fft, (h, w))
+                    sx, sy = abs(dx) / max(w, 1), abs(dy) / max(h, 1)
+                    is_cut = (c_diff >= 0.48 and hist_l1 >= 0.22 and peak < 0.20) or (c_diff >= 0.62 and peak < 0.15)
+                    if is_cut:
+                        cur_shot += 1
+                        cum_x = 0.0
+                        cum_y = 0.0
+                    elif peak >= PHASE_PEAK_MIN and sx < 0.35 and sy < 0.35:
+                        cum_x += dx / max(w, 1)
+                        cum_y += dy / max(h, 1)
 
-            samples.append(
-                FrameAnalysis(
-                    frame=frame_num,
-                    seconds=sec,
-                    sharpness=sharp,
-                    mean_luma=mean_l,
-                    std_luma=std_l,
-                    cum_x=cum_x,
-                    cum_y=cum_y,
-                    shot_id=cur_shot,
-                    small_norm=_normalise_small(small),
-                    hist=hist,
+                samples.append(
+                    FrameAnalysis(
+                        frame=frame_num,
+                        seconds=sec,
+                        sharpness=sharp,
+                        mean_luma=mean_l,
+                        std_luma=std_l,
+                        cum_x=cum_x,
+                        cum_y=cum_y,
+                        shot_id=cur_shot,
+                        small_norm=_normalise_small(small),
+                        hist=hist,
+                    )
                 )
-            )
-            prev_fft, prev_small, prev_hist, prev_std = fft, small, hist, std_l
-            sample_idx += 1
-            if sample_idx % 25 == 0:
-                report_progress(int(sec), total_s, f"stills scan: {int(sec)} s")
-    finally:
-        stdout.close()
-        stderr = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr is not None else ""
-        if proc.stderr is not None:
-            proc.stderr.close()
-        rc = proc.wait()
-        if rc != 0:
-            raise media.MediaError(f"ffmpeg stills scan failed ({rc}): {stderr.strip()}")
+                prev_fft, prev_small, prev_hist, prev_std = fft, small, hist, std_l
+                sample_idx += 1
+                if sample_idx % 25 == 0:
+                    report_progress(int(sec), total_s, f"stills scan: {int(sec)} s")
+        finally:
+            stdout.close()
+            rc = proc.wait()
+            stderr_file.seek(0)
+            stderr = stderr_file.read().decode("utf-8", errors="replace")
+            if rc != 0:
+                raise media.MediaError(f"ffmpeg stills scan failed ({rc}): {stderr.strip()}")
 
     return samples
 
 
-def _load_face_tracks(db: Session, source: Source) -> tuple[dict[str, Any] | None, float]:
-    """Load `face-tracks` JSON for `source` if available, returning `(payload, time_offset_s)`."""
-    tracks_res = people.current_tracks(db, source)
-    if tracks_res is None:
-        return None, 0.0
-    offset_s = float(sources.clip_exact_bounds(source)[0]) if sources.is_clipped(source) else 0.0
+def _read_tracks_result(tracks_res: Result) -> dict[str, Any]:
     if tracks_res.file is not None:
         path = os.path.join(derived.path_of(tracks_res), "tracks.json")
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as f:
-                return json.load(f), offset_s
-    return dict(tracks_res.payload or {}), offset_s
+                return json.load(f)
+    return dict(tracks_res.payload or {})
+
+
+def _load_face_tracks(db: Session, source: Source) -> tuple[dict[str, Any] | None, float]:
+    """Load `face-tracks` JSON for `source`, preferring any whole-file tracks matching `source.sha256`."""
+    if source.sha256 is not None:
+        whole_candidates = db.scalars(
+            select(Result)
+            .where(Result.kind == "face-tracks", Result.superseded_by.is_(None))
+            .order_by(Result.id.desc())
+        )
+        for cand in whole_candidates:
+            if source.sha256 in (cand.inputs or ()):
+                return _read_tracks_result(cand), 0.0
+    tracks_res = people.current_tracks(db, source)
+    if tracks_res is None:
+        return None, 0.0
+    offset_s = float(sources.clip_exact_bounds(source)[0]) if sources.is_clipped(source) else 0.0
+    return _read_tracks_result(tracks_res), offset_s
+
+
+def _cache_complete(r: Result) -> bool:
+    """Whether `r`'s derived stills directory exists and contains every JPEG listed in its manifest."""
+    if r.file is None:
+        return False
+    folder = derived.path_of(r)
+    if not os.path.isdir(folder):
+        return False
+    payload: dict[str, Any] = r.payload or {}
+    items: list[dict[str, Any]] = list(payload.get("stills") or [])
+    return all(os.path.isfile(os.path.join(folder, str(it["name"]))) for it in items)
 
 
 def key_for(source: Source) -> str:
@@ -757,7 +786,7 @@ def extract(db: Session, source: Source, *, job_id: int | None = None) -> tuple[
 
     key = key_for(source)
     found = results.find(db, key)
-    if found is not None and os.path.isdir(derived.path_of(found)):
+    if found is not None and _cache_complete(found):
         if found.source_id == source.id:
             return found, False
         row, _ = results.record(
@@ -780,6 +809,40 @@ def extract(db: Session, source: Source, *, job_id: int | None = None) -> tuple[
     src_sha = source.sha256
     rel = os.path.join(derived.folder(key), "stills")
     out_dir = os.path.join(settings.SETTINGS.home(), rel)
+
+    if found is not None:
+        # Cache directory or one or more listed JPEGs were cleared: restore the exact frames recorded in the
+        # append-only manifest so every listed URL resolves cleanly without drifting from the stored payload.
+        found_payload: dict[str, Any] = found.payload or {}
+        restore_items: list[dict[str, Any]] = list(found_payload.get("stills") or [])
+        restore_frames = [int(it["frame"]) for it in restore_items]
+        results.release(db)
+        fields = derive.interlacing(src_path, info=info)
+        if restore_frames:
+            derive.frames(
+                src_path,
+                out_dir,
+                restore_frames,
+                height=STILL_HEIGHT,
+                quality=STILL_QUALITY,
+                interlace=fields,
+                info=info,
+            )
+        if found.source_id == source.id:
+            return found, True
+        row, _ = results.record(
+            db,
+            source,
+            KIND,
+            PRODUCER,
+            inputs=[src_sha],
+            parameters=PARAMETERS,
+            payload=found.payload,
+            file=found.file,
+            job_id=job_id,
+        )
+        return row, True
+
     tracks_payload, face_offset_s = _load_face_tracks(db, source)
 
     results.release(db)
@@ -823,8 +886,6 @@ def extract(db: Session, source: Source, *, job_id: int | None = None) -> tuple[
         "target_overlap": TARGET_OVERLAP,
         "stills": stills_payload,
     }
-    if found is not None:
-        return found, True  # folder was cleared: rebuilt at the same path, row stays append-only
     return results.record(
         db,
         source,

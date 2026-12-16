@@ -1292,9 +1292,15 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         response_class=Response,
         responses={200: {"content": {"image/png": {}}}},
     )
-    def get_source_still(source_id: int, s: DbSession, at: float = 0.0, project_id: int | None = None) -> Response:
-        """Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds."""
-        png, name = stills.source_still(s, one(s, source_id), at, project_id=project_id)
+    def get_source_still(
+        source_id: int,
+        s: DbSession,
+        at: float = 0.0,
+        project_id: int | None = None,
+        frame: int | None = None,
+    ) -> Response:
+        """Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds or exact raw `frame`."""
+        png, name = stills.source_still(s, one(s, source_id), at, project_id=project_id, frame=frame)
         return Response(
             content=png,
             media_type="image/png",
@@ -1372,7 +1378,7 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
     @app.get("/api/sources/{source_id}/stills/{name}", response_class=FileResponse)
     def get_source_still_file(source_id: int, name: str, s: DbSession) -> FileResponse:
         path = still_extract.still_file(s, one(s, source_id), name)
-        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": IMMUTABLE})
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": REVALIDATE})
 
     def _stream_clip(s: Session, source_id: int, level: clips.Level, index: int) -> StreamingResponse:
         clip = clips.resolve(s, one(s, source_id), level, index)

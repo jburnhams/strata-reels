@@ -324,11 +324,21 @@ def test_extract_reuses_by_file_hash_and_filters_by_clip_bounds(
         assert client.get(f"/api/sources/{clipped.id}/stills/{out_name}").status_code == 404
         assert client.get(f"/api/sources/{whole.id}/stills/nonexistent.jpg").status_code == 404
 
+        # Deleting a single listed JPEG (while leaving the directory intact) triggers a rebuild restoring the manifest.
+        first_still_name = str(r1.payload["stills"][0]["name"])
+        first_still_path = os.path.join(derived.path_of(r1), first_still_name)
+        os.remove(first_still_path)
+        repaired, was_repaired = still_extract.extract(db_session, whole)
+        assert was_repaired is True
+        assert repaired.id == r1.id
+        assert os.path.isfile(first_still_path)
+
         shutil.rmtree(derived.path_of(r1))
         rebuilt, was_new = still_extract.extract(db_session, whole)
         assert was_new is True
         assert rebuilt.id == r1.id
         assert os.path.isdir(derived.path_of(rebuilt))
+        assert os.path.isfile(first_still_path)
 
 
 def test_extract_refuses_non_video_and_unhashed(db_session: Session, tmp_path):
@@ -378,15 +388,16 @@ def test_scan_dimensions_and_streaming_scan_video(monkeypatch: pytest.MonkeyPatc
     payload_bytes = f1.tobytes() + f2.tobytes() + f3.tobytes() + f4.tobytes()
 
     class _FakeProc:
-        def __init__(self, data: bytes, rc: int = 0, err: bytes = b"") -> None:
+        def __init__(self, data: bytes, rc: int = 0, err: bytes = b"", stderr_file=None) -> None:
             self.stdout = io.BytesIO(data)
-            self.stderr = io.BytesIO(err)
             self._rc = rc
+            if err and stderr_file is not None:
+                stderr_file.write(err)
 
         def wait(self) -> int:
             return self._rc
 
-    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc(payload_bytes, 0))
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc(payload_bytes, 0, stderr_file=kw.get("stderr")))
     info = media.Probe.from_json(str(tmp_path / "b.mkv"), raw_no_dar)
     samples = _REAL_SCAN_VIDEO(
         str(tmp_path / "b.mkv"),
@@ -406,7 +417,7 @@ def test_scan_dimensions_and_streaming_scan_video(monkeypatch: pytest.MonkeyPatc
     sig_sel = still_extract.select_stills(samples, 5.0)
     assert len(sig_sel) >= 1
 
-    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc(b"", 1, b"boom"))
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc(b"", 1, b"boom", stderr_file=kw.get("stderr")))
     with pytest.raises(media.MediaError, match="boom"):
         _REAL_SCAN_VIDEO(
             str(tmp_path / "b.mkv"), info, mediatime.Rate.parse("25/1"), scan_width=160, interlace="progressive"

@@ -1984,7 +1984,7 @@ export interface paths {
         };
         /**
          * Get Source Still
-         * @description Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds.
+         * @description Export a full-resolution, full-pipeline PNG still of a source video at `at` seconds or exact raw `frame`.
          */
         get: operations["get_source_still_api_sources__source_id__still_get"];
         put?: never;
@@ -9482,6 +9482,7 @@ export interface operations {
             query?: {
                 at?: number;
                 project_id?: number | null;
+                frame?: number | null;
             };
             header?: never;
             path: {

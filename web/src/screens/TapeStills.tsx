@@ -37,9 +37,9 @@ export function stillsSummary(data: SourceStills): string {
   return count
 }
 
-/** URL for the full-pipeline lossless PNG export of a still at `at` seconds. */
-export function stillExportUrl(id: number, at: number, projectId?: number): string {
-  const params = new URLSearchParams({ at: at.toFixed(3) })
+/** URL for the full-pipeline lossless PNG export of an exact raw-file `frame` of `source`. */
+export function stillExportUrl(id: number, frame: number, projectId?: number): string {
+  const params = new URLSearchParams({ frame: String(frame) })
   if (projectId != null) params.set('project_id', String(projectId))
   return `/api/sources/${id}/still?${params.toString()}`
 }
@@ -165,7 +165,7 @@ export function TapeStills({
                       <Play className="size-3.5" aria-hidden />
                       Jump to moment
                     </Button>
-                    <ExportStillButton getUrl={() => stillExportUrl(id, st.time, projectId)} fallbackName={`${sourceName}-still.png`} />
+                    <ExportStillButton getUrl={() => stillExportUrl(id, st.frame, projectId)} fallbackName={`${sourceName}-still.png`} />
                   </div>
                 )
               }}
