@@ -3,13 +3,27 @@
 Digitised linear VHS soundtracks share four recurring faults even after neural stem separation (`mossformer2-sep`):
 1. **Mains hum** (50 Hz PAL / 60 Hz NTSC) and sub-bass tape transport rumble below ~80 Hz.
 2. **CRT / horizontal scanline whine** (15.625 kHz on PAL, 15.734 kHz on NTSC), which leaks through speech separators.
-3. **Tape hiss carried by the ambient `sfx` stem**: mixing `sfx` near unity brings back >10 dB of 4-12 kHz hiss;
-   band-limiting and attenuating `sfx` keeps room warmth without an audible noise-floor jump against modern footage.
-4. **Camcorder AGC squashing**: gentle downward expansion on quiet pauses plus subtle transient expansion (`crystalizer`)
-   restores natural liveliness without pumping.
+3. **Tape hiss carried by the ambient `sfx` stem**: mixing `sfx` near unity brings back >10 dB of 4-12 kHz hiss,
+   while flat `-14 dB` attenuation suppresses expressive vocalisations (children's shrieks, singing, laughter) that
+   `mossformer2-sep` routes into `sfx`.
+4. **Camcorder AGC squashing & diarizer dropouts**: gentle downward expansion restores natural liveliness, while
+   keeping un-diarized residual speech (`extract_unassigned_speech`) prevents quiet speech between diarization turns
+   from being muted to dead silence.
 
-All filtergraphs are pure strings (`build_speech_filter`, `build_sfx_filter`) executed through `strata_python.media`'s
-`ffmpeg`, writing lossless 24-bit 48 kHz FLACs atomically so cleaned stems drop straight into `strata_python.render.AudioStem`.
+Preferred automatic ("auto-clean") archival restoration pipeline (zero manual bypass timestamps):
+- **Speech path**: clean per-speaker stems (`clean_speech_stem`) + extract & clean un-diarized residual speech
+  (`extract_unassigned_speech` -> `clean_speech_stem`), boost quiet speakers and unassigned speech, then run
+  `strata-models` `denoise-audio` with `model="mossformer2-se-48k"`, `atten_lim_db=12.0`, `finish="none"`, `lufs=None`
+  on the **speech mix only** (never on `sfx`, and avoid `finish="strata360"` / `speechnorm` here because it over-boosts
+  loud speech relative to `sfx`, and avoid generative `resemble-enhance` which distorts/invents archival voices).
+- **Ambient `sfx` path**: run `clean_sfx_stem_adaptive` (PAL hum/whine notches + soft-knee downward expander keyed to
+  `sfx`'s own noise floor). Steady tape hiss drops ~18 dB while loud expressive vocalisations in `sfx` pass at 0 dB
+  unity automatically.
+- **Recombine & loudness-match**: mix denoised speech + adaptive `sfx` at unity, then loudness-match to target LUFS.
+
+All filtergraphs are pure strings (`build_speech_filter`, `build_sfx_filter`, `build_adaptive_sfx_filter`) executed
+through `strata_python.media`'s `ffmpeg`, writing lossless 24-bit 48 kHz FLACs atomically so cleaned stems drop
+straight into `strata_python.render.AudioStem`.
 """
 
 from __future__ import annotations
@@ -29,6 +43,10 @@ from strata_python import media
 SAMPLE_RATE = 48_000
 CLEAN_TIMEOUT_S = 120.0
 MEASURE_TIMEOUT_S = 60.0
+# Preferred speech denoiser for archival VHS speech-only mixes (preserves real voice identity;
+# 12 dB cap prevents hard-gating quiet voices or melodic speech).
+DEFAULT_DENOISE_MODEL = "mossformer2-se-48k"
+DEFAULT_DENOISE_ATTEN_LIM_DB = 12.0
 
 _INTEGRATED_RE = re.compile(r"\bI:\s*(-?\d+(?:\.\d+)?)\s*LUFS\b")
 _LRA_RE = re.compile(r"\bLRA:\s*(\d+(?:\.\d+)?)\s*LU\b")
@@ -51,11 +69,31 @@ class AudioCleanupParams:
 
 @dataclasses.dataclass(frozen=True)
 class SfxCleanupParams:
-    """DSP settings for cleaning an ambient `sfx` stem so room warmth survives without VHS hiss."""
+    """DSP settings for fixed band-limiting and attenuation of an ambient `sfx` stem."""
 
     highpass_hz: float = 120.0
     lowpass_hz: float = 3_500.0
     gain_db: float = -14.0
+
+
+@dataclasses.dataclass(frozen=True)
+class AdaptiveSfxParams:
+    """DSP settings for adaptive downward expansion of an ambient `sfx` stem (preferred auto-clean route).
+
+    Why: `mossformer2-sep` routes expressive vocalisations (children's shrieks, singing, laughter) into `sfx`.
+    Steady VHS tape hiss sits near the noise floor (<-50 dB) while expressive vocalisations sit 15-30 dB higher.
+    A soft-knee downward expander keyed to `sfx`'s measured noise floor pushes steady hiss down by `hiss_attenuation_db`
+    while passing expressive moments at 0 dB unity automatically — no manual bypass spans required.
+    """
+
+    highpass_hz: float = 80.0
+    lowpass_hz: float = 12_000.0
+    notch_hz: tuple[float, ...] = (50.0, 15_625.0)
+    knee_above_floor_db: float = 10.0
+    gate_min_db: float = -42.0
+    gate_max_db: float = -34.0
+    transition_width_db: float = 9.0
+    hiss_attenuation_db: float = 18.0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -454,3 +492,99 @@ def splice_bypass_spans(
 
     mixed = ((1.0 - weights) * clean_buf[:n] + weights * (raw_buf[:n] * raw_scale)).astype(np.float32)
     return _write_flac_mono_f32(mixed, os.fspath(dst), sample_rate=sample_rate)
+
+
+def build_adaptive_sfx_filter(noise_floor_db: float, params: AdaptiveSfxParams = AdaptiveSfxParams()) -> str:
+    """Build the ffmpeg `-af` filtergraph for adaptive downward expansion of a VHS `sfx` stem.
+
+    Notches PAL hum/scanline whine and applies a soft-knee downward expander whose unity threshold sits
+    `knee_above_floor_db` above `noise_floor_db` (clamped to `[gate_min_db, gate_max_db]`), pushing steady
+    tape hiss down by `hiss_attenuation_db` while letting loud expressive events pass at 0 dB unity.
+    """
+    if not math.isfinite(noise_floor_db):
+        raise ValueError(f"noise_floor_db must be finite, got {noise_floor_db!r}")
+    _validate_freq("highpass_hz", params.highpass_hz)
+    _validate_freq("lowpass_hz", params.lowpass_hz)
+    if params.highpass_hz > 0 and params.lowpass_hz > 0 and params.highpass_hz >= params.lowpass_hz:
+        raise ValueError(f"highpass_hz ({params.highpass_hz}) must be below lowpass_hz ({params.lowpass_hz})")
+    if not math.isfinite(params.knee_above_floor_db) or params.knee_above_floor_db < 0.0:
+        raise ValueError(f"knee_above_floor_db must be non-negative, got {params.knee_above_floor_db!r}")
+    if (
+        not math.isfinite(params.gate_min_db)
+        or not math.isfinite(params.gate_max_db)
+        or params.gate_min_db > params.gate_max_db
+        or params.gate_max_db >= 0.0
+    ):
+        raise ValueError(f"gate_min_db ({params.gate_min_db!r}) must be <= gate_max_db ({params.gate_max_db!r}) < 0")
+    if not math.isfinite(params.transition_width_db) or params.transition_width_db <= 0.0:
+        raise ValueError(f"transition_width_db must be positive, got {params.transition_width_db!r}")
+    if not math.isfinite(params.hiss_attenuation_db) or params.hiss_attenuation_db < 0.0:
+        raise ValueError(f"hiss_attenuation_db must be non-negative, got {params.hiss_attenuation_db!r}")
+
+    gate_hi = max(params.gate_min_db, min(params.gate_max_db, round(noise_floor_db + params.knee_above_floor_db, 1)))
+    gate_lo = round(gate_hi - params.transition_width_db, 1)
+    att_lo = round(gate_lo - params.hiss_attenuation_db, 1)
+    floor_out = round(-80.0 - params.hiss_attenuation_db, 1)
+
+    chain: list[str] = []
+    if params.highpass_hz > 0.0:
+        chain.append(f"highpass=f={params.highpass_hz:g}:poles=2")
+    for hz in params.notch_hz:
+        _validate_freq("notch_hz", hz)
+        if hz > 0.0:
+            q = 20 if hz >= 1_000.0 else 10
+            chain.append(f"bandreject=f={hz:g}:t=q:w={q}")
+    if params.lowpass_hz > 0.0:
+        chain.append(f"lowpass=f={params.lowpass_hz:g}:poles=2")
+    if params.hiss_attenuation_db > 0.0:
+        chain.append(
+            f"compand=attacks=0.01:decays=0.20:soft-knee=6:points=-80/{floor_out:g}|{gate_lo:g}/{att_lo:g}|{gate_hi:g}/{gate_hi:g}|0/0"
+        )
+    return ",".join(chain) if chain else "anull"
+
+
+def clean_sfx_stem_adaptive(
+    src: str | os.PathLike[str],
+    dst: str | os.PathLike[str],
+    *,
+    params: AdaptiveSfxParams = AdaptiveSfxParams(),
+    sample_rate: int = SAMPLE_RATE,
+) -> str:
+    """Measure `src`'s noise floor and clean it with `build_adaptive_sfx_filter` (preferred auto-clean `sfx` route)."""
+    diag = measure_diagnostics(src)
+    return clean_audio_file(
+        src,
+        dst,
+        af=build_adaptive_sfx_filter(diag.noise_floor_db, params),
+        sample_rate=sample_rate,
+    )
+
+
+def extract_unassigned_speech(
+    speech_path: str | os.PathLike[str],
+    speaker_paths: list[str | os.PathLike[str]],
+    dst: str | os.PathLike[str],
+    *,
+    sample_rate: int = SAMPLE_RATE,
+) -> str:
+    """Write `speech_path - sum(speaker_paths)` as a 24-bit FLAC so quiet speech missed by diarization is never muted.
+
+    Gotcha: per-speaker stems (`S1`, `S2`, ...) are masked to diarized turns; any quiet speech between turns is
+    dropped to -inf dB silence unless this residual stem is extracted, cleaned, and mixed back in (typically with
+    the quietest speaker's boost, since quietness is usually why the diarizer missed the turn).
+    """
+    if sample_rate <= 0:
+        raise ValueError(f"sample_rate must be positive, got {sample_rate!r}")
+    speech_buf = _decode_f32_mono(os.fspath(speech_path), sample_rate=sample_rate).copy()
+    n = len(speech_buf)
+    if n == 0:
+        raise ValueError("cannot extract unassigned speech from empty speech stem")
+    for sp_path in speaker_paths:
+        spk_buf = _decode_f32_mono(os.fspath(sp_path), sample_rate=sample_rate)
+        if abs(len(spk_buf) - n) > 1:
+            raise ValueError(
+                f"speaker stem {os.fspath(sp_path)!r} length ({len(spk_buf)}) does not match speech stem ({n})"
+            )
+        m = min(n, len(spk_buf))
+        speech_buf[:m] -= spk_buf[:m]
+    return _write_flac_mono_f32(speech_buf, os.fspath(dst), sample_rate=sample_rate)
