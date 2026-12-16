@@ -524,7 +524,9 @@ def build_adaptive_sfx_filter(noise_floor_db: float, params: AdaptiveSfxParams =
     gate_hi = max(params.gate_min_db, min(params.gate_max_db, round(noise_floor_db + params.knee_above_floor_db, 1)))
     gate_lo = round(gate_hi - params.transition_width_db, 1)
     att_lo = round(gate_lo - params.hiss_attenuation_db, 1)
-    floor_out = round(-80.0 - params.hiss_attenuation_db, 1)
+    # Keep compand input coordinates strictly increasing (`floor_in < gate_lo < gate_hi < 0`) even for very low gates.
+    floor_in = min(-80.0, round(gate_lo - 10.0, 1))
+    floor_out = round(floor_in - params.hiss_attenuation_db, 1)
 
     chain: list[str] = []
     if params.highpass_hz > 0.0:
@@ -538,9 +540,63 @@ def build_adaptive_sfx_filter(noise_floor_db: float, params: AdaptiveSfxParams =
         chain.append(f"lowpass=f={params.lowpass_hz:g}:poles=2")
     if params.hiss_attenuation_db > 0.0:
         chain.append(
-            f"compand=attacks=0.01:decays=0.20:soft-knee=6:points=-80/{floor_out:g}|{gate_lo:g}/{att_lo:g}|{gate_hi:g}/{gate_hi:g}|0/0"
+            f"compand=attacks=0.01:decays=0.20:soft-knee=6:"
+            f"points={floor_in:g}/{floor_out:g}|{gate_lo:g}/{att_lo:g}|{gate_hi:g}/{gate_hi:g}|0/0"
         )
     return ",".join(chain) if chain else "anull"
+
+
+def _measure_noise_floor_db_streaming(path: str, *, sample_rate: int = SAMPLE_RATE) -> float:
+    """Stream 100 ms mono f32 chunks from ffmpeg to measure the p10 RMS noise floor in O(1) memory."""
+    exe = media.tool("ffmpeg")
+    frame = max(1, sample_rate // 10)  # 100 ms frames
+    chunk_bytes = frame * 4  # f32le = 4 bytes/sample
+    proc = subprocess.Popen(  # noqa: S603 - fixed ffmpeg argv
+        [
+            exe,
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            path,
+            "-vn",
+            "-ar",
+            str(sample_rate),
+            "-ac",
+            "1",
+            "-f",
+            "f32le",
+            "pipe:1",
+        ],
+        stdout=subprocess.PIPE,
+    )
+    frame_dbs: list[float] = []
+    try:
+        out = proc.stdout
+        if out is None:  # pragma: no cover - PIPE always attached
+            raise RuntimeError("failed to attach ffmpeg stdout pipe")
+        while True:
+            buf = out.read(chunk_bytes)
+            if len(buf) < chunk_bytes:
+                break
+            arr = array.array("f")
+            arr.frombytes(buf)
+            samples = np.asarray(arr, dtype=np.float64)
+            rms = float(np.sqrt(np.mean(samples * samples) + 1e-12))
+            frame_dbs.append(20.0 * math.log10(rms))
+        out.close()
+        if proc.wait(timeout=MEASURE_TIMEOUT_S) != 0:
+            raise RuntimeError(f"ffmpeg failed while measuring noise floor of {path}")
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5.0)
+        raise
+    if not frame_dbs:
+        return -120.0
+    frame_dbs.sort()
+    return round(_percentile(frame_dbs, 10.0), 1)
 
 
 def clean_sfx_stem_adaptive(
@@ -550,12 +606,14 @@ def clean_sfx_stem_adaptive(
     params: AdaptiveSfxParams = AdaptiveSfxParams(),
     sample_rate: int = SAMPLE_RATE,
 ) -> str:
-    """Measure `src`'s noise floor and clean it with `build_adaptive_sfx_filter` (preferred auto-clean `sfx` route)."""
-    diag = measure_diagnostics(src)
+    """Stream-measure `src`'s noise floor in O(1) memory and clean it with `build_adaptive_sfx_filter`."""
+    if sample_rate <= 0:
+        raise ValueError(f"sample_rate must be positive, got {sample_rate!r}")
+    noise_floor_db = _measure_noise_floor_db_streaming(os.fspath(src), sample_rate=sample_rate)
     return clean_audio_file(
         src,
         dst,
-        af=build_adaptive_sfx_filter(diag.noise_floor_db, params),
+        af=build_adaptive_sfx_filter(noise_floor_db, params),
         sample_rate=sample_rate,
     )
 

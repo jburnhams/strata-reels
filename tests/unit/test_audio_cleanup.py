@@ -240,6 +240,12 @@ def test_build_adaptive_sfx_filter_clamping_disabled_and_validation() -> None:
     mid = audio_cleanup.build_adaptive_sfx_filter(-48.0)
     assert "points=-80/-98|-47/-65|-38/-38|0/0" in mid
 
+    # Very low custom gate keeps compand input points strictly increasing (< gate_lo < gate_hi < 0)
+    very_low = audio_cleanup.build_adaptive_sfx_filter(
+        -100.0, audio_cleanup.AdaptiveSfxParams(gate_min_db=-90.0, gate_max_db=-85.0)
+    )
+    assert "points=-109/-127|-99/-117|-90/-90|0/0" in very_low
+
     # Disabled everything -> anull
     noop = audio_cleanup.build_adaptive_sfx_filter(
         -50.0,
@@ -292,6 +298,14 @@ def test_clean_sfx_stem_adaptive_suppresses_hiss_but_keeps_loud_vocals(tmp_path:
     raw_l_db = 20.0 * math.log10(float(np.sqrt(np.mean(loud[sr // 4 : 3 * sr // 4] ** 2))) + 1e-12)
     cln_l_db = 20.0 * math.log10(float(np.sqrt(np.mean(cleaned[l0:l1] ** 2))) + 1e-12)
     assert abs(cln_l_db - raw_l_db) < 2.0
+
+    # Short (<100 ms) clip returns -120 dB floor safely; missing file and bad sample_rate raise cleanly
+    tiny = _write_test_flac(tmp_path / "tiny.flac", np.zeros(1_000, dtype=np.float32), sample_rate=sr)
+    assert audio_cleanup._measure_noise_floor_db_streaming(str(tiny), sample_rate=sr) == -120.0
+    with pytest.raises(RuntimeError, match="measuring noise floor"):
+        audio_cleanup._measure_noise_floor_db_streaming(str(tmp_path / "missing.flac"), sample_rate=sr)
+    with pytest.raises(ValueError, match="sample_rate"):
+        audio_cleanup.clean_sfx_stem_adaptive(src, dst, sample_rate=0)
 
 
 def test_extract_unassigned_speech_recovers_undiarized_turns(tmp_path: Path) -> None:
