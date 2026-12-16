@@ -53,13 +53,13 @@ from app.models import Result, Source
 
 KIND = "stills"
 PRODUCER = results.Provenance(role="stills-extract")
-VERSION = 2
+VERSION = 3
 
 # Analysis & annealing parameters (calibrated on real VHS footage). Every parameter is part of the cache key.
 SAMPLE_FPS = 5.0
 SCAN_WIDTH = 240
-MIN_PER_MINUTE = 4.0  # at least ~1 still every 15 s (and always >= 1 for any video)
-MAX_PER_MINUTE = 24.0  # at most ~1 still every 2.5 s on average
+MIN_PER_MINUTE = 6.0  # at least 1 still per non-black shot, and >= 1 every ~10 s in long static shots
+MAX_PER_MINUTE = 45.0  # up to ~1 still every 1.3 s for fast pans / action
 TARGET_OVERLAP = 0.5  # ~50% spatial overlap during a pan -> step of 0.5 frame-widths
 STILL_HEIGHT = 720
 STILL_QUALITY = 2  # ffmpeg -q:v 2 (high-quality JPEG)
@@ -69,16 +69,17 @@ SMALL_W = 16
 SMALL_H = 9
 HIST_BINS = 16
 
-# Simulated annealing objective weights & schedule (calibrated on VHS chapter-3, Part-2-scene-3, scene-1).
-W_COVERAGE = 4.5
-W_REDUNDANCY = 0.8
-W_COUNT = 0.03
+# Per-shot simulated annealing weights & schedule.
+# `W_COUNT` is normalised by `max(shot_dur / 10.0, 1.0)` so long shots and long tapes never starve coverage.
+W_COVERAGE = 6.0
+W_REDUNDANCY = 0.6
+W_COUNT = 0.06
 W_SHARPNESS = 0.9
 W_FACE = 0.9
 W_PEOPLE = 0.6
-ANNEAL_ITERS = 1200
+ANNEAL_ITERS = 600
 ANNEAL_T0 = 0.25
-ANNEAL_COOLING = 0.996
+ANNEAL_COOLING = 0.992
 ANNEAL_FLOOR = 1e-3
 ANNEAL_SEED = 42
 
@@ -433,51 +434,79 @@ def _classify_still(arr: _AnnealArrays, prev_idx: int | None, cur_idx: int) -> S
     return "coverage"
 
 
-def select_stills(
+def _group_by_shot(
     samples: Sequence[FrameAnalysis],
-    duration_s: float,
-    *,
-    total_tracks: int | None = None,
-    min_per_minute: float = MIN_PER_MINUTE,
-    max_per_minute: float = MAX_PER_MINUTE,
-    target_overlap: float = TARGET_OVERLAP,
-    iters: int = ANNEAL_ITERS,
-    seed: int = ANNEAL_SEED,
-) -> list[SelectedStill]:
-    """Select between `min_per_minute` and `max_per_minute` sharp, face-aware stills via `anneal_state`.
+    shot_bounds: Sequence[tuple[int, int]] | None,
+) -> list[list[FrameAnalysis]]:
+    """Partition `samples` into contiguous per-shot groups so every shot is guaranteed coverage."""
+    if not samples:
+        return []
+    if shot_bounds:
+        groups: list[list[FrameAnalysis]] = []
+        for start_f, end_f in shot_bounds:
+            bucket = [s for s in samples if start_f <= s.frame < end_f]
+            if not bucket:
+                # Very short shot between scan strides: pick the closest sample if within 1 second.
+                mid = 0.5 * (start_f + end_f)
+                nearest = min(samples, key=lambda s: abs(s.frame - mid))
+                if abs(nearest.frame - mid) <= max(25, (end_f - start_f)):
+                    bucket = [nearest]
+            if bucket:
+                groups.append(bucket)
+        if groups:
+            return groups
 
-    Optimises complete visual coverage (50% pan overlap, hard-cut coverage), non-redundancy, local sharpness (avoiding
-    motion blur and blank frames), and face clarity + distinct-people coverage.
-    """
-    n = len(samples)
+    # Fall back to scan_video's visual shot_id segmentation.
+    by_id: list[list[FrameAnalysis]] = [[samples[0]]]
+    for s in samples[1:]:
+        if s.shot_id != by_id[-1][-1].shot_id:
+            by_id.append([s])
+        else:
+            by_id[-1].append(s)
+    return by_id
+
+
+def _anneal_shot(
+    shot_samples: Sequence[FrameAnalysis],
+    shot_dur_s: float,
+    *,
+    is_first_shot: bool,
+    min_per_minute: float,
+    max_per_minute: float,
+    target_overlap: float,
+    iters: int,
+    seed: int,
+) -> list[SelectedStill]:
+    """Run simulated annealing (`strata_python.search.anneal_state`) on a single shot."""
+    n = len(shot_samples)
     if n == 0:
         return []
     if n == 1:
-        s0 = samples[0]
+        s0 = shot_samples[0]
         return [
             SelectedStill(
                 frame=s0.frame,
                 seconds=s0.seconds,
                 sharpness=round(s0.sharpness, 2),
                 faces=s0.face_count,
-                reason="coverage",
+                reason="coverage" if is_first_shot else "cut",
             )
         ]
 
-    eff_duration = max(duration_s, samples[-1].seconds - samples[0].seconds, 1e-3)
-    minutes = eff_duration / 60.0
+    eff_dur = max(shot_dur_s, shot_samples[-1].seconds - shot_samples[0].seconds, 0.2)
+    minutes = eff_dur / 60.0
     min_k = min(n, max(1, math.ceil(min_per_minute * minutes)))
-    max_k = min(n, max(min_k, max(1, round(max_per_minute * minutes))))
+    max_k = min(n, max(min_k, max(1, math.ceil(max_per_minute * minutes))))
 
-    arr = _prepare_arrays(samples, total_tracks)
+    arr = _prepare_arrays(shot_samples, None)
     if min_k >= n:
         return [
             SelectedStill(
-                frame=samples[i].frame,
-                seconds=samples[i].seconds,
-                sharpness=round(samples[i].sharpness, 2),
-                faces=samples[i].face_count,
-                reason=_classify_still(arr, i - 1 if i > 0 else None, i),
+                frame=shot_samples[i].frame,
+                seconds=shot_samples[i].seconds,
+                sharpness=round(shot_samples[i].sharpness, 2),
+                faces=shot_samples[i].face_count,
+                reason=("coverage" if is_first_shot else "cut") if i == 0 else _classify_still(arr, i - 1, i),
             )
             for i in range(n)
         ]
@@ -486,6 +515,8 @@ def select_stills(
     radius = target_step * 0.5
     all_idx = np.arange(n, dtype=np.intp)
     frame_quality = W_SHARPNESS * arr.local_sharp + W_FACE * arr.face_util - arr.is_blank.astype(np.float64) * 2.0
+    # Normalise per-still parsimony cost by shot length (in 10 s units) so long shots never under-cover pans.
+    count_scale = max(eff_dur / 10.0, 1.0)
 
     def score(state: tuple[int, ...]) -> float:
         errs = _sample_errors(arr, state, all_idx)
@@ -495,7 +526,7 @@ def select_stills(
         st_arr = np.array(state, dtype=np.intp)
         if len(state) > 1:
             adj_d = _pair_dist_vec(arr, st_arr[:-1], st_arr[1:])
-            short = np.maximum(0.0, (0.35 - adj_d) / 0.35)
+            short = np.maximum(0.0, (0.30 - adj_d) / 0.30)
             dup_pen = float(np.mean(short * short))
         else:
             dup_pen = 0.0
@@ -514,14 +545,14 @@ def select_stills(
         return (
             -W_COVERAGE * cov_pen
             - W_REDUNDANCY * dup_pen
-            - W_COUNT * len(state)
+            - W_COUNT * (len(state) / count_scale)
             - blank_pen
             + W_SHARPNESS * sharp_term
             + W_FACE * face_term
             + W_PEOPLE * people_term
         )
 
-    init_k = max(min_k, min(max_k, round((min_k + max_k) / 2)))
+    init_k = min_k
     start = tuple(sorted({round(i * (n - 1) / max(1, init_k - 1)) for i in range(init_k)}))
     rng = random.Random(seed)  # noqa: S311 - deterministic optimisation RNG, not cryptographic
 
@@ -536,18 +567,17 @@ def select_stills(
             if lo > hi:
                 return None
             if rng.random() < 0.25:
-                # Jump directly to the best sharp/clear-face peak in [lo, hi] so narrow peaks in static shots are never missed.
                 best_rel = int(frame_quality[lo : hi + 1].argmax(axis=0))
                 cand = lo + best_rel
             else:
-                span = max(2, int(n * 0.12 * (temp / ANNEAL_T0)))
+                span = max(2, int(n * 0.15 * (temp / ANNEAL_T0)))
                 cand = max(lo, min(hi, cur + rng.randint(-span, span)))
             if cand == cur:
                 return None
             return (*state[:pos], cand, *state[pos + 1 :])
-        if r < 0.81 and k < max_k:
+        if r < 0.82 and k < max_k:
             errs = _sample_errors(arr, state, all_idx)
-            top_k = min(10, n)
+            top_k = min(8, n)
             top = errs.argsort(kind="stable")[-top_k:]
             cand = int(rng.choice([int(x) for x in top]))
             if cand in state:
@@ -571,17 +601,63 @@ def select_stills(
     )
     out: list[SelectedStill] = []
     for pos_i, idx in enumerate(best):
-        s = samples[idx]
-        prev_idx = best[pos_i - 1] if pos_i > 0 else None
+        s = shot_samples[idx]
+        if pos_i == 0:
+            reason: StillReason = "coverage" if is_first_shot else "cut"
+        else:
+            reason = _classify_still(arr, best[pos_i - 1], idx)
         out.append(
             SelectedStill(
                 frame=s.frame,
                 seconds=s.seconds,
                 sharpness=round(s.sharpness, 2),
                 faces=s.face_count,
-                reason=_classify_still(arr, prev_idx, idx),
+                reason=reason,
             )
         )
+    return out
+
+
+def select_stills(
+    samples: Sequence[FrameAnalysis],
+    duration_s: float,
+    *,
+    shot_bounds: Sequence[tuple[int, int]] | None = None,
+    total_tracks: int | None = None,
+    min_per_minute: float = MIN_PER_MINUTE,
+    max_per_minute: float = MAX_PER_MINUTE,
+    target_overlap: float = TARGET_OVERLAP,
+    iters: int = ANNEAL_ITERS,
+    seed: int = ANNEAL_SEED,
+) -> list[SelectedStill]:
+    """Select sharp, face-aware stills per shot via `anneal_state` so every shot is covered and pans get ~50% overlap.
+
+    Every non-black shot receives at least one still, with longer shots and pans annealed independently so long tapes
+    and short shots are both covered thoroughly without length-scaling bias.
+    """
+    del total_tracks
+    if not samples:
+        return []
+    groups = _group_by_shot(samples, shot_bounds)
+    eff_total = max(duration_s, samples[-1].seconds - samples[0].seconds, 0.2)
+    out: list[SelectedStill] = []
+    seen_frames: set[int] = set()
+    for gi, grp in enumerate(groups):
+        shot_dur = eff_total if len(groups) == 1 else max(0.2, grp[-1].seconds - grp[0].seconds + (1.0 / SAMPLE_FPS))
+        picked = _anneal_shot(
+            grp,
+            shot_dur,
+            is_first_shot=(gi == 0),
+            min_per_minute=min_per_minute,
+            max_per_minute=max_per_minute,
+            target_overlap=target_overlap,
+            iters=iters,
+            seed=seed + gi,
+        )
+        for st in picked:
+            if st.frame not in seen_frames:
+                seen_frames.add(st.frame)
+                out.append(st)
     return out
 
 
@@ -741,6 +817,34 @@ def _read_tracks_result(tracks_res: Result) -> dict[str, Any]:
     return dict(tracks_res.payload or {})
 
 
+def _load_shot_bounds(db: Session, source: Source) -> list[tuple[int, int]] | None:
+    """Load non-black `(start_frame, end_frame)` shot bounds in raw-file frames, preferring whole-file `shots`."""
+    shots_res: Result | None = None
+    frame_offset = 0
+    if source.sha256 is not None:
+        whole_candidates = db.scalars(
+            select(Result).where(Result.kind == "shots", Result.superseded_by.is_(None)).order_by(Result.id.desc())
+        )
+        for cand in whole_candidates:
+            if source.sha256 in (cand.inputs or ()):
+                shots_res = cand
+                break
+    if shots_res is None:
+        shots_res = shots.current(db, source)
+        if shots_res is not None and sources.is_clipped(source):
+            frame_offset, _ = sources.clip_frame_bounds(source)
+    if shots_res is None:
+        return None
+    payload: dict[str, Any] = shots_res.payload or {}
+    raw_shots: list[dict[str, Any]] = list(payload.get("shots") or [])
+    bounds = [
+        (int(sh["start_frame"]) + frame_offset, int(sh["end_frame"]) + frame_offset)
+        for sh in raw_shots
+        if not sh.get("black") and int(sh["end_frame"]) > int(sh["start_frame"])
+    ]
+    return bounds or None
+
+
 def _load_face_tracks(db: Session, source: Source) -> tuple[dict[str, Any] | None, float]:
     """Load `face-tracks` JSON for `source`, preferring any whole-file tracks matching `source.sha256`."""
     if source.sha256 is not None:
@@ -859,12 +963,13 @@ def extract(db: Session, source: Source, *, job_id: int | None = None) -> tuple[
         return row, True
 
     tracks_payload, face_offset_s = _load_face_tracks(db, source)
+    shot_bounds = _load_shot_bounds(db, source)
 
     results.release(db)
     fields = derive.interlacing(src_path, info=info)
     samples = scan_video(src_path, info, rate, interlace=fields)
     samples, total_tracks = attach_faces(samples, tracks_payload, time_offset_s=face_offset_s)
-    selected = select_stills(samples, raw_duration, total_tracks=total_tracks)
+    selected = select_stills(samples, raw_duration, shot_bounds=shot_bounds, total_tracks=total_tracks)
     frame_numbers = [s.frame for s in selected]
     made = (
         derive.frames(
