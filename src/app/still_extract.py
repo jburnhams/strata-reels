@@ -59,7 +59,7 @@ VERSION = 3
 SAMPLE_FPS = 5.0
 SCAN_WIDTH = 240
 MIN_PER_MINUTE = 6.0  # at least 1 still per non-black shot, and >= 1 every ~10 s in long static shots
-MAX_PER_MINUTE = 45.0  # up to ~1 still every 1.3 s for fast pans / action
+MAX_PER_MINUTE = 120.0  # up to 2 stills/s for tight cuts, fast pans, or dense action
 TARGET_OVERLAP = 0.5  # ~50% spatial overlap during a pan -> step of 0.5 frame-widths
 STILL_HEIGHT = 720
 STILL_QUALITY = 2  # ffmpeg -q:v 2 (high-quality JPEG)
@@ -426,7 +426,7 @@ def _classify_still(arr: _AnnealArrays, prev_idx: int | None, cur_idx: int) -> S
     net_pan = abs(float(arr.cum_x[cur_idx] - arr.cum_x[prev_idx])) + abs(
         float(arr.cum_y[cur_idx] - arr.cum_y[prev_idx])
     )
-    if net_pan >= 0.25:
+    if net_pan >= 0.15:
         return "pan"
     d = float(_pair_dist_vec(arr, np.array([prev_idx], dtype=np.intp), np.array([cur_idx], dtype=np.intp))[0])
     if d >= 0.25:

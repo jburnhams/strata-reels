@@ -160,7 +160,7 @@ def test_select_stills_annealing_prefers_sharp_frames_during_pan():
         for i in range(n)
     ]
     picked = still_extract.select_stills(samples, 60.0)
-    assert 6 <= len(picked) <= 45
+    assert 6 <= len(picked) <= 120
     assert any(p.reason == "pan" for p in picked)
     # Annealing should overwhelmingly pick sharp frames over motion-blurred neighbours.
     sharp_share = sum(1 for p in picked if p.sharpness == 300.0) / len(picked)
@@ -239,7 +239,7 @@ def test_select_stills_respects_min_max_bounds_cancels_jitter_and_avoids_black()
     for a, b in bounds:
         assert any(a <= p.frame < b for p in shot_picked)
 
-    # 3) Single-shot high-action 60s video is capped at max_per_minute (45).
+    # 3) Single-shot high-action 60s video is capped at max_per_minute (120).
     chaotic_samples = [
         still_extract.FrameAnalysis(
             frame=i * 5,
@@ -252,7 +252,7 @@ def test_select_stills_respects_min_max_bounds_cancels_jitter_and_avoids_black()
         for i in range(300)
     ]
     chaotic_picked = still_extract.select_stills(chaotic_samples, 60.0)
-    assert len(chaotic_picked) <= 45
+    assert len(chaotic_picked) <= 120
     assert any(p.reason == "pan" for p in chaotic_picked)
 
 
