@@ -223,3 +223,117 @@ def test_splice_bypass_spans_edge_middle_and_validation(tmp_path: Path) -> None:
         audio_cleanup.splice_bypass_spans(raw, cleaned, dst, [(0.0, 0.1)], sample_rate=0)
     with pytest.raises(ValueError, match="bypass span"):
         audio_cleanup.splice_bypass_spans(raw, cleaned, dst, [(0.5, 0.2)])
+
+
+def test_build_adaptive_sfx_filter_clamping_disabled_and_validation() -> None:
+    # Very quiet floor (-60 dB) clamps gate_hi to gate_min_db (-42 dB)
+    low = audio_cleanup.build_adaptive_sfx_filter(-60.0)
+    assert "bandreject=f=50:t=q:w=10" in low
+    assert "bandreject=f=15625:t=q:w=20" in low
+    assert "points=-80/-98|-51/-69|-42/-42|0/0" in low
+
+    # Loud floor (-20 dB) clamps gate_hi to gate_max_db (-34 dB)
+    high = audio_cleanup.build_adaptive_sfx_filter(-20.0)
+    assert "points=-80/-98|-43/-61|-34/-34|0/0" in high
+
+    # Mid floor (-48 dB) lands at -38 dB between bounds
+    mid = audio_cleanup.build_adaptive_sfx_filter(-48.0)
+    assert "points=-80/-98|-47/-65|-38/-38|0/0" in mid
+
+    # Very low custom gate keeps compand input points strictly increasing (< gate_lo < gate_hi < 0)
+    very_low = audio_cleanup.build_adaptive_sfx_filter(
+        -100.0, audio_cleanup.AdaptiveSfxParams(gate_min_db=-90.0, gate_max_db=-85.0)
+    )
+    assert "points=-109/-127|-99/-117|-90/-90|0/0" in very_low
+
+    # Disabled everything -> anull
+    noop = audio_cleanup.build_adaptive_sfx_filter(
+        -50.0,
+        audio_cleanup.AdaptiveSfxParams(highpass_hz=0.0, lowpass_hz=0.0, notch_hz=(), hiss_attenuation_db=0.0),
+    )
+    assert noop == "anull"
+
+    with pytest.raises(ValueError, match="noise_floor_db"):
+        audio_cleanup.build_adaptive_sfx_filter(float("nan"))
+    with pytest.raises(ValueError, match="must be below"):
+        audio_cleanup.build_adaptive_sfx_filter(
+            -50.0, audio_cleanup.AdaptiveSfxParams(highpass_hz=5000, lowpass_hz=3000)
+        )
+    with pytest.raises(ValueError, match="knee_above_floor_db"):
+        audio_cleanup.build_adaptive_sfx_filter(-50.0, audio_cleanup.AdaptiveSfxParams(knee_above_floor_db=-1.0))
+    with pytest.raises(ValueError, match="gate_min_db"):
+        audio_cleanup.build_adaptive_sfx_filter(
+            -50.0, audio_cleanup.AdaptiveSfxParams(gate_min_db=-30.0, gate_max_db=-40.0)
+        )
+    with pytest.raises(ValueError, match="transition_width_db"):
+        audio_cleanup.build_adaptive_sfx_filter(-50.0, audio_cleanup.AdaptiveSfxParams(transition_width_db=0.0))
+    with pytest.raises(ValueError, match="hiss_attenuation_db"):
+        audio_cleanup.build_adaptive_sfx_filter(-50.0, audio_cleanup.AdaptiveSfxParams(hiss_attenuation_db=-2.0))
+
+
+def test_clean_sfx_stem_adaptive_suppresses_hiss_but_keeps_loud_vocals(tmp_path: Path) -> None:
+    sr = audio_cleanup.SAMPLE_RATE
+    # 1.5 s quiet hiss (-60 dB, well below the -51 dB knee) followed by 1.0 s loud expressive tone (-14 dB).
+    # Measure the last 0.5 s of the quiet segment so ffmpeg compand's 0.2 s decay follower has fully settled.
+    t_q = np.arange(int(sr * 1.5), dtype=np.float64) / sr
+    quiet = (0.0014 * np.sin(2.0 * math.pi * 2_000.0 * t_q)).astype(np.float32)
+    t_l = np.arange(sr, dtype=np.float64) / sr
+    loud = (0.25 * np.sin(2.0 * math.pi * 700.0 * t_l)).astype(np.float32)
+    sig = np.concatenate([quiet, loud])
+    src = _write_test_flac(tmp_path / "sfx_raw.flac", sig, sample_rate=sr)
+    dst = tmp_path / "sfx_adapt.flac"
+
+    out = audio_cleanup.clean_sfx_stem_adaptive(src, dst, sample_rate=sr)
+    assert out == str(dst)
+    cleaned = np.asarray(stems._read_f32_mono(str(dst), sample_rate=sr), dtype=np.float64)
+
+    # Settled quiet hiss segment (t=0.9s..1.4s) is attenuated by >5 dB while loud vocal stays near unity
+    q0, q1 = int(0.9 * sr), int(1.4 * sr)
+    raw_q_db = 20.0 * math.log10(float(np.sqrt(np.mean(quiet[q0:q1] ** 2))) + 1e-12)
+    cln_q_db = 20.0 * math.log10(float(np.sqrt(np.mean(cleaned[q0:q1] ** 2))) + 1e-12)
+    assert cln_q_db < raw_q_db - 5.0
+
+    # Loud expressive vocal segment passes near 0 dB unity (within 2 dB)
+    l0, l1 = int(1.75 * sr), int(2.25 * sr)
+    raw_l_db = 20.0 * math.log10(float(np.sqrt(np.mean(loud[sr // 4 : 3 * sr // 4] ** 2))) + 1e-12)
+    cln_l_db = 20.0 * math.log10(float(np.sqrt(np.mean(cleaned[l0:l1] ** 2))) + 1e-12)
+    assert abs(cln_l_db - raw_l_db) < 2.0
+
+    # Short (<100 ms) clip returns -120 dB floor safely; missing file and bad sample_rate raise cleanly
+    tiny = _write_test_flac(tmp_path / "tiny.flac", np.zeros(1_000, dtype=np.float32), sample_rate=sr)
+    assert audio_cleanup._measure_noise_floor_db_streaming(str(tiny), sample_rate=sr) == -120.0
+    with pytest.raises(RuntimeError, match="measuring noise floor"):
+        audio_cleanup._measure_noise_floor_db_streaming(str(tmp_path / "missing.flac"), sample_rate=sr)
+    with pytest.raises(ValueError, match="sample_rate"):
+        audio_cleanup.clean_sfx_stem_adaptive(src, dst, sample_rate=0)
+
+
+def test_extract_unassigned_speech_recovers_undiarized_turns(tmp_path: Path) -> None:
+    sr = audio_cleanup.SAMPLE_RATE
+    n = sr
+    # Speech stem has speaker 1 in first half (0.3), quiet undiarized speech in middle (0.15), speaker 2 at end (0.2)
+    speech = np.zeros(n, dtype=np.float32)
+    spk1 = np.zeros(n, dtype=np.float32)
+    spk2 = np.zeros(n, dtype=np.float32)
+    spk1[: n // 3] = 0.3
+    spk2[2 * n // 3 :] = 0.2
+    speech[:] = spk1 + spk2
+    speech[n // 3 : 2 * n // 3] = 0.15
+
+    sp_p = _write_test_flac(tmp_path / "speech.flac", speech, sample_rate=sr)
+    s1_p = _write_test_flac(tmp_path / "s1.flac", spk1, sample_rate=sr)
+    s2_p = _write_test_flac(tmp_path / "s2.flac", spk2, sample_rate=sr)
+    dst = tmp_path / "unassigned.flac"
+
+    out = audio_cleanup.extract_unassigned_speech(sp_p, [s1_p, s2_p], dst, sample_rate=sr)
+    assert out == str(dst)
+    res = np.asarray(stems._read_f32_mono(str(dst), sample_rate=sr), dtype=np.float64)
+    assert res[n // 6] == pytest.approx(0.0, abs=0.01)
+    assert res[n // 2] == pytest.approx(0.15, abs=0.01)
+    assert res[5 * n // 6] == pytest.approx(0.0, abs=0.01)
+
+    shorter = _write_test_flac(tmp_path / "short.flac", np.zeros(n // 2, dtype=np.float32), sample_rate=sr)
+    with pytest.raises(ValueError, match="does not match speech stem"):
+        audio_cleanup.extract_unassigned_speech(sp_p, [shorter], dst, sample_rate=sr)
+    with pytest.raises(ValueError, match="sample_rate"):
+        audio_cleanup.extract_unassigned_speech(sp_p, [], dst, sample_rate=0)
