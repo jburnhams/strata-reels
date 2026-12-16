@@ -265,8 +265,15 @@ def attach_faces(
     for t in tracks:
         tid = int(t["id"])
         boxes: list[list[float]] = list(t.get("boxes") or [])
-        stills_list: list[dict[str, Any]] = list(t.get("stills") or [])
-        still_times = [float(st["time"]) + time_offset_s for st in stills_list if "time" in st]
+        stills_raw: list[Any] = list(t.get("stills") or [])
+        still_times: list[float] = []
+        for st in stills_raw:
+            if isinstance(st, (int, float)):
+                still_times.append(float(st) + time_offset_s)
+            elif isinstance(st, dict):
+                raw_t: Any = st.get("time")  # pyright: ignore[reportUnknownVariableType,reportUnknownMemberType]
+                if isinstance(raw_t, (int, float)):
+                    still_times.append(float(raw_t) + time_offset_s)
         if not boxes:
             # Fallback to track span if boxes are absent (e.g. compact outline).
             t0 = float(t.get("start", 0.0)) + time_offset_s
@@ -706,9 +713,17 @@ def scan_video(
                 sample_idx += 1
                 if sample_idx % 25 == 0:
                     report_progress(int(sec), total_s, f"stills scan: {int(sec)} s")
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+            raise
         finally:
             stdout.close()
-            rc = proc.wait()
+            try:
+                rc = proc.wait(timeout=30.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                rc = proc.wait()
             stderr_file.seek(0)
             stderr = stderr_file.read().decode("utf-8", errors="replace")
             if rc != 0:

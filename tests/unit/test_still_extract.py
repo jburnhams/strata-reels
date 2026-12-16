@@ -116,8 +116,8 @@ def test_attach_faces_maps_boxes_stills_bonus_and_span_fallback():
                 "id": 2,
                 "start": 0.8,
                 "end": 1.2,
-                "boxes": [],  # exercises span fallback
-                "stills": [],
+                "boxes": [],  # exercises span fallback + people.outline float-list stills shape
+                "stills": [0.8, 1.0],
             },
         ],
     }
@@ -394,7 +394,14 @@ def test_scan_dimensions_and_streaming_scan_video(monkeypatch: pytest.MonkeyPatc
             if err and stderr_file is not None:
                 stderr_file.write(err)
 
-        def wait(self) -> int:
+        def poll(self) -> int | None:
+            return self._rc
+
+        def kill(self) -> None:
+            self._rc = -9
+
+        def wait(self, timeout: float | None = None) -> int:
+            del timeout
             return self._rc
 
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc(payload_bytes, 0, stderr_file=kw.get("stderr")))

@@ -294,3 +294,16 @@ def test_source_still_exact_frame_export(client: TestClient, engine: Engine, mon
     assert client.get(f"/api/sources/{src_id}/still?frame=-1").status_code == 400
     assert client.get(f"/api/sources/{src_id}/still?frame=10").status_code == 400
     assert client.get(f"/api/sources/{src_id}/still?frame=75").status_code == 400
+
+    # Unclipped source: frame=N exports exact rational time and clamps past-the-end frames cleanly.
+    with Session(engine) as s:
+        f2 = tmp_path / "whole.mp4"
+        f2.write_bytes(b"w" * 200)
+        whole, _ = sources.add(s, str(f2), probe=answer(TAPE))
+        s.commit()
+        whole_id = whole.id
+
+    ok_whole = client.get(f"/api/sources/{whole_id}/still?frame=30")
+    assert ok_whole.status_code == 200
+    assert captured[-1] == Fraction(30, 25)
+    assert client.get(f"/api/sources/{whole_id}/still?frame=9999999").status_code == 200
