@@ -476,6 +476,7 @@ def select_stills(
     target_step = max(0.1, 1.0 - max(0.0, min(0.9, target_overlap)))
     radius = target_step * 0.5
     all_idx = np.arange(n, dtype=np.intp)
+    frame_quality = W_SHARPNESS * arr.local_sharp + W_FACE * arr.face_util - arr.is_blank.astype(np.float64) * 2.0
 
     def score(state: tuple[int, ...]) -> float:
         errs = _sample_errors(arr, state, all_idx)
@@ -521,19 +522,24 @@ def select_stills(
         if r < 0.62:
             pos = rng.randrange(k)
             cur = state[pos]
-            span = max(2, int(n * 0.12 * (temp / ANNEAL_T0)))
             lo = 0 if pos == 0 else state[pos - 1] + 1
             hi = n - 1 if pos == k - 1 else state[pos + 1] - 1
             if lo > hi:
                 return None
-            cand = max(lo, min(hi, cur + rng.randint(-span, span)))
+            if rng.random() < 0.25:
+                # Jump directly to the best sharp/clear-face peak in [lo, hi] so narrow peaks in static shots are never missed.
+                best_rel = int(frame_quality[lo : hi + 1].argmax(axis=0))
+                cand = lo + best_rel
+            else:
+                span = max(2, int(n * 0.12 * (temp / ANNEAL_T0)))
+                cand = max(lo, min(hi, cur + rng.randint(-span, span)))
             if cand == cur:
                 return None
             return (*state[:pos], cand, *state[pos + 1 :])
         if r < 0.81 and k < max_k:
             errs = _sample_errors(arr, state, all_idx)
             top_k = min(10, n)
-            top = errs.argsort()[-top_k:]
+            top = errs.argsort(kind="stable")[-top_k:]
             cand = int(rng.choice([int(x) for x in top]))
             if cand in state:
                 return None
