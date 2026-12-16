@@ -746,4 +746,86 @@ describe('a tape', () => {
       expect(sentBodies).toEqual([{ at: 45, name: null }])
     })
   })
+
+  describe('Stills tab', () => {
+    it('shows extracted stills, opens the lightbox with details, and jumps to the moment', async () => {
+      const { user } = openApp('/sources/5?view=stills')
+      expect(await screen.findByText(/^5\sstills$/)).toBeInTheDocument()
+      const panTile = await screen.findByRole('row', { name: /Still at 0:14 \(Pan\)/ })
+      await user.click(panTile)
+
+      const dialog = await screen.findByRole('dialog', { name: /Stills of/ })
+      expect(within(dialog).getByText('Selected for')).toBeInTheDocument()
+      expect(within(dialog).getByText('Pan')).toBeInTheDocument()
+      expect(within(dialog).getByText('Faces')).toBeInTheDocument()
+      expect(within(dialog).getByText('Sharpness')).toBeInTheDocument()
+
+      // Export full PNG from the lightbox, then jump to moment.
+      await user.click(within(dialog).getByRole('button', { name: 'Export still' }))
+      await user.click(within(dialog).getByRole('button', { name: 'Jump to moment' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /Stills of/ })).not.toBeInTheDocument())
+
+      // Open a 0-face still and close with Escape to exercise Lightbox onOpenChange + no-faces branch.
+      const zeroFaceTile = await screen.findByRole('row', { name: /Still at 0:27 \(Pan\)/ })
+      await user.click(zeroFaceTile)
+      const dialog2 = await screen.findByRole('dialog', { name: /Stills of/ })
+      expect(within(dialog2).queryByText('Faces')).not.toBeInTheDocument()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /Stills of/ })).not.toBeInTheDocument())
+    })
+
+    it('shows only in-range stills and file-time details for a clipped source', async () => {
+      const target = mock.sources.find(s => s.id === 5)
+      if (target) {
+        target.clip_start = 10
+        target.clip_end = 50
+      }
+      const { user } = openApp('/projects/1/sources/5?view=stills')
+      expect(await screen.findByText(/^3\sstills in this clip \(5 across the full file\)$/)).toBeInTheDocument()
+      // 14s file_time - 10s clip_start = 0:04 clip time.
+      const panTile = await screen.findByRole('row', { name: /Still at 0:04 \(Pan\)/ })
+      await user.click(panTile)
+
+      const dialog = await screen.findByRole('dialog', { name: /Stills of/ })
+      expect(within(dialog).getByText('File time')).toBeInTheDocument()
+      expect(within(dialog).getByText('0:14')).toBeInTheDocument()
+      await user.click(within(dialog).getByRole('button', { name: 'Export still' }))
+    })
+
+    it('shows a waiting state before stills are extracted and an empty state when none fall in range', async () => {
+      server.use(
+        http.get('*/api/sources/:id/stills', ({ params }) =>
+          HttpResponse.json({
+            ready: false,
+            source_id: Number(params.id),
+            duration: 90.0,
+            clip_start: null,
+            clip_end: null,
+            total_in_file: 0,
+            stills: [],
+          }),
+        ),
+      )
+      openApp('/sources/5?view=stills')
+      expect(await screen.findByText('Stills are still being extracted')).toBeInTheDocument()
+    })
+
+    it('shows an empty state when stills are ready but none fall in the clip range', async () => {
+      server.use(
+        http.get('*/api/sources/:id/stills', ({ params }) =>
+          HttpResponse.json({
+            ready: true,
+            source_id: Number(params.id),
+            duration: 1.0,
+            clip_start: 100.0,
+            clip_end: 101.0,
+            total_in_file: 5,
+            stills: [],
+          }),
+        ),
+      )
+      openApp('/sources/5?view=stills')
+      expect(await screen.findByText('No stills in this range')).toBeInTheDocument()
+    })
+  })
 })

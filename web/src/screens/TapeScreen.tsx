@@ -136,6 +136,7 @@ import { framesPerSecond } from './SourcesScreen'
 import { TapePeople } from './TapePeople'
 import { TapeRatings } from './TapeRatings'
 import { TapeSpeakers } from './TapeSpeakers'
+import { TapeStills } from './TapeStills'
 import { TapeTracks } from './TapeTracks'
 
 /** Under this the cut before a scene is as likely a shot change as a new scene: say so. */
@@ -929,9 +930,10 @@ function Tape({
       <Tabs
         className="min-w-0"
         param="view"
-        label="Scenes, people, speakers, tracks or transcript"
+        label="Scenes, stills, people, speakers, tracks or transcript"
         items={[
           { value: 'scenes', label: 'Scenes' },
+          { value: 'stills', label: 'Stills' },
           { value: 'people', label: 'People' },
           { value: 'speakers', label: 'Speakers' },
           { value: 'tracks', label: 'Tracks' },
@@ -940,7 +942,9 @@ function Tape({
         ]}
       >
         {view =>
-          view === 'people' ? (
+          view === 'stills' ? (
+            <TapeStills id={source.id} sourceName={source.name} projectId={exportProjectId} run={run} onSeek={seek} />
+          ) : view === 'people' ? (
             <TapePeople id={source.id} run={run} onSeek={seek} />
           ) : view === 'speakers' ? (
             <TapeSpeakers id={source.id} time={time} onSeek={seek} />

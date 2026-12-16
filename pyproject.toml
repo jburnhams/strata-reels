@@ -13,9 +13,12 @@ dependencies = [
     # The shared server code (settings, web serving, CLI commands, contracts, the database, the test plugin and the gate).
     # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg.
     # While 0.x a minor release may break, so cap below the next minor; dependabot moves the lock inside the range.
-    "strata-python[db]>=0.7.20,<0.8",
+    "strata-python[db]>=1.0.8,<2",
     "tzdata; sys_platform == 'win32'",   # IANA timezone database, needed on Windows for zoneinfo
 ]
+
+[tool.uv.sources]
+strata-python = { git = "https://github.com/jburnhams/strata-python.git", rev = "7d77a6c" }
 
 [project.scripts]
 app = "app.cli:main"
