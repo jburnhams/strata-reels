@@ -59,7 +59,8 @@ VERSION = 3
 SAMPLE_FPS = 5.0
 SCAN_WIDTH = 240
 MIN_PER_MINUTE = 6.0  # at least 1 still per non-black shot, and >= 1 every ~10 s in long static shots
-MAX_PER_MINUTE = 120.0  # up to 2 stills/s for tight cuts, fast pans, or dense action
+MAX_PER_MINUTE = 120.0  # per shot: up to 2 stills/s in one pan or action shot. Not a tape total: every shot keeps its
+# one still, so a staccato tape with more shots than this per minute exceeds it on purpose
 MIN_FALLBACK_SHOT_S = 1.0  # a visual cut closer than this to the last is scan noise (a flash, a tracking glitch)
 TARGET_OVERLAP = 0.5  # ~50% spatial overlap during a pan -> step of 0.5 frame-widths
 STILL_HEIGHT = 720

@@ -217,7 +217,7 @@ def test_select_stills_prioritises_clear_faces_without_sacrificing_coverage():
 
 
 def test_select_stills_respects_min_max_bounds_cancels_jitter_and_avoids_black():
-    # 1) Static 60s video with handheld jitter (+0.02 / -0.02) and periodic black frames -> stays near min_per_minute (6): 6 to 10 stills.
+    # 1) Static 60s video with handheld jitter (+0.02 / -0.02) and periodic black frames -> stays at or just above min_per_minute (6).
     jitter_samples = [
         still_extract.FrameAnalysis(
             frame=i * 5,
@@ -230,7 +230,7 @@ def test_select_stills_respects_min_max_bounds_cancels_jitter_and_avoids_black()
         for i in range(300)
     ]
     picked = still_extract.select_stills(jitter_samples, 60.0)
-    assert 6 <= len(picked) <= 10
+    assert 6 <= len(picked) <= 8  # the minimum, plus at most two the coverage term asks for around the black frames
     assert all(p.sharpness == 80.0 for p in picked)
 
     # 2) Per-shot bounds guarantee every single shot (even short 1s shots) gets at least one still.
@@ -278,6 +278,13 @@ def test_scan_noise_that_flips_shot_id_every_sample_still_respects_the_ceiling()
     # Real cuts 5 s apart are kept as shots (each gets a still).
     real = _noisy_samples(300, flip_every=25)
     assert len({p.frame // 125 for p in still_extract.select_stills(real, 60.0)}) == 12
+
+
+def test_every_shot_keeps_its_still_even_when_that_exceeds_the_per_minute_ceiling():
+    samples = _noisy_samples(300)
+    bounds = [(i * 5, i * 5 + 5) for i in range(300)]  # 0.2 s shots: 300 shots in 60 s
+    picked = still_extract.select_stills(samples, 60.0, shot_bounds=bounds, max_per_minute=45.0)
+    assert len(picked) == 300
 
 
 def test_a_shot_shorter_than_a_sample_interval_gets_no_borrowed_still():
