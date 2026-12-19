@@ -217,7 +217,7 @@ def test_select_stills_prioritises_clear_faces_without_sacrificing_coverage():
 
 
 def test_select_stills_respects_min_max_bounds_cancels_jitter_and_avoids_black():
-    # 1) Static 60s video with handheld jitter (+0.02 / -0.02) and periodic black frames -> stays at min_per_minute (6).
+    # 1) Static 60s video with handheld jitter (+0.02 / -0.02) and periodic black frames -> stays near min_per_minute (6): 6 to 10 stills.
     jitter_samples = [
         still_extract.FrameAnalysis(
             frame=i * 5,
