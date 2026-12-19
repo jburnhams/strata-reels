@@ -60,6 +60,7 @@ SAMPLE_FPS = 5.0
 SCAN_WIDTH = 240
 MIN_PER_MINUTE = 6.0  # at least 1 still per non-black shot, and >= 1 every ~10 s in long static shots
 MAX_PER_MINUTE = 120.0  # up to 2 stills/s for tight cuts, fast pans, or dense action
+MIN_FALLBACK_SHOT_S = 1.0  # a visual cut closer than this to the last is scan noise (a flash, a tracking glitch)
 TARGET_OVERLAP = 0.5  # ~50% spatial overlap during a pan -> step of 0.5 frame-widths
 STILL_HEIGHT = 720
 STILL_QUALITY = 2  # ffmpeg -q:v 2 (high-quality JPEG)
@@ -92,6 +93,7 @@ PARAMETERS: dict[str, Any] = {
     "min_per_minute": MIN_PER_MINUTE,
     "max_per_minute": MAX_PER_MINUTE,
     "target_overlap": TARGET_OVERLAP,
+    "min_fallback_shot_s": MIN_FALLBACK_SHOT_S,
     "height": STILL_HEIGHT,
     "quality": STILL_QUALITY,
     "weights": [W_COVERAGE, W_REDUNDANCY, W_COUNT, W_SHARPNESS, W_FACE, W_PEOPLE],
@@ -438,31 +440,30 @@ def _group_by_shot(
     samples: Sequence[FrameAnalysis],
     shot_bounds: Sequence[tuple[int, int]] | None,
 ) -> list[list[FrameAnalysis]]:
-    """Partition `samples` into contiguous per-shot groups so every shot is guaranteed coverage."""
+    """Partition `samples` into contiguous per-shot groups so every shot is guaranteed coverage.
+
+    With real `shots` bounds a shot gets the samples inside it; a shot shorter than one sample interval
+    (1 / `SAMPLE_FPS`) holds none and gets no still, since a nearest sample would belong to its neighbour and the
+    two shots would share one picture. Without bounds, the scan's own `shot_id` cuts are used, with cuts closer than
+    `MIN_FALLBACK_SHOT_S` to the last merged away: otherwise noise that flips `shot_id` on every sample makes every
+    sample its own shot, and the per-minute ceiling (which applies within a shot) would never bind.
+    """
     if not samples:
         return []
     if shot_bounds:
-        groups: list[list[FrameAnalysis]] = []
-        for start_f, end_f in shot_bounds:
-            bucket = [s for s in samples if start_f <= s.frame < end_f]
-            if not bucket:
-                # Very short shot between scan strides: pick the closest sample if within 1 second.
-                mid = 0.5 * (start_f + end_f)
-                nearest = min(samples, key=lambda s: abs(s.frame - mid))
-                if abs(nearest.frame - mid) <= max(25, (end_f - start_f)):
-                    bucket = [nearest]
-            if bucket:
-                groups.append(bucket)
+        groups = [
+            bucket for start_f, end_f in shot_bounds if (bucket := [s for s in samples if start_f <= s.frame < end_f])
+        ]
         if groups:
             return groups
 
-    # Fall back to scan_video's visual shot_id segmentation.
     by_id: list[list[FrameAnalysis]] = [[samples[0]]]
     for s in samples[1:]:
-        if s.shot_id != by_id[-1][-1].shot_id:
+        cur = by_id[-1]
+        if s.shot_id != cur[-1].shot_id and s.seconds - cur[0].seconds >= MIN_FALLBACK_SHOT_S:
             by_id.append([s])
         else:
-            by_id[-1].append(s)
+            cur.append(s)
     return by_id
 
 
@@ -495,8 +496,9 @@ def _anneal_shot(
 
     eff_dur = max(shot_dur_s, shot_samples[-1].seconds - shot_samples[0].seconds, 0.2)
     minutes = eff_dur / 60.0
-    min_k = min(n, max(1, math.ceil(min_per_minute * minutes)))
-    max_k = min(n, max(min_k, max(1, math.ceil(max_per_minute * minutes))))
+    # The epsilon keeps 120/min over exactly 1 s at 2 stills: 120 * (1 / 60) is 2.0000000000000004, and ceil makes it 3.
+    min_k = min(n, max(1, math.ceil(min_per_minute * minutes - 1e-9)))
+    max_k = min(n, max(min_k, max(1, math.ceil(max_per_minute * minutes - 1e-9))))
 
     arr = _prepare_arrays(shot_samples, None)
     if min_k >= n:
@@ -635,7 +637,7 @@ def select_stills(
     Every non-black shot receives at least one still, with longer shots and pans annealed independently so long tapes
     and short shots are both covered thoroughly without length-scaling bias.
     """
-    del total_tracks
+    del total_tracks  # people coverage is judged against the tracks seen within each shot, not the whole file
     if not samples:
         return []
     groups = _group_by_shot(samples, shot_bounds)
@@ -822,8 +824,19 @@ def _load_shot_bounds(db: Session, source: Source) -> list[tuple[int, int]] | No
     shots_res: Result | None = None
     frame_offset = 0
     if source.sha256 is not None:
+        # Only sources of the same raw file are candidates (indexed on `sha256`), not every shots result ever stored.
+        # A clipped source's own shots result is about its derived clip (its input is the clip's hash), so matching on
+        # the raw hash keeps only whole-file results, in raw-file frames.
+        same_file = select(Source.id).where(Source.sha256 == source.sha256)
         whole_candidates = db.scalars(
-            select(Result).where(Result.kind == "shots", Result.superseded_by.is_(None)).order_by(Result.id.desc())
+            select(Result)
+            .where(
+                Result.kind == "shots",
+                Result.superseded_by.is_(None),
+                Result.span_start.is_(None),
+                Result.source_id.in_(same_file),
+            )
+            .order_by(Result.id.desc())
         )
         for cand in whole_candidates:
             if source.sha256 in (cand.inputs or ()):
