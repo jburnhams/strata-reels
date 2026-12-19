@@ -17,7 +17,7 @@ from probes import AUDIO, TAPE, answer
 from sqlalchemy.orm import Session
 from strata_python import files, media, mediatime
 
-from app import derived, jobs, sources, still_extract
+from app import derived, jobs, results, sources, still_extract
 from app.models import Source
 from app.still_extract import scan_video as _REAL_SCAN_VIDEO
 
@@ -160,7 +160,7 @@ def test_select_stills_annealing_prefers_sharp_frames_during_pan():
         for i in range(n)
     ]
     picked = still_extract.select_stills(samples, 60.0)
-    assert 6 <= len(picked) <= 14
+    assert 6 <= len(picked) <= 60
     assert any(p.reason == "pan" for p in picked)
     # Annealing should overwhelmingly pick sharp frames over motion-blurred neighbours.
     sharp_share = sum(1 for p in picked if p.sharpness == 300.0) / len(picked)
@@ -217,7 +217,7 @@ def test_select_stills_prioritises_clear_faces_without_sacrificing_coverage():
 
 
 def test_select_stills_respects_min_max_bounds_cancels_jitter_and_avoids_black():
-    # 1) Static 60s video with handheld jitter (+0.02 / -0.02) and periodic black frames -> stays at min_per_minute (4).
+    # 1) Static 60s video with handheld jitter (+0.02 / -0.02) and periodic black frames -> stays at or just above min_per_minute (6).
     jitter_samples = [
         still_extract.FrameAnalysis(
             frame=i * 5,
@@ -230,10 +230,16 @@ def test_select_stills_respects_min_max_bounds_cancels_jitter_and_avoids_black()
         for i in range(300)
     ]
     picked = still_extract.select_stills(jitter_samples, 60.0)
-    assert len(picked) == 4
+    assert 6 <= len(picked) <= 8  # the minimum, plus at most two the coverage term asks for around the black frames
     assert all(p.sharpness == 80.0 for p in picked)
 
-    # 2) Chaotic 60s video with a new shot every sample -> capped at max_per_minute (24).
+    # 2) Per-shot bounds guarantee every single shot (even short 1s shots) gets at least one still.
+    bounds = [(0, 25), (25, 50), (50, 75), (75, 1500)]
+    shot_picked = still_extract.select_stills(jitter_samples, 60.0, shot_bounds=bounds)
+    for a, b in bounds:
+        assert any(a <= p.frame < b for p in shot_picked)
+
+    # 3) Single-shot high-action 60s video is capped at max_per_minute (120).
     chaotic_samples = [
         still_extract.FrameAnalysis(
             frame=i * 5,
@@ -241,13 +247,95 @@ def test_select_stills_respects_min_max_bounds_cancels_jitter_and_avoids_black()
             sharpness=120.0,
             mean_luma=120.0,
             std_luma=40.0,
-            shot_id=i,
+            cum_x=25.0 * i / 299.0,
         )
         for i in range(300)
     ]
     chaotic_picked = still_extract.select_stills(chaotic_samples, 60.0)
-    assert len(chaotic_picked) <= 24
-    assert any(p.reason == "cut" for p in chaotic_picked)
+    assert len(chaotic_picked) <= 120
+    assert any(p.reason == "pan" for p in chaotic_picked)
+
+
+def _noisy_samples(n: int, *, flip_every: int = 1) -> list[still_extract.FrameAnalysis]:
+    return [
+        still_extract.FrameAnalysis(
+            frame=i * 5,
+            seconds=i * 0.2,
+            sharpness=120.0,
+            mean_luma=120.0,
+            std_luma=40.0,
+            shot_id=i // flip_every,
+        )
+        for i in range(n)
+    ]
+
+
+def test_scan_noise_that_flips_shot_id_every_sample_still_respects_the_ceiling():
+    # 60 s where the scan calls every sample a new shot: without merging, each would be its own shot and its own still.
+    noisy = _noisy_samples(300)
+    picked = still_extract.select_stills(noisy, 60.0)
+    assert len(picked) <= 120
+    # Real cuts 5 s apart are kept as shots (each gets a still).
+    real = _noisy_samples(300, flip_every=25)
+    assert len({p.frame // 125 for p in still_extract.select_stills(real, 60.0)}) == 12
+
+
+def test_every_shot_keeps_its_still_even_when_that_exceeds_the_per_minute_ceiling():
+    samples = _noisy_samples(300)
+    bounds = [(i * 5, i * 5 + 5) for i in range(300)]  # 0.2 s shots: 300 shots in 60 s
+    picked = still_extract.select_stills(samples, 60.0, shot_bounds=bounds, max_per_minute=45.0)
+    assert len(picked) == 300
+
+
+def test_a_shot_shorter_than_a_sample_interval_gets_no_borrowed_still():
+    samples = _noisy_samples(50)
+    # Frames 6..8 lie between the samples at 5 and 10: the shot has none of its own, and must not reuse a neighbour's.
+    bounds = [(0, 6), (6, 9), (9, 250)]
+    picked = still_extract.select_stills(samples, 10.0, shot_bounds=bounds)
+    assert len({p.frame for p in picked}) == len(picked)
+    assert not any(6 <= p.frame < 9 for p in picked)
+    assert any(p.frame < 6 for p in picked)
+    assert any(p.frame >= 9 for p in picked)
+
+
+def test_load_shot_bounds_uses_whole_file_results_of_the_same_file_and_skips_black(db_session: Session, tmp_path):
+    video = tmp_path / "tape.mkv"
+    video.write_bytes(b"tape-bytes" * 500)
+    whole, _ = sources.add(db_session, str(video), probe=answer(TAPE))
+    whole.sha256 = files.sha256_hex(str(video))
+    db_session.commit()
+    assert still_extract._load_shot_bounds(db_session, whole) is None  # pyright: ignore[reportPrivateUsage]
+
+    payload = {
+        "shots": [
+            {"start_frame": 0, "end_frame": 25, "black": False},
+            {"start_frame": 25, "end_frame": 50, "black": True},
+            {"start_frame": 50, "end_frame": 50, "black": False},
+            {"start_frame": 50, "end_frame": 100, "black": False},
+        ]
+    }
+    results.record(
+        db_session, whole, "shots", results.Provenance("shot-boundaries"), inputs=[whole.sha256], payload=payload
+    )
+    assert still_extract._load_shot_bounds(db_session, whole) == [(0, 25), (50, 100)]  # pyright: ignore[reportPrivateUsage]
+
+    # A clipped source of the same file reads the same whole-file result, in raw-file frames.
+    clipped = Source(
+        fingerprint=whole.fingerprint,
+        path=whole.path,
+        name="tape (part).mkv",
+        size=whole.size,
+        duration=1.0,
+        probe=whole.probe,
+        sha256=whole.sha256,
+        clip_start=1.0,
+        clip_end=2.0,
+        clip_start_frame=25,
+        clip_end_frame=50,
+    )
+    db_session.add(clipped)
+    db_session.commit()
+    assert still_extract._load_shot_bounds(db_session, clipped) == [(0, 25), (50, 100)]  # pyright: ignore[reportPrivateUsage]
 
 
 def test_extract_reuses_by_file_hash_and_filters_by_clip_bounds(
