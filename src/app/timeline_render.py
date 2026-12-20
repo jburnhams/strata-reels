@@ -692,7 +692,7 @@ def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render
         ]
     if p.vision_mix is not None:
         data["vision_mix"] = p.vision_mix.model_dump(mode="json")
-        own_vm = projects.source_looks(db, project)
+        own_vm = {} if "look" in prof.skip else projects.source_looks(db, project)
         if own_vm:
             vm_looks_key: dict[str, list[Any]] = {}
             for sid, (lid, strength) in sorted(own_vm.items()):
