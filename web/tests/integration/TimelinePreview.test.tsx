@@ -547,6 +547,8 @@ describe('TimelinePreview', () => {
               area_share: 1,
               boost_db: 6,
               score: 0.9,
+              mask: 'rect',
+              border_color: '',
             },
           ],
         },
@@ -568,6 +570,8 @@ describe('TimelinePreview', () => {
               area_share: 0.5,
               boost_db: 3,
               score: 0.85,
+              mask: 'rect',
+              border_color: '#E6B84C',
             },
             {
               shot_id: 'v1',
@@ -582,6 +586,8 @@ describe('TimelinePreview', () => {
               area_share: 0.5,
               boost_db: 3,
               score: 0.8,
+              mask: 'rect',
+              border_color: '#E6B84C',
             },
           ],
         },
@@ -642,6 +648,40 @@ describe('TimelinePreview', () => {
       />,
     )
     expect(screen.getByText('Video 1: Cam 1')).toBeInTheDocument()
+
+    // Creative masks: circle, rounded, bezier_l, and omitted mask/border_color fallback
+    const baseTile = plan.segments[0]!.tiles[0]!
+    rerender(
+      <TimelinePreview
+        doc={baseDoc}
+        duration={8}
+        nameOf={names}
+        position={0.5}
+        onPositionChange={onPos}
+        activeVideoLane={null}
+        onActiveVideoLaneChange={onLane}
+        visionMix={{
+          ...plan,
+          segments: [
+            {
+              start: 0,
+              end: 2,
+              layout: 'pip',
+              tiles: [
+                { ...baseTile, shot_id: 'm1', mask: 'circle', border_color: '#6CB880' },
+                { ...baseTile, shot_id: 'm2', mask: 'rounded', border_color: '' },
+                { ...baseTile, shot_id: 'm3', mask: 'bezier_l', border_color: '#5C95B8' },
+                { ...baseTile, shot_id: 'm4', mask: '', border_color: '' },
+              ],
+            },
+          ],
+        }}
+      />,
+    )
+    expect(screen.getByTestId('vm-tile-m1')).toHaveStyle({ borderRadius: '9999px' })
+    expect(screen.getByTestId('vm-tile-m2')).toHaveStyle({ borderRadius: '10px' })
+    expect(screen.getByTestId('vm-tile-m3').style.clipPath).toContain('polygon(')
+    expect(screen.getByTestId('vm-tile-m4')).toBeInTheDocument()
 
     unmount()
     vi.unstubAllGlobals()

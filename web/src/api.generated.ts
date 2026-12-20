@@ -5281,9 +5281,19 @@ export interface components {
             area_share: number;
             /** Boost Db */
             boost_db: number;
+            /**
+             * Border Color
+             * @default
+             */
+            border_color: string;
             crop: components["schemas"]["RectOut"];
             /** Lane */
             lane: number;
+            /**
+             * Mask
+             * @default rect
+             */
+            mask: string;
             rect: components["schemas"]["RectOut"];
             /** Score */
             score: number;

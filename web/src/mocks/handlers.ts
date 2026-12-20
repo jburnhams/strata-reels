@@ -1116,6 +1116,8 @@ export const handlers = [
       area_share: 1 / arr.length,
       boost_db: vm ? 4.5 / arr.length : 0,
       score: 0.8,
+      mask: 'rect',
+      border_color: '',
     }))
     return HttpResponse.json({
       filter_id: vm ? vm.id : 'aspect-pan-scan',

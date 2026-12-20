@@ -1471,3 +1471,976 @@ def test_render_vision_mix_exact_frame_counts_and_speed(engine: Engine, tmp_path
     assert all("eof_action=repeat" in " ".join(c) for c in seg_cmds)
     assert all("shortest=1" not in " ".join(c) for c in seg_cmds)
     assert all("setpts=(PTS-STARTPTS)/0.997000" in " ".join(c) for c in seg_cmds)
+
+
+def test_music_envelope_creative_fit_and_masks(tmp_path: Path, monkeypatch: Any) -> None:
+    """Music envelope separates loud/quiet sections, tile fit penalises blank space & dropped faces, PiP avoids hero
+    faces, and mask PNGs are valid anti-aliased RGBA images."""
+    monkeypatch.setattr(visionmixer, "_cache_dir", lambda: str(tmp_path))
+    sr = 11025
+    # First 2s quiet, next 2s loud
+    quiet = np.sin(2.0 * np.pi * 220.0 * np.arange(sr * 2) / sr).astype(np.float32) * 0.05
+    loud = np.sin(2.0 * np.pi * 440.0 * np.arange(sr * 2) / sr).astype(np.float32) * 0.85
+    pcm = np.concatenate([quiet, loud])
+    monkeypatch.setattr(visionmixer.media, "ffmpeg", lambda _args, timeout=60.0: pcm.tobytes())
+
+    audio_f = tmp_path / "song.wav"
+    audio_f.write_bytes(b"RIFF" * 16)
+    beats = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
+    inten, bstr = visionmixer.compute_music_envelope(str(audio_f), beats, start=0.0, duration=4.0)
+    assert len(inten) == len(beats) - 1
+    assert len(bstr) == len(beats)
+    assert sum(inten[4:]) / 4.0 > sum(inten[:4]) / 4.0 + 0.3
+
+    # PiP corner selection avoids a hero face in the top-right corner
+    hero_crop = visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0)
+    tr_face = [((0.68, 0.08, 0.90, 0.34), 1.0, "p:1")]
+    pip_rect, occ_pen = visionmixer.choose_pip_rect(hero_crop, tr_face, 16.0 / 9.0, shape="rounded")
+    assert occ_pen == 0.0
+    assert pip_rect[0] < 0.5 or pip_rect[1] > 0.5  # moved away from top-right
+
+    # Tile fit: wide 4-person horizontal shot fits 16:9 cleanly (0 blank space), poorly in narrow 8:9 portrait strip
+    wide_faces = [
+        ((0.08, 0.25, 0.20, 0.55), 1.0, "p:1"),
+        ((0.32, 0.25, 0.44, 0.55), 1.0, "p:2"),
+        ((0.56, 0.25, 0.68, 0.55), 1.0, "p:3"),
+        ((0.80, 0.25, 0.92, 0.55), 1.0, "p:4"),
+    ]
+    _, pen_16_9, vis_16_9 = visionmixer.evaluate_tile_fit(
+        src_aspect=16.0 / 9.0,
+        tile_rect=(0.0, 0.0, 0.5, 0.5),
+        out_aspect=16.0 / 9.0,
+        mask="rect",
+        focus_box=None,
+        face_zoom=0.5,
+        tracked_faces=wide_faces,
+    )
+    _, pen_portrait, _ = visionmixer.evaluate_tile_fit(
+        src_aspect=16.0 / 9.0,
+        tile_rect=(0.0, 0.0, 0.5, 1.0),
+        out_aspect=16.0 / 9.0,
+        mask="rect",
+        focus_box=None,
+        face_zoom=0.5,
+        tracked_faces=wide_faces,
+    )
+    assert len(vis_16_9) == 4
+    assert pen_16_9 < pen_portrait
+
+    # Diagonal & Bézier fit + mask PNG generation (including diamond, hex, cubic Bézier, and 3-way triptych)
+    for m in (
+        "rounded",
+        "circle",
+        "diamond",
+        "hex",
+        "diag_tl",
+        "diag_br",
+        "diag_bl",
+        "diag_tr",
+        "bezier_l",
+        "bezier_r",
+        "wave_l",
+        "wave_r",
+        "tri_l",
+        "tri_c",
+        "tri_r",
+    ):
+        mp, bp = visionmixer._write_mask_and_border_pngs(m, 64, 36, str(tmp_path))  # pyright: ignore[reportPrivateUsage]
+        raw_png = Path(mp).read_bytes()
+        assert raw_png[:8] == b"\x89PNG\r\n\x1a\n"
+        if m in ("rounded", "circle", "diamond", "hex", "diag_br", "diag_tr", "bezier_r", "wave_r", "tri_r"):
+            assert bp is not None
+            assert Path(bp).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    # Scene analysis impact & clash scoring
+    calm = visionmixer._SceneSample(0.0, 0.55, 0.22, 0.15, 0.30, 0.05, 0.05, (0.1, 0.1, 0.1, 0.1), (0.6, 0.6, 0.6, 0.6))  # pyright: ignore[reportPrivateUsage]
+    vivid = visionmixer._SceneSample(
+        0.0, 0.48, 0.24, 0.42, 0.65, -0.15, 0.30, (0.4, 0.4, 0.4, 0.4), (0.5, 0.5, 0.5, 0.5)
+    )  # pyright: ignore[reportPrivateUsage]
+    busy1 = visionmixer._SceneSample(
+        0.0, 0.50, 0.20, 0.85, 0.40, 0.05, 0.05, (0.8, 0.8, 0.8, 0.8), (0.5, 0.5, 0.5, 0.5)
+    )  # pyright: ignore[reportPrivateUsage]
+    busy2 = visionmixer._SceneSample(
+        0.0, 0.51, 0.20, 0.82, 0.40, 0.06, 0.04, (0.8, 0.8, 0.8, 0.8), (0.5, 0.5, 0.5, 0.5)
+    )  # pyright: ignore[reportPrivateUsage]
+    good_impact = visionmixer.scene_layout_impact([(calm, 0.88, 4), (vivid, 0.12, 1)], is_pip=True)
+    clash_impact = visionmixer.scene_layout_impact([(busy1, 0.88, 1), (busy2, 0.12, 5)], is_pip=True)
+    assert good_impact > clash_impact
+
+    # Dual PiP picks two distinct face-free corners
+    rects2, pen2 = visionmixer.choose_pip_rects(
+        hero_crop, tr_face, 16.0 / 9.0, count=2, shape="rounded", hero_scene=calm
+    )
+    assert len(rects2) == 2
+    assert rects2[0] != rects2[1]
+    assert pen2 < 1.0
+
+    # Shape face visibility: two side-by-side faces fit cleanly in a rounded 16:9 card, but get clipped by a diamond!
+    pair_faces = [((0.15, 0.28, 0.35, 0.58), 1.0, "p:1"), ((0.65, 0.28, 0.85, 0.58), 1.0, "p:2")]
+    full_crop = visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0)
+    vis_r, clip_r, _ = visionmixer._shape_face_visibility(full_crop, pair_faces, "rounded")  # pyright: ignore[reportPrivateUsage]
+    vis_d, clip_d, _ = visionmixer._shape_face_visibility(full_crop, pair_faces, "diamond")  # pyright: ignore[reportPrivateUsage]
+    assert len(vis_r) == 2
+    assert clip_r == 0
+    assert clip_d >= 1 or len(vis_d) < 2
+
+    # Face quality lookup penalises low-quality frames and returns neutral default when empty
+    fq_pts = [
+        visionmixer._FaceQualityPoint(1.0, 0.25, 0.2, 0.2, 0.3),  # pyright: ignore[reportPrivateUsage]
+        visionmixer._FaceQualityPoint(5.0, 0.90, 0.9, 0.9, 0.9),  # pyright: ignore[reportPrivateUsage]
+    ]
+    assert visionmixer._face_quality_at(fq_pts, 1.1) == 0.25  # pyright: ignore[reportPrivateUsage]
+    assert visionmixer._face_quality_at(fq_pts, 5.2) == 0.90  # pyright: ignore[reportPrivateUsage]
+    assert visionmixer._face_quality_at([], 1.0) == 0.65  # pyright: ignore[reportPrivateUsage]
+
+    # Palette complementary colour selection stays distinct from colours already on screen & draws split seams PNG
+    pal = visionmixer.extract_film_palette([], allow_decode=False)
+    assert len(pal) >= 4
+    c1 = visionmixer.pick_complementary_color(pal, [calm])
+    c2 = visionmixer.pick_complementary_color(pal, [calm], used_on_screen={c1})
+    assert c1.startswith("#")
+    assert c2 != c1
+    seams_png = visionmixer._write_split_seams_png(  # pyright: ignore[reportPrivateUsage]
+        [visionmixer.RectOut(x=0.0, y=0.0, w=0.5, h=1.0), visionmixer.RectOut(x=0.5, y=0.0, w=0.5, h=1.0)],
+        64,
+        36,
+        c1,
+        str(tmp_path),
+    )
+    assert seams_png is not None
+    assert Path(seams_png).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_plan_vision_mix_creative_layouts_and_same_person_avoidance(
+    engine: Engine, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Simulated annealing respects pip/diagonal layout modes and avoids cutting consecutively between videos sharing
+    the same person."""
+    monkeypatch.setattr(
+        visionmixer,
+        "detect_beats",
+        lambda path, *, start=0.0, duration=0.0: (120.0, [i * 0.5 for i in range(33)]),
+    )
+    monkeypatch.setattr(
+        visionmixer,
+        "compute_music_envelope",
+        lambda path, beats, *, start=0.0, duration=0.0: (
+            [0.85] * max(0, len(beats) - 1),
+            [0.9 if i % 4 == 0 else 0.3 for i in range(len(beats))],
+        ),
+    )
+    monkeypatch.setattr(visionmixer, "_motion_grid_for_source", lambda *a, **kw: [])
+
+    with Session(engine, expire_on_commit=False) as db:
+        proj = projects.create(db, "Creative")
+        srcs: list[Any] = []
+        for idx in range(3):
+            p = tmp_path / f"cam{idx}.mp4"
+            p.write_bytes(f"cam{idx}".encode() * 64)
+            s, _ = sources.add(db, str(p), probe=answer(TAPE))
+            s.sha256 = (f"{idx + 10:02x}" * 32)[:64]
+            s.duration = 16.0
+            projects.add_source(db, proj, s)
+            srcs.append(s)
+        db.commit()
+
+        # cam0 & cam1 share person 100 (different locations); cam2 has person 200
+        face_by_src = {
+            srcs[0].id: [
+                visionmixer._FaceSample(float(t), (0.20, 0.30, 0.38, 0.60), 0.95, 1, 100)  # pyright: ignore[reportPrivateUsage]
+                for t in range(17)
+            ],
+            srcs[1].id: [
+                visionmixer._FaceSample(float(t), (0.62, 0.30, 0.80, 0.60), 0.95, 2, 100)  # pyright: ignore[reportPrivateUsage]
+                for t in range(17)
+            ],
+            srcs[2].id: [
+                visionmixer._FaceSample(float(t), (0.62, 0.30, 0.80, 0.60), 0.95, 3, 200)  # pyright: ignore[reportPrivateUsage]
+                for t in range(17)
+            ],
+        }
+        monkeypatch.setattr(visionmixer, "_face_samples_for_source", lambda _db, src: face_by_src.get(src.id, []))
+
+        shots_list = [
+            {"id": f"s{i}", "source_id": srcs[i].id, "domain": "video", "lane": i, "at": "0", "start": "0", "end": "16"}
+            for i in range(3)
+        ]
+
+        # 1. Single mode avoids consecutive s0 <-> s1 (same person 100)
+        vm_single = {
+            "id": "vm_s",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "16",
+            "seed": 3,
+            "params": {"layout_mode": "single", "max_simultaneous": 1, "cut_rate": 2.0},
+        }
+        plan_s = visionmixer.plan_vision_mix(
+            db, {"shots": shots_list, "filters": [vm_single]}, vm_single, compute_motion=False
+        )
+        assert len(plan_s.segments) >= 2
+        for prev_seg, cur_seg in zip(plan_s.segments, plan_s.segments[1:], strict=False):
+            pair = {prev_seg.tiles[0].shot_id, cur_seg.tiles[0].shot_id}
+            assert pair != {"s0", "s1"}
+
+        # 2. PiP mode produces hero ("rect") + inset ("rounded" or "circle") without duplicating person 100
+        vm_pip = {
+            "id": "vm_p",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "16",
+            "seed": 3,
+            "params": {"layout_mode": "pip", "max_simultaneous": 2, "cut_rate": 1.5},
+        }
+        plan_p = visionmixer.plan_vision_mix(
+            db, {"shots": shots_list, "filters": [vm_pip]}, vm_pip, compute_motion=False
+        )
+        assert plan_p.segments
+        assert all(seg.layout == "pip" and len(seg.tiles) == 2 for seg in plan_p.segments)
+        assert all(
+            seg.tiles[0].mask == "rect" and seg.tiles[1].mask in ("rounded", "circle", "hex", "diamond")
+            for seg in plan_p.segments
+        )
+
+        # 3. Diagonal mode produces angled split masks
+        vm_diag = {
+            "id": "vm_d",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "16",
+            "seed": 3,
+            "params": {"layout_mode": "diagonal", "max_simultaneous": 2, "cut_rate": 1.5},
+        }
+        plan_d = visionmixer.plan_vision_mix(
+            db, {"shots": shots_list, "filters": [vm_diag]}, vm_diag, compute_motion=False
+        )
+        assert plan_d.segments
+        assert all(seg.layout == "diagonal" and len(seg.tiles) == 2 for seg in plan_d.segments)
+        assert all(
+            seg.tiles[0].mask in ("diag_tl", "diag_bl", "bezier_l", "wave_l")
+            and seg.tiles[1].mask in ("diag_br", "diag_tr", "bezier_r", "wave_r")
+            for seg in plan_d.segments
+        )
+
+
+def test_render_vision_mix_with_source_looks_and_creative_masks(
+    engine: Engine, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """render_vision_mix applies per-source `.cube` LUTs and alphamerge masks for creative tiles."""
+    from strata_python.grade import Look
+
+    with Session(engine, expire_on_commit=False) as db:
+        p = tmp_path / "src.mp4"
+        p.write_bytes(b"src" * 64)
+        src, _ = sources.add(db, str(p), probe=answer(TAPE))
+        db.commit()
+
+    cube = tmp_path / "neutral.cube"
+    cube.write_text(
+        'TITLE "test"\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n', encoding="utf-8"
+    )
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kw: Any) -> Any:
+        calls.append(cmd)
+        Path(cmd[-1]).write_bytes(b"mp4")
+
+    monkeypatch.setattr(visionmixer.subprocess, "run", fake_run)
+    monkeypatch.setattr(visionmixer.media, "tool", lambda name: name)
+
+    segs = [
+        visionmixer.VisionSegmentOut(
+            start=0.0,
+            end=2.0,
+            layout="pip",
+            tiles=[
+                visionmixer.VisionTileOut(
+                    shot_id="s1",
+                    source_id=src.id,
+                    lane=0,
+                    src_start=0.0,
+                    src_end=2.0,
+                    rect=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                    crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                    area_share=0.88,
+                    boost_db=3.5,
+                    score=1.0,
+                    mask="rect",
+                ),
+                visionmixer.VisionTileOut(
+                    shot_id="s2",
+                    source_id=src.id,
+                    lane=1,
+                    src_start=0.0,
+                    src_end=2.0,
+                    rect=visionmixer.RectOut(x=0.62, y=0.04, w=0.35, h=0.35),
+                    crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                    area_share=0.12,
+                    boost_db=0.5,
+                    score=0.9,
+                    mask="rounded",
+                ),
+            ],
+        )
+    ]
+    out_mp4 = tmp_path / "creative.mp4"
+    visionmixer.render_vision_mix(
+        segs,
+        {src.id: src},
+        str(out_mp4),
+        width=320,
+        height=180,
+        fps=25.0,
+        source_looks={src.id: Look(path=str(cube), strength=1.0)},
+    )
+    assert out_mp4.is_file()
+    fc_idx = calls[0].index("-filter_complex") + 1
+    fc = calls[0][fc_idx]
+    assert "lut3d=" in fc
+    assert "alphamerge" in fc
+    assert "setpts=PTS-STARTPTS" in fc
+    assert "format=rgb" in fc
+
+
+def test_audio_boost_expr_screen_area_ducking_and_ramps() -> None:
+    """Off-screen ducking shifts base down and lifts on-screen tiles proportionally to screen area with ramps."""
+    seg_solo = visionmixer.VisionSegmentOut(
+        start=0.0,
+        end=2.0,
+        layout="single",
+        tiles=[
+            visionmixer.VisionTileOut(
+                shot_id="s1",
+                source_id=1,
+                lane=0,
+                src_start=0.0,
+                src_end=2.0,
+                rect=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                area_share=1.0,
+                boost_db=4.5,
+                score=1.0,
+            ),
+        ],
+    )
+    seg_split = visionmixer.VisionSegmentOut(
+        start=2.0,
+        end=4.0,
+        layout="split",
+        tiles=[
+            visionmixer.VisionTileOut(
+                shot_id="s1",
+                source_id=1,
+                lane=0,
+                src_start=2.0,
+                src_end=4.0,
+                rect=visionmixer.RectOut(x=0.0, y=0.0, w=0.5, h=1.0),
+                crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                area_share=0.5,
+                boost_db=2.25,
+                score=1.0,
+            ),
+        ],
+    )
+    expr_s1 = visionmixer.audio_boost_expr("s1", 0.0, [seg_solo, seg_split], 0.0, offscreen_duck_db=-7.5, ramp_s=0.06)
+    assert expr_s1.startswith("10^((-7.50+")
+    assert "min(1,min((t-0.000)/0.060" in expr_s1
+    # Full screen lifts by 4.5 - (-7.5) = 12.00 dB; half screen lifts by 12.0 * (0.5**0.45) = 8.78 dB
+    assert "*12.00" in expr_s1
+    assert "*8.78" in expr_s1
+    # Off-screen shot stays ducked at -7.50 dB
+    assert visionmixer.audio_boost_expr("s2", 0.0, [seg_solo], 0.0, offscreen_duck_db=-7.5, ramp_s=0.06) == "-7.50dB"
+
+
+def test_write_split_seams_png_and_supersampled_masks(tmp_path: Path) -> None:
+    """2x-supersampled split seams and curve masks emit valid PNGs."""
+    rects = [
+        visionmixer.RectOut(x=0.0, y=0.0, w=0.5, h=1.0),
+        visionmixer.RectOut(x=0.5, y=0.0, w=0.5, h=1.0),
+    ]
+    seams = visionmixer._write_split_seams_png(rects, 160, 90, "#6CB880", str(tmp_path))
+    assert seams is not None
+    assert Path(seams).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    mask_p, border_p = visionmixer._write_mask_and_border_pngs("bezier_r", 100, 90, str(tmp_path), color_hex="#5C95B8")
+    assert Path(mask_p).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert border_p is not None
+    assert Path(border_p).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    for m in (
+        "circle",
+        "diamond",
+        "hex",
+        "rounded",
+        "tri_l",
+        "tri_c",
+        "tri_r",
+        "diag_tl",
+        "diag_br",
+        "wave_l",
+        "wave_r",
+    ):
+        mp, bp = visionmixer._write_mask_and_border_pngs(m, 64, 64, str(tmp_path), color_hex="#6CB880")
+        assert Path(mp).is_file()
+        if m not in ("diag_tl", "wave_l", "tri_l", "tri_c"):
+            assert bp is not None
+            assert Path(bp).is_file()
+
+
+def test_scene_features_face_quality_music_envelope_and_palette_real_ffmpeg(tmp_path: Path) -> None:
+    """Real ffmpeg end-to-end tests for _scene_features_for_source, _face_quality_for_source,
+    compute_music_envelope, extract_film_palette, pick_complementary_color, and scene_layout_impact."""
+    import subprocess
+
+    vid = tmp_path / "sample.mp4"
+    wav = tmp_path / "music.wav"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x90:rate=10:duration=2.5",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(vid),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2.5",
+            str(wav),
+        ],
+        check=True,
+    )
+
+    # 1. Scene features (uncached + cached)
+    s1 = visionmixer._scene_features_for_source(str(vid), start=0.0, duration=2.5, allow_decode=True)
+    assert len(s1) >= 1
+    s2 = visionmixer._scene_features_for_source(str(vid), start=0.0, duration=2.5, allow_decode=True)
+    assert len(s2) == len(s1)
+    assert visionmixer._scene_at(s1, 0.5) is not None
+    assert visionmixer._scene_at([], 0.5) is None
+
+    # 2. Scene layout impact + film palette + complementary colour picking
+    impact_split = visionmixer.scene_layout_impact([(s1[0], 0.5, 1), (s1[-1], 0.5, 1)], is_pip=False)
+    impact_pip = visionmixer.scene_layout_impact([(s1[0], 0.85, 1), (s1[-1], 0.15, 1)], is_pip=True)
+    assert isinstance(impact_split, float)
+    assert isinstance(impact_pip, float)
+    palette = visionmixer.extract_film_palette([(str(vid), 0.0, 2.5)], allow_decode=True)
+    assert len(palette) >= 2
+    palette_cached = visionmixer.extract_film_palette([(str(vid), 0.0, 2.5)], allow_decode=True)
+    assert palette_cached == palette
+    col1 = visionmixer.pick_complementary_color(palette, [s1[0]])
+    col2 = visionmixer.pick_complementary_color(palette, [s1[0]], used_on_screen={col1}, avoid_prev=col1)
+    assert col1.startswith("#")
+    assert col2.startswith("#")
+
+    # 3. Face quality (uncached + cached)
+    fsamples = [
+        visionmixer._FaceSample(time=0.0, box=(0.25, 0.15, 0.65, 0.75), score=0.95, track_id=1, person_id=10),
+        visionmixer._FaceSample(time=1.0, box=(0.26, 0.18, 0.66, 0.78), score=0.92, track_id=1, person_id=10),
+        visionmixer._FaceSample(time=2.0, box=(0.24, 0.16, 0.64, 0.76), score=0.90, track_id=1, person_id=10),
+    ]
+    fq1 = visionmixer._face_quality_for_source(str(vid), fsamples, start=0.0, duration=2.5, allow_decode=True)
+    assert len(fq1) >= 1
+    fq2 = visionmixer._face_quality_for_source(str(vid), fsamples, start=0.0, duration=2.5, allow_decode=True)
+    assert len(fq2) == len(fq1)
+
+    # 4. Music envelope (uncached + cached)
+    inten1, bstr1 = visionmixer.compute_music_envelope(
+        str(wav), [0.0, 0.5, 1.0, 1.5, 2.0, 2.5], start=0.0, duration=2.5
+    )
+    assert len(inten1) == 5
+    assert len(bstr1) == 6
+    inten2, bstr2 = visionmixer.compute_music_envelope(
+        str(wav), [0.0, 0.5, 1.0, 1.5, 2.0, 2.5], start=0.0, duration=2.5
+    )
+    assert inten2 == inten1
+    assert bstr2 == bstr1
+
+
+def test_evaluate_tile_fit_shapes_triptych_and_curves() -> None:
+    """Exercise evaluate_tile_fit across triptych, diagonal, cubic Bezier, wave, and PiP shapes."""
+    faces_center = [((0.35, 0.2, 0.65, 0.65), 1.0, "p1")]
+    faces_left = [((0.10, 0.2, 0.32, 0.60), 1.0, "p1")]
+    faces_right = [((0.68, 0.2, 0.90, 0.60), 1.0, "p2")]
+
+    for mask, rect, f in (
+        ("tri_l", (0.0, 0.0, 1.0, 1.0), faces_left),
+        ("tri_c", (0.0, 0.0, 1.0, 1.0), faces_center),
+        ("tri_r", (0.0, 0.0, 1.0, 1.0), faces_right),
+        ("diag_tl", (0.0, 0.0, 0.62, 1.0), faces_left),
+        ("diag_br", (0.38, 0.0, 0.62, 1.0), faces_right),
+        ("bezier_l", (0.0, 0.0, 0.62, 1.0), faces_left),
+        ("bezier_r", (0.38, 0.0, 0.62, 1.0), faces_right),
+        ("wave_l", (0.0, 0.0, 0.62, 1.0), faces_left),
+        ("wave_r", (0.38, 0.0, 0.62, 1.0), faces_right),
+        ("circle", (0.65, 0.05, 0.30, 0.53), faces_center),
+        ("hex", (0.65, 0.05, 0.30, 0.53), faces_center),
+        ("diamond", (0.65, 0.05, 0.30, 0.53), faces_center),
+        ("rounded", (0.65, 0.05, 0.30, 0.30), faces_center),
+        ("diag_tl", (0.0, 0.0, 0.62, 1.0), faces_right),
+        ("diag_br", (0.38, 0.0, 0.62, 1.0), faces_left),
+        ("tri_l", (0.0, 0.0, 1.0, 1.0), faces_right),
+        ("tri_r", (0.0, 0.0, 1.0, 1.0), faces_left),
+    ):
+        crop, pen, vis = visionmixer.evaluate_tile_fit(
+            src_aspect=16.0 / 9.0,
+            out_aspect=16.0 / 9.0,
+            tile_rect=rect,
+            mask=mask,
+            focus_box=None,
+            face_zoom=0.5,
+            tracked_faces=f,
+        )
+        assert 0.0 <= crop.x <= 1.0
+        assert 0.0 < crop.w <= 1.0
+        assert pen >= 0.0
+        assert isinstance(vis, set)
+
+
+def test_plan_bento_six_up_and_render_split_seams_blended_lut(engine: Engine, tmp_path: Path, monkeypatch: Any) -> None:
+    """Exercise 6-up bento L-frame planning, rectangular split seams, and partial-strength LUT blending."""
+    from fractions import Fraction
+
+    from strata_python.grade import Look
+
+    srcs: list[Any] = []
+    shots: list[dict[str, Any]] = []
+    with Session(engine, expire_on_commit=False) as db:
+        for i in range(6):
+            p = tmp_path / f"cam{i}.mp4"
+            p.write_bytes(f"cam{i}".encode() * 64)
+            s, _ = sources.add(db, str(p), probe=answer(TAPE))
+            srcs.append(s)
+            shots.append(
+                {
+                    "id": f"v{i}",
+                    "source_id": s.id,
+                    "lane": i,
+                    "at": "0",
+                    "start": "0",
+                    "end": "8",
+                    "domain": "video",
+                }
+            )
+        db.commit()
+
+        doc: dict[str, Any] = {
+            "shots": shots,
+            "filters": [
+                {
+                    "id": "vm1",
+                    "kind": "visionmixer",
+                    "at": "0",
+                    "length": "8",
+                    "params": {"layout_mode": "bento", "max_simultaneous": 6, "cut_rate": 1.0},
+                }
+            ],
+        }
+        plan = visionmixer.plan_vision_mix(
+            db, doc, doc["filters"][0], lo=Fraction(0), hi=Fraction(8), compute_motion=False
+        )
+        assert plan.segments
+        assert any(len(seg.tiles) == 6 for seg in plan.segments)
+
+        # Also exercise diagonal 3-way, weighted, and auto modes
+        for mode in ("diagonal", "weighted", "auto"):
+            doc["filters"][0]["params"] = {"layout_mode": mode, "max_simultaneous": 4, "cut_rate": 1.2}
+            p2 = visionmixer.plan_vision_mix(
+                db, doc, doc["filters"][0], lo=Fraction(0), hi=Fraction(8), compute_motion=False
+            )
+            assert p2.segments
+
+    # Render a 2-way split with blended LUT (strength=0.5) to exercise seams overlay + LUT blend path
+    cube = tmp_path / "half.cube"
+    cube.write_text(
+        'TITLE "test"\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n',
+        encoding="utf-8",
+    )
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kw: Any) -> Any:
+        calls.append(cmd)
+        Path(cmd[-1]).write_bytes(b"mp4")
+
+    monkeypatch.setattr(visionmixer.subprocess, "run", fake_run)
+    monkeypatch.setattr(visionmixer.media, "tool", lambda name: name)
+    split_seg = visionmixer.VisionSegmentOut(
+        start=0.0,
+        end=2.0,
+        layout="split",
+        tiles=[
+            visionmixer.VisionTileOut(
+                shot_id="v0",
+                source_id=srcs[0].id,
+                lane=0,
+                src_start=0.0,
+                src_end=2.0,
+                rect=visionmixer.RectOut(x=0.0, y=0.0, w=0.5, h=1.0),
+                crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                area_share=0.5,
+                boost_db=2.0,
+                score=1.0,
+                mask="rect",
+                border_color="#6CB880",
+            ),
+            visionmixer.VisionTileOut(
+                shot_id="v1",
+                source_id=srcs[1].id,
+                lane=1,
+                src_start=0.0,
+                src_end=2.0,
+                rect=visionmixer.RectOut(x=0.5, y=0.0, w=0.5, h=1.0),
+                crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                area_share=0.5,
+                boost_db=2.0,
+                score=1.0,
+                mask="rect",
+                border_color="#6CB880",
+            ),
+        ],
+    )
+    out_mp4 = tmp_path / "split_blend.mp4"
+    visionmixer.render_vision_mix(
+        [split_seg],
+        {srcs[0].id: srcs[0], srcs[1].id: srcs[1]},
+        str(out_mp4),
+        width=320,
+        height=180,
+        fps=25.0,
+        source_looks={srcs[0].id: Look(path=str(cube), strength=0.5)},
+    )
+    assert out_mp4.is_file()
+    fc = calls[0][calls[0].index("-filter_complex") + 1]
+    assert "blend=all_expr=" in fc
+    assert "[vseams]" in fc
+
+
+def test_visionmixer_edge_cases_and_ratings_backfill(engine: Engine, tmp_path: Path) -> None:
+    """Exercise defensive edge cases, ratings + beat back-fill before/after music, and bento/auto cap variants."""
+    from fractions import Fraction
+
+    from app import ratings
+
+    # Defensive empty / missing-file paths
+    assert visionmixer._scene_features_for_source(str(tmp_path / "nope.mp4"), duration=2.0) == []
+    assert visionmixer._scene_features_for_source(str(tmp_path / "nope.mp4"), duration=0.0) == []
+    assert visionmixer._face_quality_for_source(str(tmp_path / "nope.mp4"), [], duration=2.0) == []
+    assert visionmixer.extract_film_palette([], allow_decode=True)
+    assert visionmixer.extract_film_palette([(str(tmp_path / "nope.mp4"), 0.0, 2.0)], allow_decode=True)
+    assert visionmixer.extract_film_palette([(str(tmp_path / "nope.mp4"), 0.0, 2.0)], allow_decode=False)
+    i_empty, b_empty = visionmixer.compute_music_envelope(str(tmp_path / "nope.wav"), [0.0, 1.0, 2.0], duration=2.0)
+    assert len(i_empty) == 2
+    assert len(b_empty) == 3
+    assert (
+        visionmixer._write_split_seams_png(
+            [visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0)], 64, 36, "#fff", str(tmp_path)
+        )
+        is None
+    )
+
+    # Ratings + music shot shorter than video shots (triggers beat back-fill before & after music) + cap=3/4/5
+    with Session(engine, expire_on_commit=False) as db:
+        srcs = []
+        shots: list[dict[str, Any]] = []
+        for i in range(5):
+            p = tmp_path / f"r{i}.mp4"
+            p.write_bytes(f"r{i}".encode() * 64)
+            s, _ = sources.add(db, str(p), probe=answer(TAPE))
+            srcs.append(s)
+            shots.append(
+                {
+                    "id": f"r{i}",
+                    "source_id": s.id,
+                    "lane": i,
+                    "at": "0",
+                    "start": "0",
+                    "end": "10",
+                    "domain": "video",
+                }
+            )
+            ratings.add_rating(db, s, 2.0, 5 if i % 2 == 0 else 2)
+            ratings.add_rating(db, s, 7.0, 4 if i % 2 == 1 else 1)
+        db.commit()
+
+        for mode, cap in (("bento", 4), ("bento", 3), ("auto", 5), ("single", 1), ("pip", 3)):
+            vm_f = {
+                "id": "vm",
+                "kind": "visionmixer",
+                "at": "2",
+                "length": "6",
+                "params": {"layout_mode": mode, "max_simultaneous": cap, "cut_rate": 1.3, "rating_weight": 1.6},
+            }
+            plan = visionmixer.plan_vision_mix(
+                db, {"shots": shots, "filters": [vm_f]}, vm_f, lo=Fraction(0), hi=Fraction(10), compute_motion=False
+            )
+            assert plan.segments
+
+    # Exercise all 6 HSV hue sectors and palette helpers
+    for h_val in (0.05, 0.22, 0.42, 0.58, 0.75, 0.92):
+        r_v, g_v, b_v = visionmixer._hsv_to_rgb(h_val, 0.6, 0.8)
+        assert 0.0 <= r_v <= 1.0
+        assert 0.0 <= g_v <= 1.0
+        assert 0.0 <= b_v <= 1.0
+    assert visionmixer._hex_to_rgb01("bad") == (0.95, 0.94, 0.91)
+    assert visionmixer.scene_layout_impact([], is_pip=False) == 0.0
+    sc_warm = visionmixer._SceneSample(0.0, 0.6, 0.2, 0.2, 0.4, 0.25, 0.25, (0.1, 0.2, 0.3, 0.4), (0.5, 0.5, 0.5, 0.5))
+    sc_cool = visionmixer._SceneSample(0.0, 0.4, 0.2, 0.8, 0.4, -0.2, -0.2, (0.8, 0.7, 0.6, 0.5), (0.4, 0.4, 0.4, 0.4))
+    assert isinstance(
+        visionmixer.scene_layout_impact([(sc_warm, 0.33, 1), (sc_cool, 0.33, 2), (sc_warm, 0.33, 0)]), float
+    )
+    assert visionmixer.pick_complementary_color([], [sc_warm]).startswith("#")
+
+    # 2x2 rectangular split seams (exercises both v_seams & h_seams + cache hit)
+    grid_rects = [
+        visionmixer.RectOut(x=0.0, y=0.0, w=0.5, h=0.5),
+        visionmixer.RectOut(x=0.5, y=0.0, w=0.5, h=0.5),
+        visionmixer.RectOut(x=0.0, y=0.5, w=0.5, h=0.5),
+        visionmixer.RectOut(x=0.5, y=0.5, w=0.5, h=0.5),
+    ]
+    s_path1 = visionmixer._write_split_seams_png(grid_rects, 128, 72, "#6CB880", str(tmp_path))
+    s_path2 = visionmixer._write_split_seams_png(grid_rects, 128, 72, "#6CB880", str(tmp_path))
+    assert s_path1 is not None
+    assert s_path1 == s_path2
+
+    # Music reference shot shorter than video span (triggers beat back-fill before & after music)
+    import subprocess
+
+    wav = tmp_path / "ref_music.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=4.0", str(wav)],
+        check=True,
+    )
+    with Session(engine, expire_on_commit=False) as db:
+        m_src, _ = sources.add(db, str(wav), probe=answer(TAPE))
+        v_src, _ = sources.add(db, str(tmp_path / "r0.mp4"), probe=answer(TAPE))
+        db.commit()
+        vm_f = {"id": "vm_m", "kind": "visionmixer", "at": "0", "length": "10", "params": {"layout_mode": "auto"}}
+        doc_m = {
+            "shots": [
+                {
+                    "id": "v_early",
+                    "source_id": v_src.id,
+                    "lane": 0,
+                    "at": "0",
+                    "start": "0",
+                    "end": "4",
+                    "domain": "video",
+                },
+                {
+                    "id": "v_late",
+                    "source_id": v_src.id,
+                    "lane": 0,
+                    "at": "6",
+                    "start": "0",
+                    "end": "4",
+                    "domain": "video",
+                },
+                {"id": "m0", "source_id": m_src.id, "lane": 1, "at": "3", "start": "0", "end": "4", "domain": "audio"},
+            ],
+            "subtract_audio": {"reference_shot_id": "m0", "amount": 1.0},
+            "filters": [vm_f],
+        }
+        plan_m = visionmixer.plan_vision_mix(db, doc_m, vm_f, lo=Fraction(0), hi=Fraction(10), compute_motion=False)
+        assert plan_m.segments
+        assert plan_m.beats[0] <= 0.1
+        assert plan_m.beats[-1] >= 9.9
+
+        # Empty window / out-of-range plan_vision_mix and plan_pan_scan
+        empty_vm = visionmixer.plan_vision_mix(db, doc_m, vm_f, lo=Fraction(5), hi=Fraction(5), compute_motion=False)
+        assert empty_vm.segments == []
+        assert visionmixer.plan_pan_and_scan(db, doc_m, 16.0 / 9.0, lo=Fraction(5), hi=Fraction(5)).segments == []
+        assert (
+            visionmixer.plan_pan_and_scan(db, {"shots": []}, 16.0 / 9.0, lo=Fraction(0), hi=Fraction(5)).segments == []
+        )
+        out_doc = {
+            "shots": [
+                {"id": "o1", "source_id": 999999, "lane": 0, "at": "0", "start": "0", "end": "4", "domain": "video"},
+                {"id": "o2", "source_id": v_src.id, "lane": 0, "at": "20", "start": "0", "end": "4", "domain": "video"},
+            ]
+        }
+        assert visionmixer.plan_pan_and_scan(db, out_doc, 16.0 / 9.0, lo=Fraction(0), hi=Fraction(5)).segments == []
+
+    # Mask cache hit + unknown mask fallback + diagonal face sliced on boundary + audio_boost_expr edge cases
+    mp1, bp1 = visionmixer._write_mask_and_border_pngs("circle", 64, 64, str(tmp_path), color_hex="#6CB880")
+    mp2, bp2 = visionmixer._write_mask_and_border_pngs("circle", 64, 64, str(tmp_path), color_hex="#6CB880")
+    assert mp1 == mp2
+    assert bp1 == bp2
+    mp_rect, bp_rect = visionmixer._write_mask_and_border_pngs("rect", 32, 32, str(tmp_path))
+    assert Path(mp_rect).is_file()
+    assert bp_rect is None
+    face_mid = [((0.44, 0.25, 0.56, 0.65), 1.0, "p1")]
+    for dm, dr in (("diag_tl", (0.0, 0.0, 0.62, 1.0)), ("diag_br", (0.38, 0.0, 0.62, 1.0))):
+        _, pen_m, _ = visionmixer.evaluate_tile_fit(
+            src_aspect=16.0 / 9.0,
+            out_aspect=16.0 / 9.0,
+            tile_rect=dr,
+            mask=dm,
+            focus_box=None,
+            face_zoom=0.0,
+            tracked_faces=face_mid,
+        )
+        assert pen_m >= 0.0
+    zero_seg = visionmixer.VisionSegmentOut(
+        start=0.0,
+        end=1.0,
+        layout="single",
+        tiles=[
+            visionmixer.VisionTileOut(
+                shot_id="s1",
+                source_id=1,
+                lane=0,
+                src_start=0.0,
+                src_end=1.0,
+                rect=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                area_share=0.0,
+                boost_db=0.0,
+                score=1.0,
+            )
+        ],
+    )
+    assert visionmixer.audio_boost_expr("s1", 0.0, [zero_seg], 0.0, offscreen_duck_db=-7.5) == "-7.50dB"
+    assert visionmixer.audio_boost_expr("s1", 0.0, [zero_seg], 5.0, offscreen_duck_db=0.0) == "0.00dB"
+
+    # Shape SDF / visibility (rect & circle visible/clipped/dropped) + embedding helpers
+    assert visionmixer._shape_point_sdf(0.5, 0.5, "rect") < 0.0
+    crop_full = visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0)
+    vis_r, clip_r, drop_r = visionmixer._shape_face_visibility(
+        crop_full,
+        [
+            ((0.2, 0.2, 0.4, 0.4), 1.0, "ok"),
+            ((-0.1, 0.2, 0.3, 0.4), 1.0, "clip"),
+            ((1.2, 1.2, 1.4, 1.4), 1.0, "drop"),
+        ],
+        "rect",
+    )
+    assert vis_r == {"ok"}
+    assert clip_r == 1
+    assert drop_r == 1
+    vis_c, clip_c, drop_c = visionmixer._shape_face_visibility(
+        crop_full,
+        [
+            ((0.02, 0.02, 0.4, 0.4), 1.0, "clip"),
+            ((1.2, 1.2, 1.4, 1.4), 1.0, "drop"),
+        ],
+        "circle",
+    )
+    assert vis_c == set()
+    assert clip_c == 1
+    assert drop_c == 1
+    assert visionmixer._unit_embedding([]) is None
+    assert visionmixer._unit_embedding([0.0, 0.0]) is None
+    e1 = visionmixer._unit_embedding([3.0, 4.0])
+    e2 = visionmixer._unit_embedding([0.0, 1.0])
+    assert e1 is not None
+    assert e2 is not None
+    assert visionmixer._embeddings_match([e1], [e1]) is True
+    assert visionmixer._embeddings_match([e1], [e2], threshold=0.95) is False
+
+    # render_vision_mix with leading black gap and missing source (empty fc fallback)
+    import unittest.mock as mock
+
+    def _fake_ffmpeg(cmd: list[str], **_kw: Any) -> Any:
+        Path(cmd[-1]).write_bytes(b"mp4")
+
+    with (
+        mock.patch.object(visionmixer.subprocess, "run", side_effect=_fake_ffmpeg),
+        mock.patch.object(visionmixer.media, "tool", side_effect=lambda name: name),
+    ):
+        gap_seg = visionmixer.VisionSegmentOut(
+            start=1.0,
+            end=2.0,
+            layout="single",
+            tiles=[
+                visionmixer.VisionTileOut(
+                    shot_id="missing",
+                    source_id=999999,
+                    lane=0,
+                    src_start=0.0,
+                    src_end=1.0,
+                    rect=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                    crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                    area_share=1.0,
+                    boost_db=0.0,
+                    score=1.0,
+                )
+            ],
+        )
+        out_gap = tmp_path / "gap.mp4"
+        visionmixer.render_vision_mix([gap_seg], {}, str(out_gap), width=160, height=90, fps=25.0, origin_s=0.0)
+        assert out_gap.is_file()
+
+    # Motion grid with start>0, allow_decode=False, missing file + detect_beats with start>0 + _rating_at + choose_pip_rects
+    assert (
+        visionmixer._motion_grid_for_source(str(tmp_path / "nope.mp4"), start=0.5, duration=1.0, allow_decode=False)
+        == []
+    )
+    assert (
+        visionmixer._motion_grid_for_source(str(tmp_path / "nope.mp4"), start=0.5, duration=1.0, allow_decode=True)
+        == []
+    )
+    bpm_s, beats_s = visionmixer.detect_beats(str(wav), start=0.5, duration=2.0)
+    assert bpm_s > 0.0
+    assert isinstance(beats_s, list)
+    assert visionmixer.evaluate_rating_at(1.0, [(1.0, 4), (1.0, 5)], [(0.0, 10.0)]) in (4.0, 5.0)
+    assert visionmixer.evaluate_rating_at(5.0, [(1.0, 4), (2.0, 5)], [(0.0, 10.0)]) == 5.0
+    pip2 = visionmixer.choose_pip_rects(
+        hero_crop=crop_full,
+        hero_faces=[((0.35, 0.2, 0.65, 0.65), 1.0, "p1")],
+        out_aspect=16.0 / 9.0,
+        count=2,
+        hero_scene=sc_warm,
+    )
+    assert len(pip2) == 2
+
+    # Hit remaining small branches: _scene_at 3+ samples, scene_layout_impact None/1-tile, _source_aspect audio-only,
+    # compute_music_envelope <2 beats, diag_tl/diag_br sliced+dropped faces, empty-shots plan_vision_mix
+    sc_list = [
+        visionmixer._SceneSample(0.0, 0.5, 0.2, 0.2, 0.3, 0.1, 0.1, (0.1, 0.1, 0.1, 0.1), (0.5, 0.5, 0.5, 0.5)),
+        visionmixer._SceneSample(2.0, 0.5, 0.2, 0.2, 0.3, 0.1, 0.1, (0.1, 0.1, 0.1, 0.1), (0.5, 0.5, 0.5, 0.5)),
+        visionmixer._SceneSample(4.0, 0.5, 0.2, 0.2, 0.3, 0.1, 0.1, (0.1, 0.1, 0.1, 0.1), (0.5, 0.5, 0.5, 0.5)),
+    ]
+    assert visionmixer._scene_at(sc_list, 2.1) == sc_list[1]
+    assert visionmixer.scene_layout_impact([(sc_list[0], 1.0, 1)], is_pip=True) == 0.0
+    assert visionmixer.scene_layout_impact([(None, 0.5, 1), (None, 0.5, 1)], is_pip=False) == 0.0
+    assert visionmixer.compute_music_envelope(str(wav), [0.0], duration=2.0) == ([], [0.55])
+    for dm, dr, fl in (
+        ("diag_tl", (0.0, 0.0, 0.62, 1.0), [((0.1, 0.2, 0.85, 0.6), 1.0, "s"), ((0.85, 0.2, 0.98, 0.6), 1.0, "d")]),
+        ("diag_br", (0.38, 0.0, 0.62, 1.0), [((0.02, 0.2, 0.15, 0.6), 1.0, "d"), ((0.15, 0.2, 0.85, 0.6), 1.0, "s")]),
+    ):
+        _, pen_sd, _ = visionmixer.evaluate_tile_fit(
+            src_aspect=16.0 / 9.0,
+            out_aspect=16.0 / 9.0,
+            tile_rect=dr,
+            mask=dm,
+            focus_box=None,
+            face_zoom=0.0,
+            tracked_faces=fl,
+        )
+        assert pen_sd > 0.0
+    with Session(engine, expire_on_commit=False) as db:
+        wav2 = tmp_path / "audio_only.wav"
+        wav2.write_bytes(b"audio-only" * 64)
+        audio_only_probe = {**TAPE, "streams": [st for st in TAPE["streams"] if st["codec_type"] == "audio"]}
+        a_only, _ = sources.add(db, str(wav2), probe=answer(audio_only_probe))
+        db.commit()
+        assert visionmixer._source_aspect(a_only) == pytest.approx(16.0 / 9.0)
+        vm_empty = {"id": "ve", "kind": "visionmixer", "at": "0", "length": "5", "params": {}}
+        assert visionmixer.plan_vision_mix(db, {"shots": [], "filters": [vm_empty]}, vm_empty).segments == []
