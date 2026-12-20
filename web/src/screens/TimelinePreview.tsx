@@ -94,6 +94,33 @@ export function syncElement(el: HTMLMediaElement | null | undefined, targetTime:
 export const visionSegmentAt = (plan: VisionMixPlan | undefined, t: number): VisionSegment | undefined =>
   plan?.segments.find(s => t >= s.start && t < s.end)
 
+const MASK_CLIP_PATHS: Record<string, string> = {
+  diamond: 'polygon(50% 2%, 98% 50%, 50% 98%, 2% 50%)',
+  hex: 'polygon(25% 4%, 75% 4%, 98% 50%, 75% 96%, 25% 96%, 2% 50%)',
+  diag_tl: 'polygon(0 0, 96.8% 0, 64.5% 100%, 0 100%)',
+  diag_br: 'polygon(35.5% 0, 100% 0, 100% 100%, 3.2% 100%)',
+  diag_bl: 'polygon(0 0, 64.5% 0, 96.8% 100%, 0 100%)',
+  diag_tr: 'polygon(3.2% 0, 100% 0, 100% 100%, 35.5% 100%)',
+  bezier_l: 'polygon(0 0, 93.5% 0, 81% 25%, 80.6% 50%, 80% 75%, 67.7% 100%, 0 100%)',
+  bezier_r: 'polygon(32.3% 0, 100% 0, 100% 100%, 6.5% 100%, 19% 75%, 19.4% 50%, 20% 25%)',
+  wave_l: 'polygon(0 0, 74.2% 0, 86.5% 25%, 90.2% 50%, 86.5% 75%, 74.2% 100%, 0 100%)',
+  wave_r: 'polygon(12.9% 0, 100% 0, 100% 100%, 12.9% 100%, 25.2% 75%, 28.9% 50%, 25.2% 25%)',
+  tri_l: 'polygon(0 0, 37% 0, 29% 100%, 0 100%)',
+  tri_c: 'polygon(37% 0, 71% 0, 63% 100%, 29% 100%)',
+  tri_r: 'polygon(71% 0, 100% 0, 100% 100%, 63% 100%)',
+}
+
+function tileMaskStyle(mask: string, borderCol: string): React.CSSProperties {
+  if (mask === 'circle') {
+    return { borderRadius: '9999px', boxShadow: `0 0 0 2.5px ${borderCol}, 3px 4px 12px rgba(0,0,0,0.45)` }
+  }
+  if (mask === 'rounded') {
+    return { borderRadius: '10px', boxShadow: `0 0 0 2.5px ${borderCol}, 3px 4px 12px rgba(0,0,0,0.45)` }
+  }
+  const clipPath = MASK_CLIP_PATHS[mask]
+  return clipPath ? { clipPath } : {}
+}
+
 export function TimelinePreview({
   doc,
   duration,
@@ -280,6 +307,9 @@ export function TimelinePreview({
               const cropAr = (tile.crop.w * tile.src_aspect) / tile.crop.h
               const innerW = cropAr >= tileAr ? 100 : (cropAr / tileAr) * 100
               const innerH = cropAr >= tileAr ? (tileAr / cropAr) * 100 : 100
+              const mask = tile.mask || 'rect'
+              const borderCol = tile.border_color || 'rgba(255,255,255,0.88)'
+              const maskStyle = tileMaskStyle(mask, borderCol)
               return (
                 <div
                   key={tile.shot_id}
@@ -290,6 +320,7 @@ export function TimelinePreview({
                     top: `${tile.rect.y * 100}%`,
                     width: `${tile.rect.w * 100}%`,
                     height: `${tile.rect.h * 100}%`,
+                    ...maskStyle,
                   }}
                 >
                   <div className="relative overflow-hidden" style={{ width: `${innerW}%`, height: `${innerH}%` }}>

@@ -692,6 +692,15 @@ def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render
         ]
     if p.vision_mix is not None:
         data["vision_mix"] = p.vision_mix.model_dump(mode="json")
+        own_vm = {} if "look" in prof.skip else projects.source_looks(db, project)
+        if own_vm:
+            vm_looks_key: dict[str, list[Any]] = {}
+            for sid, (lid, strength) in sorted(own_vm.items()):
+                resolved = looks.resolve(lid, strength)
+                if resolved is not None and resolved.strength > 0.0:
+                    vm_looks_key[str(sid)] = [lid, files.sha256_hex(resolved.path), round(resolved.strength, 6)]
+            if vm_looks_key:
+                data["vision_mix_looks"] = vm_looks_key
     if project.aspect_ratio is not None:
         data["aspect_ratio"] = project.aspect_ratio
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
@@ -916,25 +925,40 @@ def _mix_audio_onto(
 
         filters: list[str] = []
         labels: list[str] = []
+        vision_shots: set[str] = {t.shot_id for seg in vision_segments for t in seg.tiles} if vision_segments else set()
+        use_screen_mix = len(vision_shots) > 1
         for idx, tr in enumerate(tracks, start=1):
             st = float(tr.src_start)
             dur = max(0.01, float(tr.src_end - tr.src_start))
             delay_ms = max(0, round(float(tr.timeline_at) * 1000))
             cmd += ["-ss", f"{st:.6f}", "-t", f"{dur:.6f}", "-i", tr.path]
-            vol_expr = (
-                visionmixer.audio_boost_expr(
+            if vision_segments and tr.shot in vision_shots:
+                # 1. Clip-wide base gain + rolling perceived-loudness levelling so every part of each camera track
+                #    sits at a consistent base level (~-17 LUFS).
+                # 2. Screen-size prominence: duck off-screen cameras to a soft ensemble bed (-7.5 dB) and lift
+                #    on-screen cameras smoothly in proportion to screen area (with 60ms click-free edge ramps).
+                vol_expr = visionmixer.audio_boost_expr(
                     tr.shot,
-                    tr.gain_db,
+                    0.0 if use_screen_mix else tr.gain_db,
                     vision_segments,
                     origin_s,
                     track_timeline_at_s=float(tr.timeline_at),
                     speed=float(tr.speed),
+                    offscreen_duck_db=-7.5 if use_screen_mix else 0.0,
+                    ramp_s=0.06 if use_screen_mix else 0.0,
                 )
-                if vision_segments
-                else f"{tr.gain_db:.2f}dB"
-            )
-            vol_filter = f"volume='{vol_expr}':eval=frame" if "between(" in vol_expr else f"volume={vol_expr}"
-            chain = f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,{vol_filter}"
+                vol_filter = f"volume='{vol_expr}':eval=frame" if "between(" in vol_expr else f"volume={vol_expr}"
+                if use_screen_mix:
+                    chain = (
+                        f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+                        f"volume={tr.gain_db:.2f}dB,"
+                        f"dynaudnorm=f=400:g=13:p=0.65:m=10.0:r=0.28:b=1:s=10,"
+                        f"{vol_filter}"
+                    )
+                else:
+                    chain = f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,{vol_filter}"
+            else:
+                chain = f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={tr.gain_db:.2f}dB"
             if abs(tr.speed - 1.0) >= 1e-5:
                 chain += f",atempo={tr.speed:.6f}"
             if delay_ms > 0:
@@ -947,6 +971,7 @@ def _mix_audio_onto(
         else:
             filters.append(
                 f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:dropout_transition=0:normalize=0,"
+                f"alimiter=limit=0.92:attack=5:release=60:level=disabled,"
                 f"apad=whole_dur={max(0.01, total_s):.6f}[amix]"
             )
         cmd += [
@@ -1035,7 +1060,9 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
                     raise KeyError(f"source {tr.source_id} is gone")
                 jobs.same_footage(s.path, s.fingerprint)
                 sources[tr.source_id] = s
+    vm_source_looks: dict[int, Look] = {}
     if p.vision_mix is not None:
+        own_vm = {} if "look" in prof.skip else projects.source_looks(db, project)
         for seg in p.vision_mix.segments:
             for tile in seg.tiles:
                 if tile.source_id not in sources:
@@ -1044,6 +1071,11 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
                         raise KeyError(f"source {tile.source_id} is gone")
                     jobs.same_footage(s.path, s.fingerprint)
                     sources[tile.source_id] = s
+                if tile.source_id not in vm_source_looks and tile.source_id in own_vm:
+                    lid, strength = own_vm[tile.source_id]
+                    resolved = looks.resolve(lid, strength)
+                    if resolved is not None and resolved.strength > 0.0:
+                        vm_source_looks[tile.source_id] = resolved
     total = float(p.length)
     rel = os.path.join(folder(r.key), "timeline.mp4")
     home = settings.SETTINGS.home()
@@ -1071,6 +1103,7 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
             preset=output.preset,
             origin_s=float(p.origin),
             total_s=total,
+            source_looks=vm_source_looks or None,
         )
         _mix_audio_onto(
             target,

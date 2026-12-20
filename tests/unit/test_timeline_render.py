@@ -748,6 +748,73 @@ def test_plan_switches_video_lanes_with_video_mute_and_mixes_audio_tracks(engine
     assert "adelay=1000|1000" in " ".join(cmds[-1])
     timeline_render._mix_audio_onto(target, (t1, t2), 5.0)  # pyright: ignore[reportPrivateUsage]
     assert "amix=inputs=2" in " ".join(cmds[-1])
+    assert "alimiter=" in " ".join(cmds[-1])
+
+    # Multi-camera vision mix triggers rolling dynaudnorm levelling, off-screen ducking, and screen-area prominence
+    from app import visionmixer
+
+    t3 = timeline_render.MixTrack(
+        "s_music", sid, str(tmp_path / "m.mp3"), "main", Fraction(0), Fraction(5), Fraction(0), -18.0, ""
+    )
+    vm_segs = [
+        visionmixer.VisionSegmentOut(
+            start=0.0,
+            end=2.5,
+            layout="single",
+            tiles=[
+                visionmixer.VisionTileOut(
+                    shot_id="s1",
+                    source_id=sid,
+                    lane=0,
+                    src_start=0.0,
+                    src_end=2.5,
+                    rect=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                    crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                    area_share=1.0,
+                    boost_db=4.5,
+                    score=1.0,
+                )
+            ],
+        ),
+        visionmixer.VisionSegmentOut(
+            start=2.5,
+            end=5.0,
+            layout="split",
+            tiles=[
+                visionmixer.VisionTileOut(
+                    shot_id="s1",
+                    source_id=sid,
+                    lane=0,
+                    src_start=2.5,
+                    src_end=5.0,
+                    rect=visionmixer.RectOut(x=0.0, y=0.0, w=0.5, h=1.0),
+                    crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                    area_share=0.5,
+                    boost_db=2.25,
+                    score=1.0,
+                ),
+                visionmixer.VisionTileOut(
+                    shot_id="s2",
+                    source_id=sid,
+                    lane=1,
+                    src_start=2.5,
+                    src_end=5.0,
+                    rect=visionmixer.RectOut(x=0.5, y=0.0, w=0.5, h=1.0),
+                    crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                    area_share=0.5,
+                    boost_db=2.25,
+                    score=1.0,
+                ),
+            ],
+        ),
+    ]
+    timeline_render._mix_audio_onto(  # pyright: ignore[reportPrivateUsage]
+        target, (t1, t2, t3), 5.0, vision_segments=vm_segs, origin_s=0.0
+    )
+    vm_fc = " ".join(cmds[-1])
+    assert "dynaudnorm=" in vm_fc
+    assert "-7.50" in vm_fc
+    assert "volume=-18.00dB" in vm_fc
 
     # If ffmpeg fails, the temporary `.mix.mp4` file is removed.
     def fail_run(cmd: list[str], *, check: bool = False, **_k):

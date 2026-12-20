@@ -7721,12 +7721,22 @@
       "title": "Boost Db",
       "type": "number"
      },
+     "border_color": {
+      "default": "",
+      "title": "Border Color",
+      "type": "string"
+     },
      "crop": {
       "$ref": "#/components/schemas/RectOut"
      },
      "lane": {
       "title": "Lane",
       "type": "integer"
+     },
+     "mask": {
+      "default": "rect",
+      "title": "Mask",
+      "type": "string"
      },
      "rect": {
       "$ref": "#/components/schemas/RectOut"
@@ -7774,7 +7784,9 @@
      "speed",
      "area_share",
      "boost_db",
-     "score"
+     "score",
+     "mask",
+     "border_color"
     ],
     "title": "VisionTileOut",
     "type": "object"
