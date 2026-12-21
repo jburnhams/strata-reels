@@ -523,16 +523,31 @@ describe('TimelinePreview', () => {
     }
     vi.stubGlobal('AudioContext', FakeAudioCtx)
 
+    const tileMotionDefaults = {
+      crop_end: null,
+      rect_end: null,
+      mask_end: '',
+      border_color_end: '',
+      border_width_scale: 1,
+      border_width_scale_end: 1,
+      motion_ease: 'inout',
+      pip_in: '',
+      pip_out: '',
+    }
+
     const plan = {
       filter_id: 'f-vm',
       bpm: 128,
       beats: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4],
       output_aspect: 16 / 9,
+      festive_flair: 'none',
       segments: [
         {
           start: 0,
           end: 2,
           layout: 'single',
+          transition_in: '',
+          transition_dur: 0,
           tiles: [
             {
               shot_id: 'v0',
@@ -549,6 +564,7 @@ describe('TimelinePreview', () => {
               score: 0.9,
               mask: 'rect',
               border_color: '',
+              ...tileMotionDefaults,
             },
           ],
         },
@@ -556,6 +572,8 @@ describe('TimelinePreview', () => {
           start: 2,
           end: 4,
           layout: 'split',
+          transition_in: '',
+          transition_dur: 0,
           tiles: [
             {
               shot_id: 'v0',
@@ -572,6 +590,7 @@ describe('TimelinePreview', () => {
               score: 0.85,
               mask: 'rect',
               border_color: '#E6B84C',
+              ...tileMotionDefaults,
             },
             {
               shot_id: 'v1',
@@ -588,6 +607,7 @@ describe('TimelinePreview', () => {
               score: 0.8,
               mask: 'rect',
               border_color: '#E6B84C',
+              ...tileMotionDefaults,
             },
           ],
         },
@@ -667,9 +687,25 @@ describe('TimelinePreview', () => {
               start: 0,
               end: 2,
               layout: 'pip',
+              transition_in: '',
+              transition_dur: 0,
               tiles: [
-                { ...baseTile, shot_id: 'm1', mask: 'circle', border_color: '#6CB880' },
-                { ...baseTile, shot_id: 'm2', mask: 'rounded', border_color: '' },
+                {
+                  ...baseTile,
+                  shot_id: 'm1',
+                  mask: 'circle',
+                  border_color: '#6CB880',
+                  rect_end: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+                  crop_end: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+                },
+                {
+                  ...baseTile,
+                  shot_id: 'm2',
+                  mask: 'rounded',
+                  border_color: '',
+                  rect_end: baseTile.rect,
+                  crop_end: baseTile.crop,
+                },
                 { ...baseTile, shot_id: 'm3', mask: 'bezier_l', border_color: '#5C95B8' },
                 { ...baseTile, shot_id: 'm4', mask: '', border_color: '' },
               ],
@@ -678,8 +714,35 @@ describe('TimelinePreview', () => {
         }}
       />,
     )
-    expect(screen.getByTestId('vm-tile-m1')).toHaveStyle({ borderRadius: '9999px' })
-    expect(screen.getByTestId('vm-tile-m2')).toHaveStyle({ borderRadius: '10px' })
+    // At position=0.5 of a 0..2 segment, rawU=0.25 and smoothstep u = 0.25^2 * (3 - 0.5) = 0.15625.
+    const m1 = screen.getByTestId('vm-tile-m1')
+    expect(m1).toHaveStyle({
+      borderRadius: '9999px',
+      left: '1.5625%',
+      top: '1.5625%',
+      width: '96.875%',
+      height: '96.875%',
+    })
+    const m1Video = m1.querySelector('video')!
+    const u = 0.25 * 0.25 * (3 - 2 * 0.25)
+    const expCropX = baseTile.crop.x + (0.1 - baseTile.crop.x) * u
+    const expCropY = baseTile.crop.y + (0.1 - baseTile.crop.y) * u
+    const expCropW = baseTile.crop.w + (0.8 - baseTile.crop.w) * u
+    const expCropH = baseTile.crop.h + (0.8 - baseTile.crop.h) * u
+    expect(m1Video).toHaveStyle({
+      width: `${100 / expCropW}%`,
+      height: `${100 / expCropH}%`,
+      left: `${-(expCropX / expCropW) * 100}%`,
+      top: `${-(expCropY / expCropH) * 100}%`,
+    })
+    // Identical rect_end/crop_end produces zero drift.
+    expect(screen.getByTestId('vm-tile-m2')).toHaveStyle({
+      borderRadius: '10px',
+      left: `${baseTile.rect.x * 100}%`,
+      top: `${baseTile.rect.y * 100}%`,
+      width: `${baseTile.rect.w * 100}%`,
+      height: `${baseTile.rect.h * 100}%`,
+    })
     expect(screen.getByTestId('vm-tile-m3').style.clipPath).toContain('polygon(')
     expect(screen.getByTestId('vm-tile-m4')).toBeInTheDocument()
 

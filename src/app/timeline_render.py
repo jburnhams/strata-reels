@@ -927,6 +927,17 @@ def _mix_audio_onto(
         labels: list[str] = []
         vision_shots: set[str] = {t.shot_id for seg in vision_segments for t in seg.tiles} if vision_segments else set()
         use_screen_mix = len(vision_shots) > 1
+        # Detect backing music/singing span from non-vision audio tracks so off-screen chatter outside the song is muted
+        music_tracks = [tr for tr in tracks if tr.shot not in vision_shots] if use_screen_mix else []
+        music_span: tuple[float, float] | None = None
+        if music_tracks:
+            m_lo = min(origin_s + float(tr.timeline_at) for tr in music_tracks)
+            m_hi = max(
+                origin_s + float(tr.timeline_at) + float(tr.src_end - tr.src_start) / max(1e-5, float(tr.speed))
+                for tr in music_tracks
+            )
+            if m_hi > m_lo + 0.5:
+                music_span = (m_lo, m_hi)
         for idx, tr in enumerate(tracks, start=1):
             st = float(tr.src_start)
             dur = max(0.01, float(tr.src_end - tr.src_start))
@@ -935,8 +946,9 @@ def _mix_audio_onto(
             if vision_segments and tr.shot in vision_shots:
                 # 1. Clip-wide base gain + rolling perceived-loudness levelling so every part of each camera track
                 #    sits at a consistent base level (~-17 LUFS).
-                # 2. Screen-size prominence: duck off-screen cameras to a soft ensemble bed (-7.5 dB) and lift
-                #    on-screen cameras smoothly in proportion to screen area (with 60ms click-free edge ramps).
+                # 2. Screen-size prominence: during singing (`music_span`), duck off-screen cameras to a soft ensemble
+                #    bed (-7.5 dB); outside singing (intro/outro banter), mute off-screen cameras (-45 dB) so only
+                #    on-screen banter is heard, with smooth 60ms click-free edge ramps.
                 vol_expr = visionmixer.audio_boost_expr(
                     tr.shot,
                     0.0 if use_screen_mix else tr.gain_db,
@@ -946,17 +958,28 @@ def _mix_audio_onto(
                     speed=float(tr.speed),
                     offscreen_duck_db=-7.5 if use_screen_mix else 0.0,
                     ramp_s=0.06 if use_screen_mix else 0.0,
+                    music_span=music_span,
                 )
                 vol_filter = f"volume='{vol_expr}':eval=frame" if "between(" in vol_expr else f"volume={vol_expr}"
+                # Tiny 25ms clip-edge fade-in/out prevents waveform clicks at trimmed track boundaries
+                edge_f = min(0.025, dur * 0.2)
+                clip_fade = f"afade=t=in:d={edge_f:.4f},afade=t=out:st={max(0.0, dur - edge_f):.4f}:d={edge_f:.4f}"
                 if use_screen_mix:
+                    # Target p=0.32 (~-10 dBFS per camera) so 6 summed cameras + on-screen boost stay well below
+                    # 0 dBFS before the safety limiter; asetnsamples=128 (2.67ms) makes volume ramps sample-smooth.
                     chain = (
                         f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
                         f"volume={tr.gain_db:.2f}dB,"
-                        f"dynaudnorm=f=400:g=13:p=0.65:m=10.0:r=0.28:b=1:s=10,"
+                        f"dynaudnorm=f=400:g=13:p=0.32:m=10.0:r=0.18:b=1:s=10,"
+                        f"{clip_fade},"
+                        f"asetnsamples=n=128:p=0,"
                         f"{vol_filter}"
                     )
                 else:
-                    chain = f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,{vol_filter}"
+                    chain = (
+                        f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+                        f"{clip_fade},asetnsamples=n=128:p=0,{vol_filter}"
+                    )
             else:
                 chain = f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={tr.gain_db:.2f}dB"
             if abs(tr.speed - 1.0) >= 1e-5:
@@ -971,7 +994,7 @@ def _mix_audio_onto(
         else:
             filters.append(
                 f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:dropout_transition=0:normalize=0,"
-                f"alimiter=limit=0.92:attack=5:release=60:level=disabled,"
+                f"alimiter=limit=0.84:attack=5:release=80:level=disabled,"
                 f"apad=whole_dur={max(0.01, total_s):.6f}[amix]"
             )
         cmd += [
@@ -1061,8 +1084,10 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
                 jobs.same_footage(s.path, s.fingerprint)
                 sources[tr.source_id] = s
     vm_source_looks: dict[int, Look] = {}
+    vm_face_samples: dict[int, Sequence[visionmixer.FaceSample]] = {}
     if p.vision_mix is not None:
         own_vm = {} if "look" in prof.skip else projects.source_looks(db, project)
+        need_faces = p.vision_mix.festive_flair == "festive"
         for seg in p.vision_mix.segments:
             for tile in seg.tiles:
                 if tile.source_id not in sources:
@@ -1071,6 +1096,8 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
                         raise KeyError(f"source {tile.source_id} is gone")
                     jobs.same_footage(s.path, s.fingerprint)
                     sources[tile.source_id] = s
+                if need_faces and tile.source_id not in vm_face_samples:
+                    vm_face_samples[tile.source_id] = visionmixer.face_samples_for_source(db, sources[tile.source_id])
                 if tile.source_id not in vm_source_looks and tile.source_id in own_vm:
                     lid, strength = own_vm[tile.source_id]
                     resolved = looks.resolve(lid, strength)
@@ -1104,6 +1131,8 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
             origin_s=float(p.origin),
             total_s=total,
             source_looks=vm_source_looks or None,
+            festive_flair=p.vision_mix.festive_flair,
+            face_samples_by_source=vm_face_samples or None,
         )
         _mix_audio_onto(
             target,

@@ -5251,6 +5251,11 @@ export interface components {
             beats: number[];
             /** Bpm */
             bpm: number;
+            /**
+             * Festive Flair
+             * @default none
+             */
+            festive_flair: string;
             /** Filter Id */
             filter_id: string;
             /** Output Aspect */
@@ -5271,6 +5276,16 @@ export interface components {
             start: number;
             /** Tiles */
             tiles: components["schemas"]["VisionTileOut"][];
+            /**
+             * Transition Dur
+             * @default 0
+             */
+            transition_dur: number;
+            /**
+             * Transition In
+             * @default
+             */
+            transition_in: string;
         };
         /**
          * VisionTileOut
@@ -5286,7 +5301,23 @@ export interface components {
              * @default
              */
             border_color: string;
+            /**
+             * Border Color End
+             * @default
+             */
+            border_color_end: string;
+            /**
+             * Border Width Scale
+             * @default 1
+             */
+            border_width_scale: number;
+            /**
+             * Border Width Scale End
+             * @default 1
+             */
+            border_width_scale_end: number;
             crop: components["schemas"]["RectOut"];
+            crop_end: components["schemas"]["RectOut"] | null;
             /** Lane */
             lane: number;
             /**
@@ -5294,7 +5325,28 @@ export interface components {
              * @default rect
              */
             mask: string;
+            /**
+             * Mask End
+             * @default
+             */
+            mask_end: string;
+            /**
+             * Motion Ease
+             * @default inout
+             */
+            motion_ease: string;
+            /**
+             * Pip In
+             * @default
+             */
+            pip_in: string;
+            /**
+             * Pip Out
+             * @default
+             */
+            pip_out: string;
             rect: components["schemas"]["RectOut"];
+            rect_end: components["schemas"]["RectOut"] | null;
             /** Score */
             score: number;
             /** Shot Id */

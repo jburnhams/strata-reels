@@ -7652,6 +7652,11 @@
       "title": "Bpm",
       "type": "number"
      },
+     "festive_flair": {
+      "default": "none",
+      "title": "Festive Flair",
+      "type": "string"
+     },
      "filter_id": {
       "title": "Filter Id",
       "type": "string"
@@ -7673,7 +7678,8 @@
      "bpm",
      "beats",
      "output_aspect",
-     "segments"
+     "segments",
+     "festive_flair"
     ],
     "title": "VisionMixPlanOut",
     "type": "object"
@@ -7699,13 +7705,25 @@
       },
       "title": "Tiles",
       "type": "array"
+     },
+     "transition_dur": {
+      "default": 0.0,
+      "title": "Transition Dur",
+      "type": "number"
+     },
+     "transition_in": {
+      "default": "",
+      "title": "Transition In",
+      "type": "string"
      }
     },
     "required": [
      "start",
      "end",
      "layout",
-     "tiles"
+     "tiles",
+     "transition_in",
+     "transition_dur"
     ],
     "title": "VisionSegmentOut",
     "type": "object"
@@ -7726,8 +7744,33 @@
       "title": "Border Color",
       "type": "string"
      },
+     "border_color_end": {
+      "default": "",
+      "title": "Border Color End",
+      "type": "string"
+     },
+     "border_width_scale": {
+      "default": 1.0,
+      "title": "Border Width Scale",
+      "type": "number"
+     },
+     "border_width_scale_end": {
+      "default": 1.0,
+      "title": "Border Width Scale End",
+      "type": "number"
+     },
      "crop": {
       "$ref": "#/components/schemas/RectOut"
+     },
+     "crop_end": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RectOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "lane": {
       "title": "Lane",
@@ -7738,8 +7781,38 @@
       "title": "Mask",
       "type": "string"
      },
+     "mask_end": {
+      "default": "",
+      "title": "Mask End",
+      "type": "string"
+     },
+     "motion_ease": {
+      "default": "inout",
+      "title": "Motion Ease",
+      "type": "string"
+     },
+     "pip_in": {
+      "default": "",
+      "title": "Pip In",
+      "type": "string"
+     },
+     "pip_out": {
+      "default": "",
+      "title": "Pip Out",
+      "type": "string"
+     },
      "rect": {
       "$ref": "#/components/schemas/RectOut"
+     },
+     "rect_end": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RectOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "score": {
       "title": "Score",
@@ -7786,7 +7859,16 @@
      "boost_db",
      "score",
      "mask",
-     "border_color"
+     "border_color",
+     "crop_end",
+     "rect_end",
+     "mask_end",
+     "border_color_end",
+     "border_width_scale",
+     "border_width_scale_end",
+     "motion_ease",
+     "pip_in",
+     "pip_out"
     ],
     "title": "VisionTileOut",
     "type": "object"

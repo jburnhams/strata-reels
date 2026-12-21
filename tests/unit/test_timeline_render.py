@@ -813,7 +813,8 @@ def test_plan_switches_video_lanes_with_video_mute_and_mixes_audio_tracks(engine
     )
     vm_fc = " ".join(cmds[-1])
     assert "dynaudnorm=" in vm_fc
-    assert "-7.50" in vm_fc
+    assert "-45.00" in vm_fc
+    assert "*37.50" in vm_fc
     assert "volume=-18.00dB" in vm_fc
 
     # If ffmpeg fails, the temporary `.mix.mp4` file is removed.
@@ -897,3 +898,55 @@ def test_plan_switches_video_lanes_with_video_mute_and_mixes_audio_tracks(engine
         assert done.manifest is not None
         assert len(done.manifest["app"]["mix_audio"]) == 1
         assert done.manifest["app"]["mix_audio"][0]["source_id"] == sid
+
+
+def test_timeline_render_festive_flair(engine, tmp_path, tape_models, monkeypatch) -> None:
+    """timeline_render.make forwards festive_flair and face_samples_by_source into render_vision_mix."""
+    from strata_python import media
+
+    from app import visionmixer
+
+    pid, sid = timeline(engine, tmp_path)
+    seen_flair: dict[str, object] = {}
+
+    def fake_vm_render(segs, srcs, dest, **kw):
+        seen_flair["flair"] = kw.get("festive_flair")
+        seen_flair["faces"] = kw.get("face_samples_by_source")
+        with open(dest, "wb") as f:
+            f.write(b"vm-video")
+
+    monkeypatch.setattr(visionmixer, "render_vision_mix", fake_vm_render)
+    monkeypatch.setattr(timeline_render, "_mix_audio_onto", lambda *_a, **_k: None)
+    monkeypatch.setattr(media, "probe", lambda p: media.Probe.from_json(str(p), TAPE))
+    with Session(engine) as s:
+        project = projects.get(s, pid)
+        vm_doc = timeline_doc.empty()
+        vm_doc, _ = timeline_doc.add(vm_doc, sid, [("0", "5")], how="source", name="V1", at="0", lane=0, domain="video")
+        vm_doc["filters"] = [
+            {
+                "id": "vm1",
+                "kind": "visionmixer",
+                "at": "0",
+                "length": "5",
+                "lane": 0,
+                "params": {"festive_flair": "festive", "pip_theme": "festive"},
+            }
+        ]
+        vm_plan = timeline_render.plan(s, project, vm_doc, timeline_render.PREVIEW)
+        assert vm_plan.vision_mix is not None
+        assert vm_plan.vision_mix.festive_flair == "festive"
+        head2 = timelines.head(s, project)
+        rev2 = timelines.save(
+            s, project, None if head2 is None else head2.id, vm_doc, label="vm-festive", author="test"
+        )
+        out_s2 = timeline_render.output_of(s, project, timeline_render.PREVIEW, vm_plan)
+        rkey2 = timeline_render.key_of(s, project, timeline_render.PREVIEW, vm_plan, out_s2)
+        row2 = TimelineRender(
+            project_id=project.id, revision_id=rev2.id, profile="preview", skip=[], key=rkey2, start="0", end="5"
+        )
+        s.add(row2)
+        s.commit()
+        done2 = timeline_render.make(s, row2)
+        s.commit()
+        assert done2.manifest is not None
+        assert seen_flair["flair"] == "festive"

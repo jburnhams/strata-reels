@@ -31,6 +31,7 @@ from pydantic import Field
 from sqlalchemy.orm import Session
 from strata_python import media, mediatime
 from strata_python.contracts import ApiModel
+from strata_python.effects import camera as cam_fx
 from strata_python.grade import Look
 from strata_python.search import anneal_state
 
@@ -55,6 +56,9 @@ _DEFAULTS: dict[str, Any] = {
     "speech_guard": 0.8,
     "rating_weight": 1.0,
     "motion_weight": 0.5,
+    "dynamic_motion": 0.65,
+    "pip_theme": "classic",
+    "festive_flair": "none",
 }
 
 SCHEMA: list[dict[str, object]] = [
@@ -175,6 +179,45 @@ SCHEMA: list[dict[str, object]] = [
         "help": "Audio boost for a full-screen video, scaled proportionally by on-screen area when multiple show.",
         "group": "Audio",
     },
+    {
+        "name": "dynamic_motion",
+        "label": "Pan, zoom & shape morph",
+        "kind": "float",
+        "default": 0.65,
+        "min": 0.0,
+        "max": 1.0,
+        "step": 0.05,
+        "unit": "",
+        "choices": [],
+        "help": "0 keeps static crops and shapes; higher values add face-safe Ken Burns pan/zoom, morphing PiP shapes/curves, sliding split seams, and breathing borders.",
+        "group": "Layout",
+    },
+    {
+        "name": "pip_theme",
+        "label": "PiP transition theme",
+        "kind": "choice",
+        "default": "classic",
+        "min": None,
+        "max": None,
+        "step": None,
+        "unit": "",
+        "choices": ["classic", "festive", "all"],
+        "help": "3D & geometric PiP entry/exit style: classic (pop, 3D flip/swing, unfold, shard explode), festive (snowflake, bauble, starburst, gift-unwrap, jingle chime), or all.",
+        "group": "Layout",
+    },
+    {
+        "name": "festive_flair",
+        "label": "In-clip festive flair",
+        "kind": "choice",
+        "default": "none",
+        "min": None,
+        "max": None,
+        "step": None,
+        "unit": "",
+        "choices": ["none", "snow", "festive"],
+        "help": "Optional in-clip festive overlays: none, gentle parallax falling snow, or festive (falling snow + face-tracked Santa hats on people not already wearing one).",
+        "group": "Layout",
+    },
 ]
 
 _SCHEMA_BY_NAME: dict[str, dict[str, object]] = {str(s["name"]): s for s in SCHEMA}
@@ -245,6 +288,47 @@ class VisionTileOut(ApiModel):
     score: float
     mask: str = "rect"  # "rect" | "rounded" | "circle" | "diamond" | "hex" | "diag_tl" | "diag_br" | "diag_bl" | "diag_tr" | "bezier_l" | "bezier_r" | "wave_l" | "wave_r" | "tri_l" | "tri_c" | "tri_r"
     border_color: str = ""  # hex "#RRGGBB" from film-sampled palette for multi-cam dividers & shape borders
+    crop_end: RectOut | None = None  # optional end-of-segment source crop for face-safe pan & zoom
+    rect_end: RectOut | None = None  # optional end-of-segment canvas rect for gliding/sizing tiles & sliding splits
+    mask_end: str = ""  # optional end-of-segment shape mask for smooth 2x-supersampled SDF morphing
+    border_color_end: str = ""  # optional end-of-segment border/divider hex colour for smooth colour drift
+    border_width_scale: float = 1.0  # start-of-segment stroke thickness multiplier
+    border_width_scale_end: float = 1.0  # end-of-segment stroke thickness multiplier
+    motion_ease: str = "inout"  # easing curve: "inout" | "in" | "out" | "linear"
+    pip_in: str = ""  # optional PiP entry transition: "" | "pop" | "flip3d" | "swing3d" | "unfold" | "explode"
+    pip_out: str = ""  # optional PiP exit transition: "" | "pop" | "flip3d" | "swing3d" | "unfold" | "explode"
+
+
+PIP_TRANSITIONS_CLASSIC: tuple[str, ...] = ("pop", "flip3d", "swing3d", "unfold", "explode")
+PIP_TRANSITIONS_FESTIVE: tuple[str, ...] = ("snowflake", "bauble", "starburst", "giftwrap", "jingle")
+PIP_TRANSITIONS: tuple[str, ...] = PIP_TRANSITIONS_CLASSIC + PIP_TRANSITIONS_FESTIVE
+
+CUT_TRANSITIONS_CLASSIC: tuple[str, ...] = (
+    "wipeleft",
+    "wiperight",
+    "diagtl",
+    "diagtr",
+    "diagbl",
+    "diagbr",
+    "smoothleft",
+    "smoothright",
+    "circleopen",
+    "radial",
+    "zoomin",
+)
+CUT_TRANSITIONS_FESTIVE: tuple[str, ...] = (
+    "diagtl",
+    "diagtr",
+    "circleopen",
+    "circleclose",
+    "radial",
+    "hrslice",
+    "vrslice",
+    "fadewhite",
+    "smoothleft",
+    "smoothright",
+    "zoomin",
+)
 
 
 class VisionSegmentOut(ApiModel):
@@ -254,6 +338,8 @@ class VisionSegmentOut(ApiModel):
     end: float
     layout: str  # "single" | "split" | "weighted" | "pip" | "diagonal" | "bento"
     tiles: list[VisionTileOut]
+    transition_in: str = ""  # optional FFmpeg xfade transition into this segment (zero-drift handle overlap)
+    transition_dur: float = 0.0  # transition duration in seconds (0 = hard cut)
 
 
 class VisionMixPlanOut(ApiModel):
@@ -264,6 +350,7 @@ class VisionMixPlanOut(ApiModel):
     beats: list[float] = Field(default_factory=list[float])
     output_aspect: float
     segments: list[VisionSegmentOut] = Field(default_factory=list[VisionSegmentOut])
+    festive_flair: str = "none"
 
 
 # --- Beat / BPM detection --------------------------------------------------------------------------------------------
@@ -834,6 +921,112 @@ def _speech_words_for_source(db: Session, source: Source) -> list[tuple[float, f
     return words
 
 
+def _speech_segments_for_source(db: Session, source: Source) -> list[tuple[float, float, str]]:
+    """Sorted `(start_s, end_s, text)` transcribed speech segments in source time (skipping doubtful segments).
+    When word timestamps are present, splits across long silent pauses and trims Whisper's stretched leading
+    silence on individual words so non-dialogue gaps aren't mistaken for active speech."""
+    r = speech.current(db, source)
+    if r is None or not isinstance(r.payload, dict):
+        return []
+    payload: dict[str, Any] = cast(dict[str, Any], cast(Any, r).payload)
+    segs = cast(list[dict[str, Any]], payload.get("segments") or [])
+    out: list[tuple[float, float, str]] = []
+    for seg in segs:
+        if seg.get("doubtful"):
+            continue
+        ss, se = float(seg["start"]), float(seg["end"])
+        txt = str(seg.get("text") or "").strip()
+        if se <= ss or not txt:
+            continue
+        raw_words = seg.get("words")
+        if isinstance(raw_words, list) and raw_words:
+            # Clamp Whisper-stretched word lead-ins (silence absorbed into word start) and split on >0.55s gaps
+            clamped: list[tuple[float, float, str]] = []
+            for raw_w in cast(list[Any], raw_words):
+                if not isinstance(raw_w, dict):
+                    continue
+                w = cast(dict[str, Any], raw_w)
+                ws = float(w.get("start", ss))
+                we = float(w.get("end", ws))
+                wt = str(w.get("word") or w.get("text") or "").strip()
+                if we <= ws or not wt:
+                    continue
+                max_dur = max(0.45, 0.08 * len(wt))
+                if we - ws > max_dur:
+                    ws = we - max_dur
+                clamped.append((ws, we, wt))
+            if clamped:
+                clamped.sort(key=lambda x: x[0])
+                cur_s, cur_e, cur_w = clamped[0][0], clamped[0][1], [clamped[0][2]]
+                for ws, we, wt in clamped[1:]:
+                    if ws - cur_e > 0.55:
+                        out.append((cur_s, cur_e, " ".join(cur_w)))
+                        cur_s, cur_e, cur_w = ws, we, [wt]
+                    else:
+                        cur_e = max(cur_e, we)
+                        cur_w.append(wt)
+                out.append((cur_s, cur_e, " ".join(cur_w)))
+                continue
+        out.append((ss, se, txt))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def _banter_text_quality(text: str) -> float:
+    """Score spoken banter transcript text in `[0, 1]` (penalising Whisper non-ASCII hallucinations & filler,
+    rewarding clear multi-word banter, countdowns, greetings, and expressive lines)."""
+    t = text.strip()
+    if len(t) < 3:
+        return 0.0
+    # Filter obvious Whisper non-Latin/foreign-hallucination artifacts on background noise
+    ascii_letters = sum(1 for ch in t if ("a" <= ch.lower() <= "z"))
+    letters = sum(1 for ch in t if ch.isalpha())
+    if letters < 3 or ascii_letters / max(1, letters) < 0.8:
+        return 0.0
+    words = [w for w in t.split() if any(ch.isalpha() for ch in w)]
+    if not words:
+        return 0.0
+    low = t.lower()
+    # Base clarity score scales with word count up to ~5 words
+    q = min(0.75, 0.30 + 0.12 * len(words))
+    # Expressive banter cues (countdowns, greetings, excitement, questions)
+    if "!" in t or "?" in t:
+        q += 0.15
+    if any(
+        cue in low
+        for cue in (
+            "merry christmas",
+            "three, two, one",
+            "three two one",
+            "one, two, three",
+            "one two three",
+            "ready",
+            "recording",
+            "everybody",
+            "well done",
+            "happy",
+        )
+    ):
+        q += 0.20
+    return min(1.0, q)
+
+
+def _banter_quality_in(segs: Sequence[tuple[float, float, str]], t0: float, t1: float) -> float:
+    """Return best banter quality in `[0, 1]` overlapping `[t0, t1]`."""
+    best = 0.0
+    for ss, se, txt in segs:
+        if ss >= t1:
+            break
+        if se <= t0:
+            continue
+        ov = min(se, t1) - max(ss, t0)
+        if ov > 0.05:
+            q = _banter_text_quality(txt)
+            if q > best:
+                best = q
+    return best
+
+
 def _is_mid_word(t: float, words: Sequence[tuple[float, float]], margin: float = 0.04) -> bool:
     """True when `t` falls strictly inside a spoken word (more than `margin` from both edges)."""
     for ws, we in words:
@@ -1052,6 +1245,7 @@ def compute_crop(
     focus_box: tuple[float, float, float, float] | None,
     face_zoom: float,
     face_boxes: Sequence[tuple[tuple[float, float, float, float], float]] = (),
+    allow_blank: bool = True,
 ) -> RectOut:
     """Compute a normalised `(x, y, w, h)` source crop prioritising `face_boxes` / `focus_box` without slicing faces.
 
@@ -1093,6 +1287,36 @@ def compute_crop(
                 if placed is not None:
                     px, py = placed
                     return RectOut(x=round(px, 4), y=round(py, 4), w=round(cw, 4), h=round(ch, 4))
+
+        if not allow_blank:
+            # Full-bleed aspect-matched fallback (zero black bars): slide the largest `max_w x max_h` window across
+            # face-centred candidates and pick the placement that preserves the most face prominence cleanly.
+            cand_xs = [0.0, max(0.0, 1.0 - max_w), 0.5 * (1.0 - max_w)]
+            cand_ys = [0.0, max(0.0, 1.0 - max_h), 0.5 * (1.0 - max_h)]
+            for b, _ in face_boxes:
+                pb = _pad_face(b)
+                cx_f, cy_f = 0.5 * (pb[0] + pb[2]), 0.5 * (pb[1] + pb[3])
+                cand_xs.append(max(0.0, min(1.0 - max_w, cx_f - max_w * 0.5)))
+                cand_ys.append(max(0.0, min(1.0 - max_h, cy_f - max_h * 0.5)))
+            best_pos = (cand_xs[2], cand_ys[2])
+            best_sc = -1e9
+            for px in cand_xs:
+                for py in cand_ys:
+                    sc_p = 0.0
+                    for b, w_f in face_boxes:
+                        pb = _pad_face(b)
+                        ba = max(1e-6, (pb[2] - pb[0]) * (pb[3] - pb[1]))
+                        ix = max(0.0, min(px + max_w, pb[2]) - max(px, pb[0]))
+                        iy = max(0.0, min(py + max_h, pb[3]) - max(py, pb[1]))
+                        cov = (ix * iy) / ba
+                        if cov >= 0.96:
+                            sc_p += w_f * 2.0
+                        elif cov > 0.05:
+                            sc_p += w_f * (cov - 0.5)
+                    if sc_p > best_sc:
+                        best_sc = sc_p
+                        best_pos = (px, py)
+            return RectOut(x=round(best_pos[0], 4), y=round(best_pos[1], 4), w=round(max_w, 4), h=round(max_h, 4))
 
         # No aspect-matched crop can avoid partially slicing a face -> protect ALL faces (allow blank space)
         all_padded = [_pad_face(b) for b in raw_faces]
@@ -1374,6 +1598,9 @@ class _SceneSample:
     # Per-corner (TR, TL, BR, BL) busyness & luma so PiP prefers calm, high-contrast corners
     corner_busy: tuple[float, float, float, float]
     corner_luma: tuple[float, float, float, float]
+    # Per-frame visual anomaly score in [0, 3.5] relative to this track's own robust colour/luma/blur baseline
+    # (automatically flags hand-over-lens, camera-away, extreme colour/exposure shifts, or occluded frames).
+    anomaly: float = 0.0
 
 
 def _scene_features_for_source(
@@ -1383,11 +1610,12 @@ def _scene_features_for_source(
     duration: float = 0.0,
     allow_decode: bool = True,
 ) -> list[_SceneSample]:
-    """Decode tiny 64x36 RGB frames at 0.5 fps (disk-cached) to measure visual clutter, colour, luma, and corner
-    calmness for multi-cam impact & clash avoidance."""
+    """Decode tiny 64x36 RGB frames at 2.0 fps (disk-cached) to measure visual clutter, colour, luma, corner
+    calmness, and per-frame visual anomalies (hand-over-lens / camera-away / sudden colour or blur shifts)
+    relative to the clip's own robust baseline."""
     if not allow_decode or duration <= 0.0 or not os.path.isfile(path):
         return []
-    cache = _file_cache_key("scene-v1", path, start, duration)
+    cache = _file_cache_key("scene-v2", path, start, duration)
     if cache and os.path.isfile(cache):
         try:
             with open(cache, encoding="utf-8") as f:
@@ -1403,6 +1631,7 @@ def _scene_features_for_source(
                     yb_diff=float(r[6]),
                     corner_busy=(float(r[7][0]), float(r[7][1]), float(r[7][2]), float(r[7][3])),
                     corner_luma=(float(r[8][0]), float(r[8][1]), float(r[8][2]), float(r[8][3])),
+                    anomaly=float(r[9]) if len(r) > 9 else 0.0,
                 )
                 for r in raw_list
             ]
@@ -1410,7 +1639,7 @@ def _scene_features_for_source(
             pass
 
     w, h = 64, 36
-    fps_sample = 0.5
+    fps_sample = 2.0
     args: list[str] = []
     if start > 0.0:
         args += ["-ss", f"{start:.4f}"]
@@ -1428,7 +1657,7 @@ def _scene_features_for_source(
         "pipe:1",
     ]
     try:
-        raw = media.ffmpeg(args, timeout=60.0)
+        raw = media.ffmpeg(args, timeout=120.0)
     except media.MediaError:
         return []
     frame_bytes = w * h * 3
@@ -1439,8 +1668,19 @@ def _scene_features_for_source(
     buf: NDArray[np.uint8] = cast(
         NDArray[np.uint8], _np.frombuffer(raw[: n_frames * frame_bytes], dtype=np.uint8)
     ).reshape((n_frames, h, w, 3))
-    samples: list[_SceneSample] = []
-    serial: list[list[Any]] = []
+    raw_rows: list[
+        tuple[
+            float,
+            float,
+            float,
+            float,
+            float,
+            float,
+            float,
+            tuple[float, float, float, float],
+            tuple[float, float, float, float],
+        ]
+    ] = []
     ch_h, ch_w = h // 2, w // 2
     for i in range(n_frames):
         rgb = buf[i].astype(np.float32) / 255.0
@@ -1470,6 +1710,39 @@ def _scene_features_for_source(
         t_s = round(i / fps_sample, 2)
         cb4 = (c_busy[0], c_busy[1], c_busy[2], c_busy[3])
         cl4 = (c_luma[0], c_luma[1], c_luma[2], c_luma[3])
+        raw_rows.append((t_s, luma, contrast, busy, sat, rg, yb, cb4, cl4))
+
+    # Compute robust per-track baselines (median + MAD) to flag big colour/luma/blur variances automatically
+    def _med_mad(vals: list[float], floor: float) -> tuple[float, float]:
+        arr = _np.asarray(vals, dtype=np.float64)
+        med = float(_np.median(arr))
+        mad = float(_np.median(_np.abs(arr - med))) * 1.4826
+        return med, max(floor, mad)
+
+    if len(raw_rows) >= 6:
+        ml, sl = _med_mad([r[1] for r in raw_rows], 0.04)
+        mc, sc = _med_mad([r[2] for r in raw_rows], 0.025)
+        mb, sb = _med_mad([r[3] for r in raw_rows], 0.03)
+        msat, ssat = _med_mad([r[4] for r in raw_rows], 0.04)
+        mrg, srg = _med_mad([r[5] for r in raw_rows], 0.03)
+        myb, syb = _med_mad([r[6] for r in raw_rows], 0.04)
+    else:
+        ml = mc = mb = msat = mrg = myb = 0.0
+        sl = sc = sb = ssat = srg = syb = 1.0
+
+    samples: list[_SceneSample] = []
+    serial: list[list[Any]] = []
+    for t_s, luma, contrast, busy, sat, rg, yb, cb4, cl4 in raw_rows:
+        anom = 0.0
+        if len(raw_rows) >= 6:
+            col_z = math.sqrt(
+                ((luma - ml) / sl) ** 2 + ((rg - mrg) / srg) ** 2 + ((yb - myb) / syb) ** 2 + ((sat - msat) / ssat) ** 2
+            )
+            blur_z = max(0.0, (mb - busy) / sb) + max(0.0, (mc - contrast) / sc)
+            anom = max(0.0, col_z - 3.8) * 0.40 + max(0.0, blur_z - 3.5) * 0.50
+        if contrast < 0.065 and busy < 0.09:
+            anom = max(anom, 2.5)
+        anom = round(min(3.5, anom), 3)
         samples.append(
             _SceneSample(
                 t_s,
@@ -1481,6 +1754,7 @@ def _scene_features_for_source(
                 round(yb, 3),
                 cb4,
                 cl4,
+                anom,
             )
         )
         serial.append(
@@ -1494,6 +1768,7 @@ def _scene_features_for_source(
                 round(yb, 3),
                 list(cb4),
                 list(cl4),
+                anom,
             ]
         )
 
@@ -1504,6 +1779,20 @@ def _scene_features_for_source(
         except OSError:
             pass
     return samples
+
+
+def _scene_max_anomaly_in(samples: Sequence[_SceneSample], t0: float, t1: float, pad: float = 0.2) -> float:
+    """Return the maximum per-frame visual anomaly score overlapping `[t0 - pad, t1 + pad]`."""
+    if not samples:
+        return 0.0
+    best = 0.0
+    lo_t, hi_t = t0 - pad, t1 + pad
+    for s in samples:
+        if s.t > hi_t:
+            break
+        if s.t >= lo_t and s.anomaly > best:
+            best = s.anomaly
+    return best
 
 
 def _scene_at(samples: Sequence[_SceneSample], t: float) -> _SceneSample | None:
@@ -1985,6 +2274,7 @@ def evaluate_tile_fit(
             focus_box=focus_box,
             face_zoom=0.0,
             face_boxes=[(b, w) for b, w, _ in tracked_faces],
+            allow_blank=False,
         )
         if tracked_faces:
             xs = [0.5 * (b[0] + b[2]) for b, _, _ in tracked_faces]
@@ -2026,6 +2316,7 @@ def evaluate_tile_fit(
             focus_box=focus_box,
             face_zoom=face_zoom * 0.65,
             face_boxes=[(b, w) for b, w, _ in tracked_faces],
+            allow_blank=False,
         )
         crop_ar = (crop.w * src_aspect) / max(1e-4, crop.h)
         blank_frac = max(0.0, 1.0 - min(crop_ar / max(1e-4, tile_ar), tile_ar / max(1e-4, crop_ar)))
@@ -2068,6 +2359,7 @@ def evaluate_tile_fit(
         focus_box=focus_box,
         face_zoom=face_zoom,
         face_boxes=[(b, w) for b, w, _ in tracked_faces],
+        allow_blank=False,
     )
     crop_ar = (crop.w * src_aspect) / max(1e-4, crop.h)
     ar_match = min(crop_ar / max(1e-4, tile_ar), tile_ar / max(1e-4, crop_ar))
@@ -2405,6 +2697,134 @@ def active_visionmixer_filter(doc: dict[str, Any]) -> dict[str, Any] | None:
     return found[-1]
 
 
+_PIP_MORPH_NEXT: dict[str, str] = {
+    "rounded": "circle",
+    "circle": "hex",
+    "hex": "rounded",
+    "diamond": "circle",
+}
+
+_CURVE_MORPH_PAIR: dict[tuple[str, str], tuple[str, str]] = {
+    ("diag_tl", "diag_br"): ("bezier_l", "bezier_r"),
+    ("diag_bl", "diag_tr"): ("wave_l", "wave_r"),
+    ("bezier_l", "bezier_r"): ("wave_l", "wave_r"),
+    ("wave_l", "wave_r"): ("bezier_l", "bezier_r"),
+}
+
+
+def _zoom_rect_safe(
+    base: RectOut,
+    zoom_factor: float,
+    *,
+    focus_xy: tuple[float, float] | None = None,
+    faces: Sequence[tuple[tuple[float, float, float, float], float, str]] = (),
+) -> RectOut:
+    """Zoom `base` by `zoom_factor` (>1 zooms in, <1 zooms out) around `focus_xy` while keeping all visible `faces`
+    inside the resulting crop and clamping strictly to `[0, 1] x [0, 1]`."""
+    zf = max(0.75, min(1.35, zoom_factor))
+    nw = max(0.15, min(1.0, base.w / zf))
+    nh = max(0.15, min(1.0, base.h / zf))
+    # Preserve base aspect ratio if clamped at 1.0
+    if nw >= 1.0 and base.w > 0:
+        nh = min(1.0, base.h * (1.0 / base.w))
+    elif nh >= 1.0 and base.h > 0:
+        nw = min(1.0, base.w * (1.0 / base.h))
+    cx = focus_xy[0] if focus_xy is not None else (base.x + base.w * 0.5)
+    cy = focus_xy[1] if focus_xy is not None else (base.y + base.h * 0.5)
+    nx = max(0.0, min(1.0 - nw, cx - nw * 0.5))
+    ny = max(0.0, min(1.0 - nh, cy - nh * 0.5))
+    # Ensure every face visible in `base` remains comfortably inside `(nx, ny, nw, nh)`
+    if faces:
+        vis_boxes = [
+            b
+            for b, _, _ in faces
+            if b[0] >= base.x - 0.02
+            and b[2] <= base.x + base.w + 0.02
+            and b[1] >= base.y - 0.02
+            and b[3] <= base.y + base.h + 0.02
+        ]
+        if vis_boxes:
+            fx1 = max(0.0, min(b[0] for b in vis_boxes) - 0.02)
+            fy1 = max(0.0, min(b[1] for b in vis_boxes) - 0.02)
+            fx2 = min(1.0, max(b[2] for b in vis_boxes) + 0.02)
+            fy2 = min(1.0, max(b[3] for b in vis_boxes) + 0.02)
+            if (fx2 - fx1) > nw or (fy2 - fy1) > nh:
+                return base
+            nx = min(max(nx, fx2 - nw), fx1)
+            ny = min(max(ny, fy2 - nh), fy1)
+            nx = max(0.0, min(1.0 - nw, nx))
+            ny = max(0.0, min(1.0 - nh, ny))
+    return RectOut(x=round(nx, 4), y=round(ny, 4), w=round(nw, 4), h=round(nh, 4))
+
+
+def _rects_differ(a: RectOut, b: RectOut | None, eps: float = 0.004) -> bool:
+    if b is None:
+        return False
+    return abs(a.x - b.x) > eps or abs(a.y - b.y) > eps or abs(a.w - b.w) > eps or abs(a.h - b.h) > eps
+
+
+def _eval_ease(p: float, ease: str = "inout") -> float:
+    t = max(0.0, min(1.0, p))
+    if ease == "linear":
+        return t
+    if ease == "in":
+        return t * t * t
+    if ease == "out":
+        u = 1.0 - t
+        return 1.0 - u * u * u
+    # Smooth cubic ease-in-out
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _crop_move_preserves_visibility(
+    crop_s: RectOut,
+    crop_e: RectOut,
+    faces_a: Sequence[tuple[tuple[float, float, float, float], float, str]],
+    faces_mid: Sequence[tuple[tuple[float, float, float, float], float, str]],
+    faces_b: Sequence[tuple[tuple[float, float, float, float], float, str]],
+    mask_name: str,
+    *,
+    min_vis: int,
+    max_clip: int,
+    pip_rects: Sequence[tuple[float, float, float, float]] = (),
+) -> bool:
+    """True when a pan/zoom move from `crop_s` to `crop_e` preserves face visibility (no extra clips/drops and zero
+    hero-face overlap behind any PiP inset) at start, midpoint, and end of the segment."""
+    mid_c = RectOut(
+        x=0.5 * (crop_s.x + crop_e.x),
+        y=0.5 * (crop_s.y + crop_e.y),
+        w=0.5 * (crop_s.w + crop_e.w),
+        h=0.5 * (crop_s.h + crop_e.h),
+    )
+    for ck_c, ck_f in ((crop_s, faces_a), (mid_c, faces_mid), (crop_e, faces_b)):
+        vis_k, clip_k, _ = _shape_face_visibility(ck_c, ck_f, mask_name)
+        if clip_k > max_clip or len(vis_k) < min_vis:
+            return False
+        if pip_rects:
+            cw_k = max(1e-4, ck_c.w)
+            ch_k = max(1e-4, ck_c.h)
+            for prx, pry, prw, prh in pip_rects:
+                for fb, _, _ in ck_f:
+                    fx1, fy1, fx2, fy2 = _pad_face(fb)
+                    cx1 = (fx1 - ck_c.x) / cw_k
+                    cy1 = (fy1 - ck_c.y) / ch_k
+                    cx2 = (fx2 - ck_c.x) / cw_k
+                    cy2 = (fy2 - ck_c.y) / ch_k
+                    if min(prx + prw, cx2) > max(prx, cx1) + 1e-3 and min(pry + prh, cy2) > max(pry, cy1) + 1e-3:
+                        return False
+    return True
+
+
+def _lerp_hex(c0: str, c1: str, t: float) -> str:
+    r0, g0, b0 = _hex_to_rgb01(c0)
+    r1, g1, b1 = _hex_to_rgb01(c1)
+    u = max(0.0, min(1.0, t))
+    r = round((r0 + (r1 - r0) * u) * 255.0)
+    g = round((g0 + (g1 - g0) * u) * 255.0)
+    b = round((b0 + (b1 - b0) * u) * 255.0)
+    return f"#{max(0, min(255, r)):02X}{max(0, min(255, g)):02X}{max(0, min(255, b)):02X}"
+
+
 def plan_vision_mix(
     db: Session,
     doc: dict[str, Any],
@@ -2539,6 +2959,7 @@ def plan_vision_mix(
     rating_cuts: dict[int, list[tuple[float, float]]] = {}
     face_samples: dict[int, list[_FaceSample]] = {}
     speech_words: dict[int, list[tuple[float, float]]] = {}
+    speech_segs: dict[int, list[tuple[float, float, str]]] = {}
     motion_grids: dict[int, list[tuple[float, float, tuple[float, float, float, float] | None]]] = {}
     scene_features: dict[int, list[_SceneSample]] = {}
     face_qualities: dict[int, list[_FaceQualityPoint]] = {}
@@ -2552,6 +2973,7 @@ def plan_vision_mix(
         rating_cuts[sid] = _cuts_from_shots(db, src, dur)
         face_samples[sid] = _face_samples_for_source(db, src)
         speech_words[sid] = _speech_words_for_source(db, src)
+        speech_segs[sid] = _speech_segments_for_source(db, src)
         src_aspects[sid] = _source_aspect(src)
         motion_grids[sid] = _motion_grid_for_source(
             src.path, start=float(src.clip_start or 0.0), duration=min(dur, 600.0), allow_decode=compute_motion
@@ -2646,7 +3068,10 @@ def plan_vision_mix(
     raw_mat = np.zeros((n_shots, n_int), dtype=np.float64)
     peak_mat = np.zeros((n_shots, n_int), dtype=np.float64)
     hr_mat = np.zeros((n_shots, n_int), dtype=np.float64)  # high-rated footage weight (4-star=1.0, 5-star=2.2)
+    banter_mat = np.zeros((n_shots, n_int), dtype=np.float64)  # clear spoken banter weight outside music span
+    occl_mat = np.zeros((n_shots, n_int), dtype=np.float64)  # hand-over-lens / faceless drop penalty per beat
     speech_cut_pen = np.zeros((n_shots, n_int + 1), dtype=np.float64)
+    speech_utt_cut_pen = np.zeros((n_shots, n_int + 1), dtype=np.float64)
 
     beat_faces: list[list[list[tuple[tuple[float, float, float, float], float, str]]]] = [
         [[] for _ in range(n_int)] for _ in range(n_shots)
@@ -2673,8 +3098,17 @@ def plan_vision_mix(
             if sa <= b0 + 0.05 and sb >= b1 - 0.05:
                 valid[si, bi] = True
                 sc, r_raw, tracked_faces, m_box, pids, embs = raw_score_and_focus(s, b0, b1)
+                # Outside the singing/music span, reward cameras actively speaking clear transcribed banter
+                if beat_src is not None and float(intensity_arr[bi]) <= 0.01:
+                    bq = _banter_quality_in(
+                        speech_segs.get(int(s["source_id"]), ()), to_src_time(s, b0), to_src_time(s, b1)
+                    )
+                    banter_mat[si, bi] = bq
+                    sc += 0.85 * bq
                 raw_mat[si, bi] = sc
-                peak_mat[si, bi] = max(0.0, r_raw - 3.2) * 0.30 * float(params["rating_weight"])
+                peak_mat[si, bi] = (
+                    max(0.0, r_raw - 3.2) * 0.30 * float(params["rating_weight"]) + 0.35 * banter_mat[si, bi]
+                )
                 if r_raw >= 4.5:
                     hr_mat[si, bi] = 2.2
                 elif r_raw >= 3.8:
@@ -2683,9 +3117,21 @@ def plan_vision_mix(
                     hr_mat[si, bi] = 0.25
                 beat_faces[si][bi] = tracked_faces
                 beat_motion[si][bi] = m_box
-                beat_scene[si][bi] = _scene_at(
-                    scene_features.get(int(s["source_id"]), ()), to_src_time(s, 0.5 * (b0 + b1))
-                )
+                st0_s, st1_s = to_src_time(s, b0), to_src_time(s, b1)
+                sc_list = scene_features.get(int(s["source_id"]), ())
+                sc_now = _scene_at(sc_list, 0.5 * (st0_s + st1_s))
+                beat_scene[si][bi] = sc_now
+                # Detect hand-over-lens / camera-away / extreme colour or blur anomalies from per-frame
+                # track-baseline variance, plus tight-window faceless drops on cameras that normally show faces.
+                anom = _scene_max_anomaly_in(sc_list, st0_s, st1_s, pad=0.2)
+                fs_list = face_samples.get(int(s["source_id"]), ())
+                if fs_list:
+                    strict_face = any(st0_s - 0.25 <= f.time <= st1_s + 0.25 for f in fs_list)
+                    if not strict_face:
+                        _, _, ss_clip, se_clip = shot_span(s)
+                        near_edge = (st0_s - ss_clip < 1.5) or (se_clip - st1_s < 1.5)
+                        anom = max(anom, 1.5 if near_edge else 0.8)
+                occl_mat[si, bi] = anom
                 shot_pids[si].update(pids)
                 if embs and len(shot_embs[si]) < 8:
                     shot_embs[si].extend(embs[:2])
@@ -2700,13 +3146,43 @@ def plan_vision_mix(
         for pk in present_in_beat:
             person_avail_s[pk] = person_avail_s.get(pk, 0.0) + dt
 
+    # Hard-disqualify severely occluded / hand-over-lens beats (anomaly >= 2.0) whenever another clean camera
+    # is available at that beat, so SA can never accidentally include a covered-lens frame.
+    for bi in range(n_int):
+        has_clean = any(valid[si, bi] and occl_mat[si, bi] < 1.5 for si in range(n_shots))
+        if has_clean:
+            for si in range(n_shots):
+                if valid[si, bi] and occl_mat[si, bi] >= 2.0:
+                    valid[si, bi] = False
+
+    # Outside music span, penalise non-dialogue beats when another valid camera is actively speaking banter
+    any_banter_beat = [
+        bool(
+            beat_src is not None
+            and float(intensity_arr[bi]) <= 0.01
+            and any(banter_mat[si, bi] >= 0.25 for si in range(n_shots))
+        )
+        for bi in range(n_int)
+    ]
+    banter_silent_mat = np.zeros((n_shots, n_int), dtype=np.float64)
+    for bi in range(n_int):
+        if any_banter_beat[bi]:
+            for si in range(n_shots):
+                if valid[si, bi] and banter_mat[si, bi] < 0.15:
+                    banter_silent_mat[si, bi] = 1.0
+
     for si, s in enumerate(video_shots):
         sid = int(s["source_id"])
         sa, sb, _, _ = shot_span(s)
         words = speech_words.get(sid, ())
+        clear_utts = [(ss, se) for ss, se, txt in speech_segs.get(sid, ()) if _banter_text_quality(txt) >= 0.25]
         for bi in range(n_int + 1):
-            if sa <= beats[bi] <= sb and _is_mid_word(to_src_time(s, beats[bi]), words, margin=0.04):
-                speech_cut_pen[si, bi] = 1.0
+            if sa <= beats[bi] <= sb:
+                st = to_src_time(s, beats[bi])
+                if _is_mid_word(st, words, margin=0.04):
+                    speech_cut_pen[si, bi] = 1.0
+                if any(ss + 0.12 < st < se - 0.12 for ss, se in clear_utts):
+                    speech_utt_cut_pen[si, bi] = 1.0
 
     # Same-person / same-fingerprint conflict matrix (used both to forbid simultaneous dupes AND penalise consecutive cuts)
     shares_person = np.zeros((n_shots, n_shots), dtype=bool)
@@ -2750,6 +3226,12 @@ def plan_vision_mix(
     )
     cum_hr: NDArray[np.float64] = _np.concatenate(
         [np.zeros((n_shots, 1)), _np.cumsum(hr_mat * beat_dt[None, :], axis=1)], axis=1
+    )
+    cum_occl: NDArray[np.float64] = _np.concatenate(
+        [np.zeros((n_shots, 1)), _np.cumsum(occl_mat * beat_dt[None, :], axis=1)], axis=1
+    )
+    cum_banter_silent: NDArray[np.float64] = _np.concatenate(
+        [np.zeros((n_shots, 1)), _np.cumsum(banter_silent_mat * beat_dt[None, :], axis=1)], axis=1
     )
     total_hr_avail = float(_np.sum(hr_mat * beat_dt[None, :]))
 
@@ -3151,23 +3633,29 @@ def plan_vision_mix(
             # are rescued by clean multi-cam layouts instead of wasted!).
             seg_q = 0.0
             seg_pk = 0.0
+            seg_occl = 0.0
+            seg_banter_silent = 0.0
             for si, _, _, _, area in specs:
                 seg_q += area * float(cum_score[si, b] - cum_score[si, a])
                 seg_pk += area * float(cum_peak[si, b] - cum_peak[si, a])
+                seg_occl += float(cum_occl[si, b] - cum_occl[si, a])
+                seg_banter_silent += float(cum_banter_silent[si, b] - cum_banter_silent[si, a])
                 hr_seg = float(cum_hr[si, b] - cum_hr[si, a])
                 if hr_seg > 0.0:
                     hr_captured += hr_seg * (0.75 + 0.25 * area)
-            quality_sum += seg_q
+            quality_sum += seg_q - seg_occl * 14.0 - seg_banter_silent * 5.0
             peak_sum += seg_pk
 
-            # Music intensity -> cut pacing
+            # Music intensity -> cut pacing (allow slightly longer holds during spoken banter so speakers
+            # aren't chopped mid-sentence and forced onto a silent camera)
             tgt = target_beats_for_intensity(mean_int)
             diff = nb - tgt
             pacing_pen += (diff * diff) * 0.07
+            seg_max_beats = max_beats + 2 if (beat_src is not None and mean_int <= 0.01) else max_beats
             if nb < min_beats:
                 pacing_pen += 6.0 * (min_beats - nb)
-            elif nb > max_beats:
-                pacing_pen += 2.5 * (nb - max_beats)
+            elif nb > seg_max_beats:
+                pacing_pen += 2.5 * (nb - seg_max_beats)
 
             # Auto mode: quiet sections favour full-screen; high-energy choruses reward clean, varied multi-cam!
             if mode == "auto" and max_sim > 1:
@@ -3182,6 +3670,22 @@ def plan_vision_mix(
                     if lkey == prev_layout:
                         # Encourage visual variety instead of repeating the exact same multi-cam layout back-to-back
                         layout_bonus -= 0.75
+                    # During non-singing banter, prefer a single clear speaking camera rather than overlapping chatter
+                    if (
+                        beat_src is not None
+                        and mean_int <= 0.01
+                        and any(banter_mat[si, min(n_int - 1, (a + b) // 2)] > 0.1 for si in shots_t)
+                    ):
+                        layout_bonus -= 1.8
+
+            # During non-singing banter, avoid cutting into any camera on a silent/non-dialogue beat when another
+            # camera is actively speaking (prevents dead-air lead-ins before someone starts talking).
+            if beat_src is not None and mean_int <= 0.01 and any_banter_beat[a]:
+                for si in shots_t:
+                    if banter_mat[si, a] < 0.15:
+                        quality_sum -= 6.0
+                        if a + 1 < b and any_banter_beat[a + 1] and banter_mat[si, a + 1] < 0.15:
+                            quality_sum -= 4.0
 
             # Cut boundary alignment, same-person avoidance, and speech guard
             if idx > 0:
@@ -3193,8 +3697,8 @@ def plan_vision_mix(
                 diff_same_person = any(
                     p_si != c_si and shares_person[p_si, c_si] for p_si in prev_set for c_si in cur_set
                 )
-                same_single = len(prev_shots) == 1 and len(shots_t) == 1 and prev_shots == shots_t
-                if diff_same_person or same_single:
+                same_exact = prev_set == cur_set
+                if diff_same_person or same_exact:
                     same_person_pen += 12.0
                 if idx >= 2 and state[idx - 2][3] == shots_t:
                     pingpong_pen += 0.35
@@ -3202,7 +3706,14 @@ def plan_vision_mix(
                     sp_hits = sum(float(speech_cut_pen[si, a]) for si in prev_shots) + sum(
                         float(speech_cut_pen[si, a]) for si in shots_t
                     )
-                    speech_pen += 0.18 * speech_guard * sp_hits
+                    utt_hits = sum(float(speech_utt_cut_pen[si, a]) for si in prev_shots) + sum(
+                        float(speech_utt_cut_pen[si, a]) for si in shots_t
+                    )
+                    is_banter_cut = beat_src is not None and (
+                        mean_int <= 0.01 or (a > 0 and float(intensity_arr[a - 1]) <= 0.01)
+                    )
+                    utt_w = 4.5 if is_banter_cut else 0.55
+                    speech_pen += (0.18 * sp_hits + utt_w * utt_hits) * speech_guard
 
             for pk in vis_p:
                 pi = p_idx.get(pk)
@@ -3466,6 +3977,8 @@ def plan_vision_mix(
         return mat_shown.get(pk, 0.0) / max(1.0, person_avail_s.get(pk, 1.0))
 
     segments: list[VisionSegmentOut] = []
+    last_pip_in = ""
+    last_pip_out = ""
     for a, b, lkey, shots_t in best_state:
         t_start, t_end = beats[a], beats[b]
         seg_dur = t_end - t_start
@@ -3487,6 +4000,7 @@ def plan_vision_mix(
 
         avg_mat_rate = sum(_mat_rate(pk) for pk in person_avail_s) / len(person_avail_s) if person_avail_s else 0.0
         mid_b = min(n_int - 1, (a + b) // 2)
+        end_b = max(a, min(n_int - 1, b - 1))
         seg_scenes = [beat_scene[si][mid_b] for si, _, _, _, _ in tile_specs]
         used_seg_colors: set[str] = set()
         # Shared complementary divider colour for full-canvas splits/diagonals/curves; each PiP shape gets its own distinct colour
@@ -3499,14 +4013,153 @@ def plan_vision_mix(
             used_seg_colors.add(shared_divider_col)
             prev_accent = shared_divider_col
 
+        dyn = float(params["dynamic_motion"])
+        seg_idx = len(segments)
+        int_start = env_int[a] if a < len(env_int) else 0.5
+        int_end = env_int[end_b] if end_b < len(env_int) else int_start
+        rising_energy = (int_end >= int_start - 0.02) if abs(int_end - int_start) > 0.03 else (seg_idx % 2 == 0)
+
+        # Objective-driven morphs ONLY: never morph shapes, curves, or split seams for novelty — only when doing so
+        # strictly improves face visibility / fit penalty as people move over the segment.
+        curve_morph_end: tuple[str, str] | None = None
+        if (
+            dyn >= 0.25
+            and seg_dur >= 1.6
+            and len(tile_specs) == 2
+            and (tile_specs[0][2], tile_specs[1][2]) in _CURVE_MORPH_PAIR
+        ):
+            m0_cur, m1_cur = tile_specs[0][2], tile_specs[1][2]
+            m0_alt, m1_alt = _CURVE_MORPH_PAIR[(m0_cur, m1_cur)]
+            si0, r0_c, _, _, _ = tile_specs[0]
+            si1, r1_c, _, _, _ = tile_specs[1]
+            f0_b = beat_faces[si0][end_b] or beat_faces[si0][mid_b]
+            f1_b = beat_faces[si1][end_b] or beat_faces[si1][mid_b]
+            ar0_c = src_aspects.get(int(video_shots[si0]["source_id"]), 16.0 / 9.0)
+            ar1_c = src_aspects.get(int(video_shots[si1]["source_id"]), 16.0 / 9.0)
+            _, p0_cur, v0_cur = evaluate_tile_fit(
+                src_aspect=ar0_c,
+                tile_rect=r0_c,
+                out_aspect=out_aspect,
+                mask=m0_cur,
+                focus_box=beat_motion[si0][end_b],
+                face_zoom=face_zoom * 0.65,
+                tracked_faces=f0_b,
+            )
+            _, p1_cur, v1_cur = evaluate_tile_fit(
+                src_aspect=ar1_c,
+                tile_rect=r1_c,
+                out_aspect=out_aspect,
+                mask=m1_cur,
+                focus_box=beat_motion[si1][end_b],
+                face_zoom=face_zoom * 0.65,
+                tracked_faces=f1_b,
+            )
+            _, p0_alt, v0_alt = evaluate_tile_fit(
+                src_aspect=ar0_c,
+                tile_rect=r0_c,
+                out_aspect=out_aspect,
+                mask=m0_alt,
+                focus_box=beat_motion[si0][end_b],
+                face_zoom=face_zoom * 0.65,
+                tracked_faces=f0_b,
+            )
+            _, p1_alt, v1_alt = evaluate_tile_fit(
+                src_aspect=ar1_c,
+                tile_rect=r1_c,
+                out_aspect=out_aspect,
+                mask=m1_alt,
+                focus_box=beat_motion[si1][end_b],
+                face_zoom=face_zoom * 0.65,
+                tracked_faces=f1_b,
+            )
+            if (
+                (p0_alt + p1_alt) + 0.5 < (p0_cur + p1_cur)
+                and len(v0_alt) >= len(v0_cur)
+                and len(v1_alt) >= len(v1_cur)
+            ):
+                curve_morph_end = (m0_alt, m1_alt)
+
+        split_rect_ends: list[RectOut | None] = [None] * len(tile_specs)
+        if dyn >= 0.25 and seg_dur >= 1.8 and len(tile_specs) == 2 and all(ts[2] == "rect" for ts in tile_specs):
+            si0, r0, _, _, _ = tile_specs[0]
+            si1, r1, _, _, _ = tile_specs[1]
+            is_vsplit = abs(r0[2] + r1[2] - 1.0) < 0.02 and abs(r0[3] - 1.0) < 0.02 and abs(r1[3] - 1.0) < 0.02
+            is_hsplit = abs(r0[3] + r1[3] - 1.0) < 0.02 and abs(r0[2] - 1.0) < 0.02 and abs(r1[2] - 1.0) < 0.02
+            if is_vsplit or is_hsplit:
+                f0_b = beat_faces[si0][end_b] or beat_faces[si0][mid_b]
+                f1_b = beat_faces[si1][end_b] or beat_faces[si1][mid_b]
+                ar0 = src_aspects.get(int(video_shots[si0]["source_id"]), 16.0 / 9.0)
+                ar1 = src_aspects.get(int(video_shots[si1]["source_id"]), 16.0 / 9.0)
+                _, bp0, bv0 = evaluate_tile_fit(
+                    src_aspect=ar0,
+                    tile_rect=r0,
+                    out_aspect=out_aspect,
+                    mask="rect",
+                    focus_box=beat_motion[si0][end_b],
+                    face_zoom=face_zoom,
+                    tracked_faces=f0_b,
+                )
+                _, bp1, bv1 = evaluate_tile_fit(
+                    src_aspect=ar1,
+                    tile_rect=r1,
+                    out_aspect=out_aspect,
+                    mask="rect",
+                    focus_box=beat_motion[si1][end_b],
+                    face_zoom=face_zoom,
+                    tracked_faces=f1_b,
+                )
+                best_pen = bp0 + bp1
+                for delta in (-0.07 * dyn, 0.07 * dyn):
+                    if is_vsplit:
+                        nx_s = max(0.38, min(0.62, r0[2] + delta))
+                        cr0, cr1 = (0.0, 0.0, nx_s, 1.0), (nx_s, 0.0, 1.0 - nx_s, 1.0)
+                    else:
+                        ny_s = max(0.38, min(0.62, r0[3] + delta))
+                        cr0, cr1 = (0.0, 0.0, 1.0, ny_s), (0.0, ny_s, 1.0, 1.0 - ny_s)
+                    _, cp0, cv0 = evaluate_tile_fit(
+                        src_aspect=ar0,
+                        tile_rect=cr0,
+                        out_aspect=out_aspect,
+                        mask="rect",
+                        focus_box=beat_motion[si0][end_b],
+                        face_zoom=face_zoom,
+                        tracked_faces=f0_b,
+                    )
+                    _, cp1, cv1 = evaluate_tile_fit(
+                        src_aspect=ar1,
+                        tile_rect=cr1,
+                        out_aspect=out_aspect,
+                        mask="rect",
+                        focus_box=beat_motion[si1][end_b],
+                        face_zoom=face_zoom,
+                        tracked_faces=f1_b,
+                    )
+                    if (cp0 + cp1) + 0.5 < best_pen and len(cv0) >= len(bv0) and len(cv1) >= len(bv1):
+                        best_pen = cp0 + cp1
+                        split_rect_ends = [
+                            RectOut(x=round(cr0[0], 4), y=round(cr0[1], 4), w=round(cr0[2], 4), h=round(cr0[3], 4)),
+                            RectOut(x=round(cr1[0], 4), y=round(cr1[1], 4), w=round(cr1[2], 4), h=round(cr1[3], 4)),
+                        ]
+
+        hero_crop_ref: RectOut | None = None
+        hero_faces_end_ref: Sequence[tuple[tuple[float, float, float, float], float, str]] = ()
+        hero_scene_end_ref: _SceneSample | None = None
+
         tiles: list[VisionTileOut] = []
-        for si, (rx, ry, rw, rh), mask_name, crop, area_share in tile_specs:
+        for t_idx, (si, (rx, ry, rw, rh), mask_name, crop, area_share) in enumerate(tile_specs):
             s = video_shots[si]
             sid = int(s["source_id"])
             s_aspect = src_aspects.get(sid, 16.0 / 9.0)
             faces = beat_faces[si][mid_b]
-            # If a narrow rectangular tile had to drop a peripheral face, prioritise under-shown people across segments
-            if params["normalize_scores"] and mask_name == "rect" and len(faces) > 1:
+            # If a narrow rectangular split/weighted tile had to drop a peripheral face, prioritise under-shown people
+            # across segments (never re-crop a PiP hero after `choose_pip_rect` already placed insets around `hero_crop`!)
+            if (
+                params["normalize_scores"]
+                and mask_name == "rect"
+                and pub_layout not in ("single", "pip")
+                and len(faces) > 1
+                and len(_visible_people_in_crop(crop, faces)) < len({pk for _, _, pk in faces})
+            ):
                 ordered_faces = sorted(
                     faces,
                     key=lambda item: item[1] * (1.0 + max(0.0, avg_mat_rate - _mat_rate(item[2])) * 2.5),
@@ -3518,8 +4171,9 @@ def plan_vision_mix(
                     tile_aspect=tile_ar,
                     area_share=area_share,
                     focus_box=beat_motion[si][mid_b],
-                    face_zoom=face_zoom * (0.35 if lkey == "single" else 1.0),
+                    face_zoom=face_zoom,
                     face_boxes=[(box, wt) for box, wt, _ in ordered_faces],
+                    allow_blank=False,
                 )
             sa, _, ss, se = shot_span(s)
             spd = shot_speed(s)
@@ -3539,6 +4193,186 @@ def plan_vision_mix(
                 prev_accent = b_col
             else:
                 b_col = shared_divider_col
+
+            base_rect = RectOut(x=round(rx, 4), y=round(ry, 4), w=round(rw, 4), h=round(rh, 4))
+            crop_start = crop
+            crop_end: RectOut | None = None
+            rect_end: RectOut | None = split_rect_ends[t_idx]
+            mask_end = curve_morph_end[t_idx] if curve_morph_end is not None else ""
+            b_col_end = ""
+            bw_start = 1.0
+            bw_end = 1.0
+
+            faces_a = beat_faces[si][a] or faces
+            faces_b = beat_faces[si][end_b] or faces
+            if t_idx == 0:
+                hero_crop_ref = crop
+                hero_faces_end_ref = faces_b
+                hero_scene_end_ref = beat_scene[si][end_b]
+
+            if dyn > 0.01 and seg_dur >= 1.4:
+                tile_ar = (rw * out_aspect) / max(1e-4, rh)
+                vis_base, clip_base, _ = _shape_face_visibility(crop, faces, mask_name)
+
+                # 1a. Objective-driven face-tracking pan when faces shift meaningfully across the segment
+                start_xy: tuple[float, float] | None = None
+                end_xy: tuple[float, float] | None = None
+                if faces_a:
+                    wt_a = sum(wt for _, wt, _ in faces_a) or 1.0
+                    start_xy = (
+                        sum(0.5 * (bx[0] + bx[2]) * wt for bx, wt, _ in faces_a) / wt_a,
+                        sum(0.5 * (bx[1] + bx[3]) * wt for bx, wt, _ in faces_a) / wt_a,
+                    )
+                if faces_b:
+                    wt_b = sum(wt for _, wt, _ in faces_b) or 1.0
+                    end_xy = (
+                        sum(0.5 * (bx[0] + bx[2]) * wt for bx, wt, _ in faces_b) / wt_b,
+                        sum(0.5 * (bx[1] + bx[3]) * wt for bx, wt, _ in faces_b) / wt_b,
+                    )
+                face_moved = (
+                    start_xy is not None
+                    and end_xy is not None
+                    and math.hypot(end_xy[0] - start_xy[0], end_xy[1] - start_xy[1]) >= 0.035
+                )
+                pip_rects_hero = [ts[1] for ts in tile_specs[1:]] if (pub_layout == "pip" and t_idx == 0) else []
+                if face_moved and mask_name == "rect":
+                    c_a = compute_crop(
+                        src_aspect=s_aspect,
+                        tile_aspect=tile_ar,
+                        area_share=area_share,
+                        focus_box=beat_motion[si][a],
+                        face_zoom=face_zoom * (0.35 if lkey == "single" else 1.0),
+                        face_boxes=[(bx, wt) for bx, wt, _ in faces_a],
+                        allow_blank=False,
+                    )
+                    c_b = compute_crop(
+                        src_aspect=s_aspect,
+                        tile_aspect=tile_ar,
+                        area_share=area_share,
+                        focus_box=beat_motion[si][end_b],
+                        face_zoom=face_zoom * (0.35 if lkey == "single" else 1.0),
+                        face_boxes=[(bx, wt) for bx, wt, _ in faces_b],
+                        allow_blank=False,
+                    )
+                    if _rects_differ(c_a, c_b, eps=0.01) and _crop_move_preserves_visibility(
+                        c_a,
+                        c_b,
+                        faces_a,
+                        faces,
+                        faces_b,
+                        mask_name,
+                        min_vis=len(vis_base),
+                        max_clip=clip_base,
+                        pip_rects=pip_rects_hero,
+                    ):
+                        crop_start = c_a
+                        crop_end = c_b
+
+                # 1b. Gentle Ken Burns zoom on solo/hero tiles ONLY when it preserves face-visibility fitness
+                # at start, midpoint, and end (no clipped/dropped faces, no hero-face overlap behind any PiP inset!)
+                if crop_end is None and area_share >= 0.45 and seg_dur >= 2.0 and mask_name == "rect":
+                    zoom_step = 0.045 + 0.03 * dyn  # subtle 4.5%..7.5% zoom
+                    if rising_energy:
+                        cand_s = crop
+                        cand_e = _zoom_rect_safe(crop, 1.0 + zoom_step, focus_xy=end_xy, faces=faces_b)
+                    else:
+                        cand_s = _zoom_rect_safe(crop, 1.0 + zoom_step, focus_xy=start_xy, faces=faces_a)
+                        cand_e = crop
+                    if _rects_differ(cand_s, cand_e, eps=0.01) and _crop_move_preserves_visibility(
+                        cand_s,
+                        cand_e,
+                        faces_a,
+                        faces,
+                        faces_b,
+                        mask_name,
+                        min_vis=len(vis_base),
+                        max_clip=0,
+                        pip_rects=pip_rects_hero,
+                    ):
+                        crop_start = cand_s
+                        crop_end = cand_e
+
+                # 2. Objective-driven PiP adaptation ONLY when hero face moves under PiP or inset shape clips faces
+                if pub_layout == "pip" and t_idx > 0 and mask_name in _PIP_MORPH_NEXT and dyn >= 0.25:
+                    if hero_crop_ref is not None and hero_faces_end_ref:
+                        cw_h = max(1e-4, hero_crop_ref.w)
+                        ch_h = max(1e-4, hero_crop_ref.h)
+                        cur_occ = 0.0
+                        for hb, _, _ in hero_faces_end_ref:
+                            hx1 = (hb[0] - hero_crop_ref.x) / cw_h
+                            hy1 = (hb[1] - hero_crop_ref.y) / ch_h
+                            hx2 = (hb[2] - hero_crop_ref.x) / cw_h
+                            hy2 = (hb[3] - hero_crop_ref.y) / ch_h
+                            ox = max(0.0, min(rx + rw, hx2) - max(rx, hx1))
+                            oy = max(0.0, min(ry + rh, hy2) - max(ry, hy1))
+                            cur_occ += ox * oy
+                        if cur_occ > 0.015:
+                            alt_rect, alt_pen = choose_pip_rect(
+                                hero_crop_ref,
+                                hero_faces_end_ref,
+                                out_aspect,
+                                shape=mask_name,
+                                hero_scene=hero_scene_end_ref,
+                            )
+                            if alt_pen < 0.25:
+                                cand_r = RectOut(
+                                    x=round(alt_rect[0], 4),
+                                    y=round(alt_rect[1], 4),
+                                    w=round(alt_rect[2], 4),
+                                    h=round(alt_rect[3], 4),
+                                )
+                                if _rects_differ(base_rect, cand_r, eps=0.02):
+                                    rect_end = cand_r
+                    # Morph PiP shape ONLY if current shape clips/drops end-of-segment faces and another fits strictly better
+                    _, cur_pen, cur_vis = evaluate_tile_fit(
+                        src_aspect=s_aspect,
+                        tile_rect=(rx, ry, rw, rh),
+                        out_aspect=out_aspect,
+                        mask=mask_name,
+                        focus_box=beat_motion[si][end_b],
+                        face_zoom=face_zoom,
+                        tracked_faces=faces_b,
+                    )
+                    if cur_pen > 0.5:
+                        best_m_pen = cur_pen
+                        for alt_m in ("rounded", "circle", "hex"):
+                            if alt_m == mask_name:
+                                continue
+                            _, alt_pen, alt_vis = evaluate_tile_fit(
+                                src_aspect=s_aspect,
+                                tile_rect=(rx, ry, rw, rh),
+                                out_aspect=out_aspect,
+                                mask=alt_m,
+                                focus_box=beat_motion[si][end_b],
+                                face_zoom=face_zoom,
+                                tracked_faces=faces_b,
+                            )
+                            if alt_pen + 0.5 < best_m_pen and len(alt_vis) >= len(cur_vis):
+                                best_m_pen = alt_pen
+                                mask_end = alt_m
+
+            pip_in_style = ""
+            pip_out_style = ""
+            if (
+                pub_layout == "pip"
+                and len(tiles) > 0
+                and float(params["dynamic_motion"]) > 0.0
+                and seg_dur >= 1.2
+                and mask_name in ("circle", "rounded", "diamond", "hex")
+            ):
+                p_theme = str(params.get("pip_theme") or "classic")
+                pool = (
+                    PIP_TRANSITIONS_FESTIVE
+                    if p_theme == "festive"
+                    else (PIP_TRANSITIONS if p_theme == "all" else PIP_TRANSITIONS_CLASSIC)
+                )
+                in_choices = [t for t in pool if t != last_pip_in]
+                pip_in_style = in_choices[rng.randrange(len(in_choices))]
+                out_choices = [t for t in pool if t != last_pip_out and t != pip_in_style]
+                pip_out_style = out_choices[rng.randrange(len(out_choices))]
+                last_pip_in = pip_in_style
+                last_pip_out = pip_out_style
+
             tiles.append(
                 VisionTileOut(
                     shot_id=str(s["id"]),
@@ -3546,8 +4380,8 @@ def plan_vision_mix(
                     lane=timeline_doc.shot_lane(s),
                     src_start=round(clip_s0, 4),
                     src_end=round(clip_s1, 4),
-                    rect=RectOut(x=round(rx, 4), y=round(ry, 4), w=round(rw, 4), h=round(rh, 4)),
-                    crop=crop,
+                    rect=base_rect,
+                    crop=crop_start,
                     src_aspect=round(s_aspect, 4),
                     speed=round(spd, 6),
                     area_share=area_share,
@@ -3555,6 +4389,15 @@ def plan_vision_mix(
                     score=round(mean_sc, 3),
                     mask=mask_name,
                     border_color=b_col,
+                    crop_end=crop_end,
+                    rect_end=rect_end,
+                    mask_end=mask_end,
+                    border_color_end=b_col_end,
+                    border_width_scale=bw_start,
+                    border_width_scale_end=bw_end,
+                    motion_ease="inout",
+                    pip_in=pip_in_style,
+                    pip_out=pip_out_style,
                 )
             )
             if faces:
@@ -3572,12 +4415,88 @@ def plan_vision_mix(
             )
         )
 
+    # Enforce smooth crop continuity whenever the same camera stays in the same rect across consecutive segments
+    # (e.g. single -> pip, pip -> pip holding hero, or single -> single when only one camera remains), replacing
+    # abrupt 1-frame framing jerks with a smooth pan/zoom from the previous segment's end crop.
+    for seg_i in range(1, len(segments)):
+        prev_tiles = segments[seg_i - 1].tiles
+        for ct in segments[seg_i].tiles:
+            for pt in prev_tiles:
+                if pt.source_id != ct.source_id:
+                    continue
+                # If the exact same PiP camera stays as a PiP inset across consecutive segments, never re-transition it
+                if pt.pip_out and ct.pip_in:
+                    pt.pip_out = ""
+                    ct.pip_in = ""
+                pr = pt.rect_end or pt.rect
+                if (
+                    abs(pr.x - ct.rect.x) <= 1e-3
+                    and abs(pr.y - ct.rect.y) <= 1e-3
+                    and abs(pr.w - ct.rect.w) <= 1e-3
+                    and abs(pr.h - ct.rect.h) <= 1e-3
+                ):
+                    prev_end = pt.crop_end or pt.crop
+                    target_end = ct.crop_end or ct.crop
+                    ct.crop = prev_end
+                    if _rects_differ(prev_end, target_end, eps=0.003):
+                        ct.crop_end = target_end
+                    else:
+                        ct.crop_end = None
+                    # If the same PiP stays in the same corner across consecutive segments, hold it cleanly
+                    if pt.pip_out and ct.pip_in:
+                        pt.pip_out = ""
+                        ct.pip_in = ""
+                    break
+
+    # Assign crisp musical xfade transitions between non-continuing full-frame/split/diagonal cuts during music
+    # (~45% of eligible cuts so the edit stays punchy and varied while held-camera & spoken banter cuts stay crisp).
+    if float(params["dynamic_motion"]) > 0.0:
+        p_theme = str(params.get("pip_theme") or "classic")
+        cut_pool = (
+            CUT_TRANSITIONS_FESTIVE
+            if p_theme == "festive"
+            else (
+                tuple(dict.fromkeys(CUT_TRANSITIONS_CLASSIC + CUT_TRANSITIONS_FESTIVE))
+                if p_theme == "all"
+                else CUT_TRANSITIONS_CLASSIC
+            )
+        )
+        last_cut_tx = ""
+        for seg_i in range(1, len(segments)):
+            prev_seg = segments[seg_i - 1]
+            cur_seg = segments[seg_i]
+            if abs(cur_seg.start - prev_seg.end) > 0.05:
+                continue
+            if (prev_seg.end - prev_seg.start) < 1.3 or (cur_seg.end - cur_seg.start) < 1.3:
+                continue
+            # Keep intro/outro spoken banter cuts crisp; animate cuts during music
+            bi_cut = min(n_int - 1, max(0, int(_np.searchsorted(beats, cur_seg.start)) - 1))
+            if beat_src is not None and float(intensity_arr[bi_cut]) <= 0.01:
+                continue
+            # Split / diagonal / weighted layouts animate each panel independently from its edge/corner,
+            # so reserve full-frame xfade transitions for single & PiP camera changes.
+            if cur_seg.layout in ("split", "diagonal", "weighted") and len(cur_seg.tiles) >= 2:
+                continue
+            # Never xfade when a camera continues seamlessly across the boundary (e.g. single -> pip hero hold)
+            prev_sids = {t.source_id for t in prev_seg.tiles}
+            cur_sids = {t.source_id for t in cur_seg.tiles}
+            if prev_sids & cur_sids:
+                continue
+            # Animate ~70% of eligible musical camera/layout changes (never two identical styles in a row)
+            if rng.random() < 0.72:
+                choices = [t for t in cut_pool if t != last_cut_tx]
+                tx_name = choices[rng.randrange(len(choices))]
+                cur_seg.transition_in = tx_name
+                cur_seg.transition_dur = 0.34
+                last_cut_tx = tx_name
+
     return VisionMixPlanOut(
         filter_id=str(vm_filter["id"]),
         bpm=bpm,
         beats=beats,
         output_aspect=round(out_aspect, 4),
         segments=segments,
+        festive_flair=str(params.get("festive_flair") or "none"),
     )
 
 
@@ -3721,6 +4640,8 @@ def audio_boost_expr(
     speed: float = 1.0,
     offscreen_duck_db: float = 0.0,
     ramp_s: float = 0.0,
+    music_span: tuple[float, float] | None = None,
+    banter_offscreen_duck_db: float = -45.0,
 ) -> str:
     """Build a piecewise ffmpeg `volume='...':eval=frame` dB expression for `shot_id` across `segments`.
 
@@ -3729,14 +4650,54 @@ def audio_boost_expr(
 
     When `offscreen_duck_db < 0`, the track's off-screen base is ducked by `offscreen_duck_db` and each on-screen
     segment lifts it smoothly in proportion to its screen area (`area_share ** 0.45`) so larger tiles have higher
-    prominence while multi-way splits sum to a consistent perceived level. When `ramp_s > 0`, edges ramp linearly
-    over `ramp_s` seconds to avoid gain-step clicks.
+    prominence while multi-way splits sum to a consistent perceived level. When `music_span = (m_start, m_end)` is
+    also provided, off-screen audio outside the singing/music span is hard-ducked to `banter_offscreen_duck_db`
+    (effectively muted) so non-singing banter/speaking is only heard from the on-screen camera(s).
     """
     offset = origin_s + track_timeline_at_s
     rate = speed if speed > 0.0 else 1.0
     duck = min(0.0, float(offscreen_duck_db))
-    eff_base = base_gain_db + duck
+    use_banter_gate = music_span is not None and duck < 0.0 and banter_offscreen_duck_db < duck
+    floor_duck = float(banter_offscreen_duck_db) if use_banter_gate else duck
+    eff_base = base_gain_db + floor_duck
     terms: list[str] = []
+
+    def _add_term(
+        t0_tl: float,
+        t1_tl: float,
+        lift_db: float,
+        edge_ramp: float,
+        *,
+        ramp_in: bool = True,
+        ramp_out: bool = True,
+    ) -> None:
+        if lift_db <= 0.0:
+            return
+        b = (t1_tl - offset) * rate
+        if b <= 0.0:
+            return
+        a = max(0.0, (t0_tl - offset) * rate)
+        if b <= a:
+            return
+        if edge_ramp > 0.0 and (ramp_in or ramp_out) and (b - a) > 1e-3:
+            r_eff = min(edge_ramp, (b - a) * 0.45)
+            if ramp_in and ramp_out:
+                env = f"min(1,min((t-{a:.3f})/{r_eff:.3f},({b:.3f}-t)/{r_eff:.3f}))"
+            elif ramp_in:
+                env = f"min(1,(t-{a:.3f})/{r_eff:.3f})"
+            else:
+                env = f"min(1,({b:.3f}-t)/{r_eff:.3f})"
+            terms.append(f"between(t,{a:.3f},{b:.3f})*{env}*{lift_db:.2f}")
+        else:
+            terms.append(f"between(t,{a:.3f},{b:.3f})*{lift_db:.2f}")
+
+    if use_banter_gate and music_span is not None:
+        # Lift off-screen ensemble bed from `banter_offscreen_duck_db` up to `offscreen_duck_db` during the music span
+        _add_term(music_span[0], music_span[1], duck - floor_duck, max(0.15, float(ramp_s)))
+
+    # Collect per-segment lift pieces first so touching on-screen segments of the same camera don't dip to the floor
+    # at segment boundaries, while isolated entries/exits from muted banter get a smooth 100ms click-free fade.
+    pieces: list[tuple[float, float, float, float]] = []
     for seg in segments:
         for tile in seg.tiles:
             if tile.shot_id != shot_id:
@@ -3745,29 +4706,1560 @@ def audio_boost_expr(
                 area = max(0.0, min(1.0, float(tile.area_share)))
                 if area <= 0.0:
                     continue
-                # Full-screen peak = `tile.boost_db / area` (the configured audio_boost_db); interpolate perceptually
-                # from `duck` (off-screen) up to `peak_boost` (full screen) using `area ** 0.45`.
                 peak_boost = float(tile.boost_db) / area if tile.boost_db > 0.0 else 0.0
-                lift = (peak_boost - duck) * (area**0.45)
-            else:
-                lift = float(tile.boost_db)
-            if lift <= 0.0:
-                continue
-            b = (seg.end - offset) * rate
-            if b <= 0.0:
-                continue
-            a = max(0.0, (seg.start - offset) * rate)
-            if b > a:
-                if ramp_s > 0.0 and (b - a) > 1e-3:
-                    r_eff = min(float(ramp_s), (b - a) * 0.45)
-                    env = f"min(1,min((t-{a:.3f})/{r_eff:.3f},({b:.3f}-t)/{r_eff:.3f}))"
-                    terms.append(f"between(t,{a:.3f},{b:.3f})*{env}*{lift:.2f}")
+                on_target_rel = duck + (peak_boost - duck) * (area**0.45)
+                if use_banter_gate and music_span is not None:
+                    # Split segment at music_span boundaries so lift is exact above the local floor (banter vs singing)
+                    ms0, ms1 = music_span
+                    cuts = sorted({seg.start, seg.end} | {x for x in (ms0, ms1) if seg.start < x < seg.end})
+                    for p0, p1 in itertools.pairwise(cuts):
+                        mid_t = 0.5 * (p0 + p1)
+                        in_music = ms0 <= mid_t <= ms1
+                        local_floor = duck if in_music else floor_duck
+                        lift = on_target_rel - local_floor
+                        r_s = float(ramp_s) if in_music else max(0.10, float(ramp_s))
+                        pieces.append((p0, p1, lift, r_s))
                 else:
-                    terms.append(f"between(t,{a:.3f},{b:.3f})*{lift:.2f}")
+                    pieces.append((seg.start, seg.end, on_target_rel - duck, float(ramp_s)))
+            else:
+                pieces.append((seg.start, seg.end, float(tile.boost_db), float(ramp_s)))
+
+    pieces.sort(key=lambda x: x[0])
+    # Merge adjacent pieces with nearly identical lift so continuous holds stay rock-steady
+    merged: list[list[float]] = []
+    for p0, p1, lift, r_s in pieces:
+        if merged and abs(merged[-1][1] - p0) <= 0.02 and abs(merged[-1][2] - lift) <= 0.5:
+            merged[-1][1] = max(merged[-1][1], p1)
+            merged[-1][3] = max(merged[-1][3], r_s)
+        else:
+            merged.append([p0, p1, lift, r_s])
+
+    for i, (p0, p1, lift, r_s) in enumerate(merged):
+        touch_prev = i > 0 and abs(merged[i - 1][1] - p0) <= 0.02
+        touch_next = i + 1 < len(merged) and abs(p1 - merged[i + 1][0]) <= 0.02
+        _add_term(p0, p1, lift, r_s, ramp_in=not touch_prev, ramp_out=not touch_next)
     if not terms:
         return f"{eff_base:.2f}dB"
     boost_sum = "+".join(terms)
     return f"10^(({eff_base:.2f}+{boost_sum})/20)"
+
+
+def _source_dims(source: Source) -> tuple[int, int]:
+    probe = media.Probe.from_json(source.path, source.probe)
+    if probe.video is not None and probe.video.width and probe.video.height:
+        return int(probe.video.width), int(probe.video.height)
+    return 1920, 1080
+
+
+def _camera_pan_zoom_filters(
+    crop0: RectOut,
+    crop1: RectOut,
+    *,
+    src_w: int,
+    src_h: int,
+    out_w: int,
+    out_h: int,
+    dur_s: float,
+    fps: float,
+    ease: str = "inout",
+) -> list[str]:
+    """Build subpixel-smooth prescaled pan & zoom FFmpeg filters from `crop0` to `crop1` via
+    `strata_python.effects.camera.video_filters`."""
+    src_ar = src_w / max(1.0, float(src_h))
+    out_ar = out_w / max(1.0, float(out_h))
+    # Largest output-aspect window fitting inside the source frame
+    base_w = min(1.0, out_ar / max(1e-4, src_ar))
+    z0 = max(1.0, min(cam_fx.MAX_ZOOM, base_w / max(0.05, crop0.w)))
+    z1 = max(1.0, min(cam_fx.MAX_ZOOM, base_w / max(0.05, crop1.w)))
+    cx0 = max(0.0, min(1.0, crop0.x + crop0.w * 0.5))
+    cy0 = max(0.0, min(1.0, crop0.y + crop0.h * 0.5))
+    cx1 = max(0.0, min(1.0, crop1.x + crop1.w * 0.5))
+    cy1 = max(0.0, min(1.0, crop1.y + crop1.h * 0.5))
+    ease_ok = ease if ease in cam_fx.EASES else "inout"
+    params = cam_fx.CameraParams(
+        waypoints=(
+            cam_fx.Waypoint(0.0, cx0, cy0, z0, ease=ease_ok),
+            cam_fx.Waypoint(1.0, cx1, cy1, z1, ease=ease_ok),
+        )
+    )
+    rate = mediatime.Rate(Fraction(round(fps * 1000), 1000))
+    sched = cam_fx.schedule(params, 0, Fraction(str(round(max(0.05, dur_s), 4))), rate)
+    return cam_fx.video_filters(sched, src_w, src_h, out_w, out_h)
+
+
+def _eval_shape_sdf_box(
+    mask: str,
+    xs: Any,
+    ys: Any,
+    bx: float,
+    by: float,
+    bw: float,
+    bh: float,
+    pad: float,
+) -> NDArray[np.float32]:
+    """Signed distance field (negative inside, positive outside, in pixels) for a PiP shape placed inside `(bx, by, bw, bh)`."""
+    cx, cy = bx + bw * 0.5, by + bh * 0.5
+    rad = max(2.0, min(bw, bh) * 0.5 - pad)
+    if mask == "circle":
+        return (_np.sqrt((xs - cx) ** 2 + (ys - cy) ** 2) - rad).astype(np.float32)
+    if mask == "diamond":
+        return ((_np.abs(xs - cx) + _np.abs(ys - cy) - rad) * 0.70710678).astype(np.float32)
+    if mask == "hex":
+        px = _np.abs(xs - cx)
+        py = _np.abs(ys - cy)
+        return (_np.maximum(px * 0.8660254 + py * 0.5, py) - rad * 0.8660254).astype(np.float32)
+    if mask == "rounded":
+        r = max(4.0, min(bw, bh) * 0.07)
+        qx = _np.abs(xs - cx) - max(0.0, bw * 0.5 - r - pad)
+        qy = _np.abs(ys - cy) - max(0.0, bh * 0.5 - r - pad)
+        return (
+            _np.sqrt(_np.maximum(qx, 0.0) ** 2 + _np.maximum(qy, 0.0) ** 2) + _np.minimum(_np.maximum(qx, qy), 0.0) - r
+        ).astype(np.float32)
+    qx = _np.abs(xs - cx) - max(0.0, bw * 0.5 - pad)
+    qy = _np.abs(ys - cy) - max(0.0, bh * 0.5 - pad)
+    return _np.maximum(qx, qy).astype(np.float32)
+
+
+def _eval_curve_signed_2x(
+    mask: str,
+    sw: int,
+    sh_px: int,
+    xs: NDArray[np.float32],
+) -> tuple[NDArray[np.float32], bool]:
+    """Return `(signed_perp_px, is_left)` for a diagonal/Bézier/wave split mask in supersampled `sw x sh_px` coords."""
+    is_left = mask in ("diag_tl", "diag_bl", "bezier_l", "wave_l")
+    rx_start = 0.0 if is_left else (1.0 - _SPLIT_HALF_W)
+    yn = (_np.arange(sh_px, dtype=np.float32) + 0.5) / float(sh_px)
+    u = 1.0 - yn
+    if mask in ("diag_tl", "diag_br"):
+        xc = _DIAG_X0 + (_DIAG_X1 - _DIAG_X0) * yn
+        dx_dy = np.full_like(yn, _DIAG_X1 - _DIAG_X0)
+    elif mask in ("diag_bl", "diag_tr"):
+        xc = _DIAG_X1 + (_DIAG_X0 - _DIAG_X1) * yn
+        dx_dy = np.full_like(yn, _DIAG_X0 - _DIAG_X1)
+    elif mask in ("bezier_l", "bezier_r"):
+        xc = (u**3) * 0.58 + 3.0 * (u**2) * yn * 0.38 + 3.0 * u * (yn**2) * 0.62 + (yn**3) * 0.42
+        dx_dy = 3.0 * (u**2) * (0.38 - 0.58) + 6.0 * u * yn * (0.62 - 0.38) + 3.0 * (yn**2) * (0.42 - 0.62)
+    else:
+        xc = (u**3) * 0.46 + 3.0 * (u**2) * yn * 0.59 + 3.0 * u * (yn**2) * 0.59 + (yn**3) * 0.46
+        dx_dy = 3.0 * (u**2) * (0.59 - 0.46) + 3.0 * (yn**2) * (0.46 - 0.59)
+    x_curve_px = ((xc - rx_start) / _SPLIT_HALF_W) * float(sw)
+    slope_px = dx_dy * (float(sw) / _SPLIT_HALF_W) / float(sh_px)
+    perp_scale = 1.0 / _np.sqrt(1.0 + slope_px * slope_px)
+    signed = ((xs - x_curve_px[:, None]) * perp_scale[:, None]).astype(np.float32)
+    return signed, is_left
+
+
+def _open_lossless_rgba_writer(
+    exe: str, out_path: str, w: int, h: int, fps: float, *, pix_fmt: str = "rgba"
+) -> subprocess.Popen[bytes]:
+    codec = "ffv1"
+    out_pf = "bgra" if pix_fmt == "rgba" else "gray"
+    return subprocess.Popen(  # noqa: S603 - fixed ffmpeg argv
+        [
+            exe,
+            "-nostdin",
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            pix_fmt,
+            "-s",
+            f"{w}x{h}",
+            "-r",
+            f"{fps:.4f}",
+            "-i",
+            "pipe:0",
+            "-c:v",
+            codec,
+            "-level",
+            "3",
+            "-slices",
+            "4",
+            "-pix_fmt",
+            out_pf,
+            out_path,
+        ],
+        stdin=subprocess.PIPE,
+    )
+
+
+def _write_animated_mask_and_border_videos(
+    exe: str,
+    mask0: str,
+    mask1: str,
+    w: int,
+    h: int,
+    frames: int,
+    fps: float,
+    directory: str,
+    tag: str,
+    *,
+    color0: str = "#F2ECE1",
+    color1: str = "",
+    bw0: float = 1.0,
+    bw1: float = 1.0,
+    ease: str = "inout",
+    box0: tuple[float, float, float, float] | None = None,
+    box1: tuple[float, float, float, float] | None = None,
+) -> tuple[str, str | None]:
+    """Stream 2x-supersampled animated SDF-morphed alpha mask (`gray` ffv1) and coloured border + drop shadow (`bgra` ffv1)."""
+    m1 = mask1 or mask0
+    c1 = color1 or color0
+    ss = 2
+    sw, sh_px = w * ss, h * ss
+    ys = (_np.arange(sh_px, dtype=np.float32) + 0.5)[:, None]
+    xs = (_np.arange(sw, dtype=np.float32) + 0.5)[None, :]
+    aa = 1.6 * ss
+    curve_masks = ("diag_tl", "diag_br", "diag_bl", "diag_tr", "bezier_l", "bezier_r", "wave_l", "wave_r")
+    is_curve = mask0 in curve_masks and m1 in curve_masks
+    has_border = not (is_curve and mask0 in ("diag_tl", "diag_bl", "bezier_l", "wave_l"))
+
+    mask_path = os.path.join(directory, f"amask-{tag}.mkv")
+    border_path = os.path.join(directory, f"aborder-{tag}.mkv") if has_border else None
+
+    m_proc = _open_lossless_rgba_writer(exe, mask_path, w, h, fps, pix_fmt="gray")
+    b_proc = _open_lossless_rgba_writer(exe, border_path, w, h, fps, pix_fmt="rgba") if border_path else None
+    if m_proc.stdin is None:
+        raise RuntimeError("animated mask writer stdin missing")
+
+    try:
+        if is_curve:
+            s0, is_left = _eval_curve_signed_2x(mask0, sw, sh_px, xs)
+            s1, _ = _eval_curve_signed_2x(m1, sw, sh_px, xs) if m1 != mask0 else (s0, is_left)
+            base_lh = max(2.0, (w / _SPLIT_HALF_W) * 0.0020) * ss
+            sh_sig = 7.0 * ss
+            for fi in range(frames):
+                u = _eval_ease(fi / max(1, frames - 1), ease)
+                signed = ((1.0 - u) * s0 + u * s1).astype(np.float32)
+                dist = signed if is_left else (-signed).astype(np.float32)
+                alpha = (1.0 - _smoothstep(-aa * 0.5, aa * 0.5, dist)).astype(np.float32)
+                alpha_ds = _downsample_2x_gray(alpha)
+                m_proc.stdin.write(_np.clip(np.rint(alpha_ds * 255.0), 0, 255).astype(np.uint8).tobytes())
+                if b_proc is not None and b_proc.stdin is not None:
+                    lh = base_lh * (bw0 + (bw1 - bw0) * u)
+                    border_a = _stroke_alpha(signed, lh, aa)
+                    shadow_a = (_np.exp(-(((signed - 2.2 * ss) / sh_sig) ** 2)) * 0.40).astype(np.float32)
+                    col_u = _lerp_hex(color0, c1, u)
+                    b_rgba = _compose_line_over_shadow(border_a, shadow_a, col_u, downsample_2x=True)
+                    b_proc.stdin.write(b_rgba.tobytes())
+        else:
+            b0 = box0 or (0.0, 0.0, float(w), float(h))
+            b1 = box1 or b0
+            sh_dx, sh_dy = 3.0 * ss, 4.5 * ss
+            for fi in range(frames):
+                u = _eval_ease(fi / max(1, frames - 1), ease)
+                bx = (b0[0] + (b1[0] - b0[0]) * u) * ss
+                by = (b0[1] + (b1[1] - b0[1]) * u) * ss
+                bw = (b0[2] + (b1[2] - b0[2]) * u) * ss
+                bh = (b0[3] + (b1[3] - b0[3]) * u) * ss
+                min_d = min(bw, bh) / ss
+                pad = max(8.0, min_d * 0.028) * ss
+                sh_blur = max(5.5, min_d * 0.020) * ss
+                d0 = _eval_shape_sdf_box(mask0, xs, ys, bx, by, bw, bh, pad)
+                d1 = _eval_shape_sdf_box(m1, xs, ys, bx, by, bw, bh, pad) if m1 != mask0 else d0
+                dist = ((1.0 - u) * d0 + u * d1).astype(np.float32)
+                d0_s = _eval_shape_sdf_box(mask0, xs, ys, bx + sh_dx, by + sh_dy, bw, bh, pad)
+                d1_s = _eval_shape_sdf_box(m1, xs, ys, bx + sh_dx, by + sh_dy, bw, bh, pad) if m1 != mask0 else d0_s
+                dist_sh = ((1.0 - u) * d0_s + u * d1_s).astype(np.float32)
+                alpha = (1.0 - _smoothstep(-aa * 0.5, aa * 0.5, dist)).astype(np.float32)
+                alpha_ds = _downsample_2x_gray(alpha)
+                m_proc.stdin.write(_np.clip(np.rint(alpha_ds * 255.0), 0, 255).astype(np.uint8).tobytes())
+                if b_proc is not None and b_proc.stdin is not None:
+                    b_w = max(2.6, min_d * 0.009) * ss * (bw0 + (bw1 - bw0) * u)
+                    border_a = _stroke_alpha((dist + b_w * 0.45).astype(np.float32), b_w * 0.5, aa)
+                    shadow_a = ((1.0 - alpha) * _np.exp(-((_np.maximum(dist_sh, 0.0) / sh_blur) ** 2)) * 0.44).astype(
+                        np.float32
+                    )
+                    col_u = _lerp_hex(color0, c1, u)
+                    b_rgba = _compose_line_over_shadow(border_a, shadow_a, col_u, downsample_2x=True)
+                    b_proc.stdin.write(b_rgba.tobytes())
+    finally:
+        m_proc.stdin.close()
+        if b_proc is not None and b_proc.stdin is not None:
+            b_proc.stdin.close()
+        if m_proc.wait() != 0:
+            raise RuntimeError("animated mask ffmpeg encode failed")
+        if b_proc is not None and b_proc.wait() != 0:
+            raise RuntimeError("animated border ffmpeg encode failed")
+
+    return mask_path, border_path
+
+
+def _bilinear_sample_rgba(
+    img: NDArray[np.float32],
+    sx: Any,
+    sy: Any,
+) -> NDArray[np.float32]:
+    """Vectorised bilinear sampler for an `(H, W, 4)` float32 RGBA image (returns transparent outside bounds)."""
+    h, w, _ = img.shape
+    x0 = _np.floor(sx).astype(np.int32)
+    y0 = _np.floor(sy).astype(np.int32)
+    fx = (sx - x0)[..., None]
+    fy = (sy - y0)[..., None]
+    valid = (sx >= 0.0) & (sx <= w - 1.001) & (sy >= 0.0) & (sy <= h - 1.001)
+    x0c = _np.clip(x0, 0, w - 1)
+    x1c = _np.clip(x0 + 1, 0, w - 1)
+    y0c = _np.clip(y0, 0, h - 1)
+    y1c = _np.clip(y0 + 1, 0, h - 1)
+    c00 = img[y0c, x0c]
+    c10 = img[y0c, x1c]
+    c01 = img[y1c, x0c]
+    c11 = img[y1c, x1c]
+    top = c00 * (1.0 - fx) + c10 * fx
+    bot = c01 * (1.0 - fx) + c11 * fx
+    out = top * (1.0 - fy) + bot * fy
+    out = _np.where(valid[..., None], out, 0.0).astype(np.float32)
+    return out
+
+
+def _decode_pip_clip_rgb(
+    exe: str,
+    src_path: str,
+    *,
+    src_start: float,
+    dur_s: float,
+    crop: RectOut,
+    tw: int,
+    th: int,
+    fps: float,
+    speed: float,
+    n_frames: int,
+    look: Look | None = None,
+) -> list[NDArray[np.uint8]]:
+    """Decode `n_frames` RGB24 frames of a cropped/scaled/LUT'd PiP tile for geometric/3D transition rendering."""
+    pts_f = f"setpts=(PTS-STARTPTS)/{speed:.6f}," if abs(speed - 1.0) >= 1e-5 else "setpts=PTS-STARTPTS,"
+    crop_f = f"crop=iw*{crop.w:.4f}:ih*{crop.h:.4f}:iw*{crop.x:.4f}:ih*{crop.y:.4f}"
+    base = (
+        f"[0:v]{pts_f}{crop_f},"
+        f"scale={tw}:{th}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={tw}:{th},"
+        f"fps={fps:.4f},setsar=1"
+    )
+    if look is not None and look.strength > 0.0 and os.path.isfile(look.path):
+        esc = _lut3d_escape(look.path)
+        if look.strength >= 0.999:
+            fc = f"{base},format=rgb24,lut3d=file='{esc}'[out]"
+        else:
+            sv = max(0.0, min(1.0, float(look.strength)))
+            fc = (
+                f"{base},format=rgb24,split=2[o][l];"
+                f"[l]lut3d=file='{esc}'[g];"
+                f"[o][g]blend=all_expr='A*{1.0 - sv:.4f}+B*{sv:.4f}'[out]"
+            )
+    else:
+        fc = f"{base},format=rgb24[out]"
+    cmd = [
+        exe,
+        "-y",
+        "-v",
+        "error",
+        "-ss",
+        f"{max(0.0, src_start):.4f}",
+        "-t",
+        f"{max(0.05, dur_s + 0.15):.4f}",
+        "-i",
+        src_path,
+        "-filter_complex",
+        fc,
+        "-map",
+        "[out]",
+        "-frames:v",
+        str(n_frames),
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "pipe:1",
+    ]
+    res = subprocess.run(cmd, capture_output=True, check=False)  # noqa: S603
+    raw = res.stdout
+    fb = tw * th * 3
+    got = len(raw) // fb if fb > 0 else 0
+    if got <= 0:
+        return [_np.zeros((th, tw, 3), dtype=np.uint8) for _ in range(n_frames)]
+    frames = [
+        _np.frombuffer(raw[i * fb : (i + 1) * fb], dtype=np.uint8).reshape((th, tw, 3))
+        for i in range(min(got, n_frames))
+    ]
+    while len(frames) < n_frames:
+        frames.append(frames[-1])
+    return frames
+
+
+def _compose_resting_pip_rgba(
+    rgb: NDArray[np.uint8],
+    mask_name: str,
+    border_rgb: tuple[float, float, float],
+    stroke_w: float,
+) -> NDArray[np.float32]:
+    """Composite a single resting PiP `(th, tw, 3)` RGB frame with its antialiased SDF mask, border, and drop shadow
+    into a `(th, tw, 4)` float32 RGBA array in `[0, 1]`."""
+    th, tw, _ = rgb.shape
+    ys = (_np.arange(th, dtype=np.float32) + 0.5)[:, None]
+    xs = (_np.arange(tw, dtype=np.float32) + 0.5)[None, :]
+    pad_sdf = max(6.0, min(tw, th) * 0.03)
+    sdf = _eval_shape_sdf_box(mask_name, xs, ys, 0.0, 0.0, float(tw), float(th), pad_sdf)
+    aa = 1.4
+    fill_a = (1.0 - _smoothstep(-aa * 0.5, aa * 0.5, sdf)).astype(np.float32)
+    sh_d = _np.maximum(0.0, sdf - stroke_w * 0.5)
+    sh_a = (0.46 * _np.exp(-0.5 * (sh_d / 6.5) ** 2) * (1.0 - fill_a)).astype(np.float32)
+    bdr_a = (1.0 - _smoothstep(stroke_w - aa, stroke_w + aa, _np.abs(sdf))).astype(np.float32)
+
+    # Start with drop shadow (black with alpha sh_a), then over-composite video fill, then coloured border
+    out_a = sh_a.copy()
+    out_r = _np.zeros_like(out_a)
+    out_g = _np.zeros_like(out_a)
+    out_b = _np.zeros_like(out_a)
+
+    vid = rgb.astype(np.float32) / 255.0
+    # Pre-multiplied over for video fill
+    inv_f = 1.0 - fill_a
+    out_r = vid[..., 0] * fill_a + out_r * inv_f
+    out_g = vid[..., 1] * fill_a + out_g * inv_f
+    out_b = vid[..., 2] * fill_a + out_b * inv_f
+    out_a = fill_a + out_a * inv_f
+
+    # Pre-multiplied over for coloured border
+    inv_b = 1.0 - bdr_a
+    out_r = border_rgb[0] * bdr_a + out_r * inv_b
+    out_g = border_rgb[1] * bdr_a + out_g * inv_b
+    out_b = border_rgb[2] * bdr_a + out_b * inv_b
+    out_a = bdr_a + out_a * inv_b
+
+    safe_a = _np.maximum(out_a, 1e-5)
+    rgba = _np.empty((th, tw, 4), dtype=np.float32)
+    rgba[..., 0] = _np.where(out_a > 1e-5, out_r / safe_a, 0.0)
+    rgba[..., 1] = _np.where(out_a > 1e-5, out_g / safe_a, 0.0)
+    rgba[..., 2] = _np.where(out_a > 1e-5, out_b / safe_a, 0.0)
+    rgba[..., 3] = _np.clip(out_a, 0.0, 1.0)
+    return rgba
+
+
+def _write_pip_transition_video(
+    exe: str,
+    style: str,
+    direction: str,
+    frames_rgb: Sequence[NDArray[np.uint8]],
+    *,
+    mask_name: str,
+    border_hex: str,
+    tw: int,
+    th: int,
+    pad: int,
+    fps: float,
+    hinge_right: bool,
+    directory: str,
+    tag: str,
+) -> str:
+    """Render an animated 3D / geometric PiP entry or exit transition (`pop`, `flip3d`, `swing3d`, `unfold`,
+    `explode`) onto a padded `(tw + 2*pad, th + 2*pad)` lossless RGBA video."""
+    cw, ch = tw + 2 * pad, th + 2 * pad
+    out_path = os.path.join(directory, f"piptx-{tag}.mkv")
+    proc = _open_lossless_rgba_writer(exe, out_path, cw, ch, fps, pix_fmt="rgba")
+    if proc.stdin is None:
+        raise media.MediaError("ffmpeg stdin unavailable for PiP transition")
+
+    br, bg, bb = _hex_to_rgb01(border_hex or "#F2ECE1")
+    stroke_w = max(2.2, min(tw, th) * 0.0115)
+    n_f = len(frames_rgb)
+    cy_c, cx_c = ch * 0.5, cw * 0.5
+    ys = (_np.arange(ch, dtype=np.float32) + 0.5)[:, None]
+    xs = (_np.arange(cw, dtype=np.float32) + 0.5)[None, :]
+    dx = xs - cx_c
+    dy = ys - cy_c
+    focal = float(max(tw, th)) * 2.5
+
+    # Precompute 8 deterministic radial shard sectors for `explode`
+    n_shards = 8
+    shard_angles = _np.linspace(-math.pi, math.pi, n_shards + 1, dtype=np.float32)
+    shard_jitter = _np.array([0.0, 0.11, -0.09, 0.14, -0.12, 0.08, -0.10, 0.12, 0.0], dtype=np.float32)
+    shard_bounds = shard_angles + shard_jitter
+    fc_x, fc_y = tw * 0.48, th * 0.46
+
+    try:
+        for fi in range(n_f):
+            # Progress u in (0, 1): 0 = fully absent, 1 = resting PiP
+            u = (fi + 0.5) / max(1, n_f) if direction == "in" else 1.0 - (fi + 0.5) / max(1, n_f)
+            u = max(0.01, min(0.99, u))
+
+            resting = _compose_resting_pip_rgba(frames_rgb[fi], mask_name, (br, bg, bb), stroke_w)
+            canvas = _np.zeros((ch, cw, 4), dtype=np.float32)
+
+            if style == "pop":
+                # Elastic spring bounce with gentle twist
+                s = 0.08 + 0.92 * (1.0 - (1.0 - u) ** 3) + 0.13 * math.sin(math.pi * u) * (1.0 - u)
+                s = max(0.05, s)
+                ang = math.radians(14.0 * ((1.0 - u) ** 2)) * (1.0 if direction == "in" else -1.0)
+                ca, sa = math.cos(ang), math.sin(ang)
+                sx = (dx * ca + dy * sa) / s + tw * 0.5
+                sy = (-dx * sa + dy * ca) / s + th * 0.5
+                canvas = _bilinear_sample_rgba(resting, sx, sy)
+                canvas[..., 3] *= min(1.0, u * 4.0)
+
+            elif style == "flip3d":
+                # True 3D perspective Y-axis card flip with directional shading
+                if direction == "in":
+                    theta = math.radians(85.0 * ((1.0 - u) ** 2.1) - 7.0 * math.sin(math.pi * u) * (1.0 - u))
+                else:
+                    theta = -math.radians(85.0 * ((1.0 - u) ** 2.0))
+                ct, st = math.cos(theta), math.sin(theta)
+                denom = focal * ct + dx * st
+                ok = denom > 1e-2
+                safe_d = _np.where(ok, denom, 1.0)
+                x3 = focal * dx / safe_d
+                y3 = dy * (focal - x3 * st) / focal
+                sx = x3 + tw * 0.5
+                sy = y3 + th * 0.5
+                canvas = _bilinear_sample_rgba(resting, sx, sy)
+                shade = 0.68 + 0.32 * abs(ct)
+                canvas[..., :3] *= shade
+                canvas[..., 3] = _np.where(ok, canvas[..., 3] * min(1.0, u * 5.0), 0.0)
+
+            elif style == "swing3d":
+                # True 3D door/hinge swing anchored to the PiP's nearest outer screen edge
+                side = 1.0 if hinge_right else -1.0
+                hx_local = tw if hinge_right else 0.0
+                hx_off = (tw * 0.5) * side
+                theta = side * math.radians(84.0 * ((1.0 - u) ** 2.1) - 6.0 * math.sin(math.pi * u) * (1.0 - u))
+                ct, st = math.cos(theta), math.sin(theta)
+                dx_h = dx - hx_off
+                denom = focal * ct + dx_h * st
+                ok = denom > 1e-2
+                safe_d = _np.where(ok, denom, 1.0)
+                xh = focal * dx_h / safe_d
+                y3 = dy * (focal - xh * st) / focal
+                sx = xh + hx_local
+                sy = y3 + th * 0.5
+                canvas = _bilinear_sample_rgba(resting, sx, sy)
+                shade = 0.68 + 0.32 * abs(ct)
+                canvas[..., :3] *= shade
+                canvas[..., 3] = _np.where(ok, canvas[..., 3] * min(1.0, u * 5.0), 0.0)
+
+            elif style == "unfold":
+                # Geometric polygon/shape iris bloom + rotational unfold with live border tracing
+                rad_s = 0.06 + 0.94 * (1.0 - (1.0 - u) ** 2.5) + 0.06 * math.sin(math.pi * u) * (1.0 - u)
+                ang = math.radians(46.0 * ((1.0 - u) ** 1.7)) * (1.0 if direction == "in" else -1.0)
+                ca, sa = math.cos(ang), math.sin(ang)
+                gx = (dx * ca + dy * sa) / max(0.05, rad_s) + tw * 0.5
+                gy = (-dx * sa + dy * ca) / max(0.05, rad_s) + th * 0.5
+                pad_sdf = max(6.0, min(tw, th) * 0.03)
+                sdf = _eval_shape_sdf_box(mask_name, gx, gy, 0.0, 0.0, float(tw), float(th), pad_sdf) * rad_s
+                aa = 1.4
+                fill_a = (1.0 - _smoothstep(-aa * 0.5, aa * 0.5, sdf)).astype(np.float32)
+                bdr_a = (1.0 - _smoothstep(stroke_w - aa, stroke_w + aa, _np.abs(sdf))).astype(np.float32)
+                sh_d = _np.maximum(0.0, sdf - stroke_w * 0.5)
+                sh_a = (0.46 * _np.exp(-0.5 * (sh_d / 6.5) ** 2) * (1.0 - fill_a)).astype(np.float32)
+                # Subtle counter-spin on video inside the unfolding shape
+                va = ang * 0.35
+                cva, sva = math.cos(va), math.sin(va)
+                vs = 0.72 + 0.28 * u
+                vx = (dx * cva + dy * sva) / vs + tw * 0.5
+                vy = (-dx * sva + dy * cva) / vs + th * 0.5
+                vid_rgba = _np.ones((th, tw, 4), dtype=np.float32)
+                vid_rgba[..., :3] = frames_rgb[fi].astype(np.float32) / 255.0
+                sampled = _bilinear_sample_rgba(vid_rgba, vx, vy)
+                fade = min(1.0, u * 4.5)
+                out_a = sh_a
+                out_r = _np.zeros_like(out_a)
+                out_g = _np.zeros_like(out_a)
+                out_b = _np.zeros_like(out_a)
+                inv_f = 1.0 - fill_a
+                out_r = sampled[..., 0] * fill_a + out_r * inv_f
+                out_g = sampled[..., 1] * fill_a + out_g * inv_f
+                out_b = sampled[..., 2] * fill_a + out_b * inv_f
+                out_a = fill_a + out_a * inv_f
+                inv_b = 1.0 - bdr_a
+                out_r = br * bdr_a + out_r * inv_b
+                out_g = bg * bdr_a + out_g * inv_b
+                out_b = bb * bdr_a + out_b * inv_b
+                out_a = bdr_a + out_a * inv_b
+                safe_a = _np.maximum(out_a, 1e-5)
+                canvas[..., 0] = _np.where(out_a > 1e-5, out_r / safe_a, 0.0)
+                canvas[..., 1] = _np.where(out_a > 1e-5, out_g / safe_a, 0.0)
+                canvas[..., 2] = _np.where(out_a > 1e-5, out_b / safe_a, 0.0)
+                canvas[..., 3] = _np.clip(out_a * fade, 0.0, 1.0)
+
+            elif style in ("snowflake", "starburst"):
+                # Festive 6-fold crystalline snowflake or 8-point Christmas star bloom morphing into the PiP shape
+                is_flake = style == "snowflake"
+                rad_s = 0.07 + 0.93 * (1.0 - (1.0 - u) ** 2.4) + 0.07 * math.sin(math.pi * u) * (1.0 - u)
+                spin_deg = 60.0 if is_flake else 45.0
+                ang = math.radians(spin_deg * ((1.0 - u) ** 1.65)) * (1.0 if direction == "in" else -1.0)
+                ca, sa = math.cos(ang), math.sin(ang)
+                gx = (dx * ca + dy * sa) / max(0.05, rad_s) + tw * 0.5
+                gy = (-dx * sa + dy * ca) / max(0.05, rad_s) + th * 0.5
+                pad_sdf = max(6.0, min(tw, th) * 0.03)
+                sdf_rest = _eval_shape_sdf_box(mask_name, gx, gy, 0.0, 0.0, float(tw), float(th), pad_sdf)
+                # Polar star / crystal SDF in local coords around (tw/2, th/2)
+                lx = gx - tw * 0.5
+                ly = gy - th * 0.5
+                rr = _np.sqrt(lx * lx + ly * ly)
+                phi = _np.arctan2(ly, lx)
+                base_r = max(4.0, min(tw, th) * 0.5 - pad_sdf)
+                if is_flake:
+                    r_geom = base_r * (
+                        0.60
+                        + 0.36 * (_np.abs(_np.cos(3.0 * phi)) ** 0.65)
+                        + 0.16 * (_np.maximum(0.0, _np.cos(6.0 * phi)) ** 4)
+                    )
+                else:
+                    r_geom = base_r * (0.56 + 0.44 * (_np.abs(_np.cos(4.0 * phi)) ** 0.55))
+                sdf_geom = (rr - r_geom).astype(np.float32)
+                t_morph = u**1.8
+                sdf = ((1.0 - t_morph) * sdf_geom + t_morph * sdf_rest) * rad_s
+                aa = 1.4
+                fill_a = (1.0 - _smoothstep(-aa * 0.5, aa * 0.5, sdf)).astype(np.float32)
+                bdr_a = (1.0 - _smoothstep(stroke_w - aa, stroke_w + aa, _np.abs(sdf))).astype(np.float32)
+                sh_d = _np.maximum(0.0, sdf - stroke_w * 0.5)
+                sh_a = (0.46 * _np.exp(-0.5 * (sh_d / 6.5) ** 2) * (1.0 - fill_a)).astype(np.float32)
+                # Subtle icy-white / warm-gold festive border highlight that settles to the PiP border colour
+                glint = (1.0 - u) * 0.65
+                hr = br * (1.0 - glint) + (0.94 if is_flake else 1.0) * glint
+                hg = bg * (1.0 - glint) + (0.97 if is_flake else 0.90) * glint
+                hb = bb * (1.0 - glint) + (1.0 if is_flake else 0.58) * glint
+                vs = 0.78 + 0.22 * u
+                vx = (dx * math.cos(ang * 0.25) + dy * math.sin(ang * 0.25)) / vs + tw * 0.5
+                vy = (-dx * math.sin(ang * 0.25) + dy * math.cos(ang * 0.25)) / vs + th * 0.5
+                vid_rgba = _np.ones((th, tw, 4), dtype=np.float32)
+                vid_rgba[..., :3] = frames_rgb[fi].astype(np.float32) / 255.0
+                sampled = _bilinear_sample_rgba(vid_rgba, vx, vy)
+                out_a = sh_a
+                out_r = _np.zeros_like(out_a)
+                out_g = _np.zeros_like(out_a)
+                out_b = _np.zeros_like(out_a)
+                inv_f = 1.0 - fill_a
+                out_r = sampled[..., 0] * fill_a + out_r * inv_f
+                out_g = sampled[..., 1] * fill_a + out_g * inv_f
+                out_b = sampled[..., 2] * fill_a + out_b * inv_f
+                out_a = fill_a + out_a * inv_f
+                inv_b = 1.0 - bdr_a
+                out_r = hr * bdr_a + out_r * inv_b
+                out_g = hg * bdr_a + out_g * inv_b
+                out_b = hb * bdr_a + out_b * inv_b
+                out_a = bdr_a + out_a * inv_b
+                # Radiating crisp 4-point diamond sparkles along the star/crystal tips
+                n_sp = 6 if is_flake else 8
+                sp_alpha = _np.zeros_like(out_a)
+                sp_fade = math.sin(math.pi * u) * (1.0 - 0.35 * u)
+                if sp_fade > 0.05:
+                    sp_dist = base_r * (0.86 + 0.44 * u)
+                    sp_rad = max(3.5, min(tw, th) * 0.042 * sp_fade)
+                    for si_k in range(n_sp):
+                        sa_k = (2.0 * math.pi * si_k / n_sp) - ang * 0.6
+                        spx = cx_c + math.cos(sa_k) * sp_dist
+                        spy = cy_c + math.sin(sa_k) * sp_dist
+                        d_sp = _np.abs(xs - spx) + _np.abs(ys - spy)
+                        sp_alpha = _np.maximum(sp_alpha, (1.0 - _smoothstep(sp_rad * 0.3, sp_rad, d_sp)) * sp_fade)
+                    inv_sp = 1.0 - sp_alpha
+                    sp_col = (0.95, 0.98, 1.0) if is_flake else (1.0, 0.92, 0.62)
+                    out_r = sp_col[0] * sp_alpha + out_r * inv_sp
+                    out_g = sp_col[1] * sp_alpha + out_g * inv_sp
+                    out_b = sp_col[2] * sp_alpha + out_b * inv_sp
+                    out_a = sp_alpha + out_a * inv_sp
+                fade = min(1.0, u * 4.5)
+                safe_a = _np.maximum(out_a, 1e-5)
+                canvas[..., 0] = _np.where(out_a > 1e-5, out_r / safe_a, 0.0)
+                canvas[..., 1] = _np.where(out_a > 1e-5, out_g / safe_a, 0.0)
+                canvas[..., 2] = _np.where(out_a > 1e-5, out_b / safe_a, 0.0)
+                canvas[..., 3] = _np.clip(out_a * fade, 0.0, 1.0)
+
+            elif style == "bauble":
+                # Hanging Christmas bauble drop-in with damped pendulum swing, gold ornament cap, and glass sheen
+                drop_y = -float(pad) * 1.15 * ((1.0 - u) ** 2.1)
+                pend = math.radians(24.0 * math.sin(2.5 * math.pi * u) * ((1.0 - u) ** 1.15))
+                piv_y = -th * 0.55
+                ca, sa = math.cos(pend), math.sin(pend)
+                px = dx
+                py = (dy - drop_y) - piv_y
+                rx_p = px * ca + py * sa
+                ry_p = -px * sa + py * ca + piv_y
+                sx = rx_p + tw * 0.5
+                sy = ry_p + th * 0.5
+                canvas = _bilinear_sample_rgba(resting, sx, sy)
+                # Subtle sweeping 3D glass specular highlight across the bauble
+                sheen_pos = -tw * 0.6 + tw * 1.3 * u
+                sheen_d = _np.abs((rx_p * 0.75 + ry_p * 0.65) - sheen_pos)
+                sheen = (0.28 * _np.exp(-0.5 * (sheen_d / (tw * 0.11)) ** 2) * (1.0 - u)).astype(np.float32)
+                canvas[..., :3] = _np.clip(canvas[..., :3] + sheen[..., None], 0.0, 1.0)
+                # Tiny metallic gold ornament cap + hanging thread at top that fades cleanly as it settles
+                cap_fade = (1.0 - u) ** 1.3
+                if cap_fade > 0.04:
+                    cap_w = max(8.0, tw * 0.09)
+                    cap_h = max(6.0, th * 0.055)
+                    cap_y0 = -th * 0.5 - cap_h * 0.35
+                    in_cap = (_np.abs(rx_p) <= cap_w) & (ry_p >= cap_y0) & (ry_p <= cap_y0 + cap_h)
+                    in_str = (_np.abs(rx_p) <= 1.2) & (ry_p < cap_y0) & (ry_p >= cap_y0 - pad * 0.9)
+                    orn_a = _np.where(in_cap, 0.92 * cap_fade, _np.where(in_str, 0.65 * cap_fade, 0.0)).astype(
+                        np.float32
+                    )
+                    inv_o = 1.0 - orn_a
+                    canvas[..., 0] = 0.95 * orn_a + canvas[..., 0] * inv_o
+                    canvas[..., 1] = 0.80 * orn_a + canvas[..., 1] * inv_o
+                    canvas[..., 2] = 0.36 * orn_a + canvas[..., 2] * inv_o
+                    canvas[..., 3] = _np.clip(orn_a + canvas[..., 3] * inv_o, 0.0, 1.0)
+                canvas[..., 3] *= min(1.0, u * 4.5)
+
+            elif style == "giftwrap":
+                # Two symmetrical 3D hinged gift-unwrap panels swinging open from the left & right edges
+                theta_abs = math.radians(84.0 * ((1.0 - u) ** 2.0) - 5.0 * math.sin(math.pi * u) * (1.0 - u))
+                ct = math.cos(theta_abs)
+                shade = 0.68 + 0.32 * abs(ct)
+                acc_r = _np.zeros((ch, cw), dtype=np.float32)
+                acc_g = _np.zeros((ch, cw), dtype=np.float32)
+                acc_b = _np.zeros((ch, cw), dtype=np.float32)
+                acc_a = _np.zeros((ch, cw), dtype=np.float32)
+                for side in (-1.0, 1.0):
+                    theta = side * theta_abs
+                    st = math.sin(theta)
+                    hx_local = tw if side > 0 else 0.0
+                    hx_off = (tw * 0.5) * side
+                    dx_h = dx - hx_off
+                    denom = focal * ct + dx_h * st
+                    ok = denom > 1e-2
+                    safe_d = _np.where(ok, denom, 1.0)
+                    xh = focal * dx_h / safe_d
+                    y3 = dy * (focal - xh * st) / focal
+                    sx = xh + hx_local
+                    sy = y3 + th * 0.5
+                    in_half = ok & ((sx < tw * 0.5) if side < 0 else (sx >= tw * 0.5))
+                    samp = _bilinear_sample_rgba(resting, sx, sy)
+                    sa_h = _np.where(in_half, samp[..., 3] * min(1.0, u * 5.0), 0.0)
+                    # Warm festive gold ribbon highlight along the opening vertical centre seam
+                    seam_hl = _np.where(
+                        in_half & (_np.abs(sx - tw * 0.5) < max(3.0, tw * 0.022)), (1.0 - u) * 0.85, 0.0
+                    )
+                    sr = samp[..., 0] * shade * (1.0 - seam_hl) + 0.98 * seam_hl
+                    sg = samp[..., 1] * shade * (1.0 - seam_hl) + 0.82 * seam_hl
+                    sb = samp[..., 2] * shade * (1.0 - seam_hl) + 0.38 * seam_hl
+                    inv = 1.0 - sa_h
+                    acc_r = sr * sa_h + acc_r * inv
+                    acc_g = sg * sa_h + acc_g * inv
+                    acc_b = sb * sa_h + acc_b * inv
+                    acc_a = sa_h + acc_a * inv
+                safe_a = _np.maximum(acc_a, 1e-5)
+                canvas[..., 0] = _np.where(acc_a > 1e-5, acc_r / safe_a, 0.0)
+                canvas[..., 1] = _np.where(acc_a > 1e-5, acc_g / safe_a, 0.0)
+                canvas[..., 2] = _np.where(acc_a > 1e-5, acc_b / safe_a, 0.0)
+                canvas[..., 3] = _np.clip(acc_a, 0.0, 1.0)
+
+            elif style == "jingle":
+                # Upbeat Jingle-Bells pop + rhythmic bell-shake + expanding golden chime sparkle ring
+                s = 0.10 + 0.90 * (1.0 - (1.0 - u) ** 2.8) + 0.11 * math.sin(math.pi * u) * (1.0 - u)
+                s = max(0.05, s)
+                shake = math.radians(17.0 * math.sin(3.5 * math.pi * u) * ((1.0 - u) ** 1.25))
+                ca, sa = math.cos(shake), math.sin(shake)
+                sx = (dx * ca + dy * sa) / s + tw * 0.5
+                sy = (-dx * sa + dy * ca) / s + th * 0.5
+                canvas = _bilinear_sample_rgba(resting, sx, sy)
+                canvas[..., 3] *= min(1.0, u * 4.5)
+                # Expanding ring of 12 crisp golden chime sparkles around the PiP border
+                ring_fade = math.sin(math.pi * u)
+                if ring_fade > 0.05:
+                    ring_r = min(tw, th) * (0.48 + 0.22 * (1.0 - (1.0 - u) ** 2))
+                    sp_a = _np.zeros((ch, cw), dtype=np.float32)
+                    sp_sz = max(3.0, min(tw, th) * 0.032 * ring_fade)
+                    for ck in range(12):
+                        ang_c = 2.0 * math.pi * ck / 12.0 + 0.35 * u
+                        cpx = cx_c + math.cos(ang_c) * ring_r
+                        cpy = cy_c + math.sin(ang_c) * ring_r
+                        d_c = _np.abs(xs - cpx) + _np.abs(ys - cpy)
+                        sp_a = _np.maximum(sp_a, (1.0 - _smoothstep(sp_sz * 0.25, sp_sz, d_c)) * ring_fade)
+                    inv_c = 1.0 - sp_a
+                    canvas[..., 0] = 1.0 * sp_a + canvas[..., 0] * inv_c
+                    canvas[..., 1] = 0.89 * sp_a + canvas[..., 1] * inv_c
+                    canvas[..., 2] = 0.48 * sp_a + canvas[..., 2] * inv_c
+                    canvas[..., 3] = _np.clip(sp_a + canvas[..., 3] * inv_c, 0.0, 1.0)
+
+            else:
+                # `explode`: 8 radial geometric shards bursting outward (or assembling inward) with spin & depth
+                e = (1.0 - u) ** 1.65
+                fade = 1.0 if e < 0.70 else max(0.0, (1.0 - e) / 0.30)
+                acc_r = _np.zeros((ch, cw), dtype=np.float32)
+                acc_g = _np.zeros((ch, cw), dtype=np.float32)
+                acc_b = _np.zeros((ch, cw), dtype=np.float32)
+                acc_a = _np.zeros((ch, cw), dtype=np.float32)
+                for sk in range(n_shards):
+                    a0 = float(shard_bounds[sk])
+                    a1 = float(shard_bounds[sk + 1])
+                    amid = 0.5 * (a0 + a1)
+                    speed_mul = 0.85 + 0.35 * ((sk % 3) / 2.0)
+                    dist = float(pad) * 1.05 * speed_mul * e
+                    tx_s = math.cos(amid) * dist
+                    ty_s = math.sin(amid) * dist
+                    spin = (1.0 if sk % 2 == 0 else -1.0) * math.radians(34.0 + 10.0 * (sk % 3)) * e
+                    sc_s = max(0.35, 1.0 - 0.30 * e)
+                    cs, sn = math.cos(spin), math.sin(spin)
+                    # Inverse-map canvas coords back to shard's local resting PiP coords
+                    px = (dx - tx_s) / sc_s
+                    py = (dy - ty_s) / sc_s
+                    sx = px * cs + py * sn + tw * 0.5
+                    sy = -px * sn + py * cs + th * 0.5
+                    ang_s = _np.arctan2(sy - fc_y, sx - fc_x)
+                    in_shard = (ang_s >= a0) & (ang_s < a1)
+                    if not _np.any(in_shard):
+                        continue
+                    samp = _bilinear_sample_rgba(resting, sx, sy)
+                    sa_sh = _np.where(in_shard, samp[..., 3] * fade, 0.0)
+                    # Subtle luminous facet edge highlight along the fracture lines while separated
+                    edge_d = _np.minimum(_np.abs(ang_s - a0), _np.abs(a1 - ang_s))
+                    edge_hl = _np.where(in_shard & (edge_d < 0.045), min(0.55, e * 1.4), 0.0).astype(np.float32)
+                    sr = samp[..., 0] * (1.0 - edge_hl) + br * edge_hl
+                    sg = samp[..., 1] * (1.0 - edge_hl) + bg * edge_hl
+                    sb = samp[..., 2] * (1.0 - edge_hl) + bb * edge_hl
+                    inv = 1.0 - sa_sh
+                    acc_r = sr * sa_sh + acc_r * inv
+                    acc_g = sg * sa_sh + acc_g * inv
+                    acc_b = sb * sa_sh + acc_b * inv
+                    acc_a = sa_sh + acc_a * inv
+                safe_a = _np.maximum(acc_a, 1e-5)
+                canvas[..., 0] = _np.where(acc_a > 1e-5, acc_r / safe_a, 0.0)
+                canvas[..., 1] = _np.where(acc_a > 1e-5, acc_g / safe_a, 0.0)
+                canvas[..., 2] = _np.where(acc_a > 1e-5, acc_b / safe_a, 0.0)
+                canvas[..., 3] = _np.clip(acc_a, 0.0, 1.0)
+
+            out_u8 = _np.clip(canvas * 255.0, 0.0, 255.0).astype(np.uint8)
+            proc.stdin.write(out_u8.tobytes())
+    finally:
+        proc.stdin.close()
+        rc = proc.wait()
+        if rc != 0:
+            raise media.MediaError(f"ffmpeg PiP transition encoder failed (rc={rc})")
+    return out_path
+
+
+def _write_animated_split_seams_video(
+    exe: str,
+    rects0: Sequence[RectOut],
+    rects1: Sequence[RectOut],
+    w: int,
+    h: int,
+    frames: int,
+    fps: float,
+    color0: str,
+    color1: str,
+    bw0: float,
+    bw1: float,
+    ease: str,
+    directory: str,
+    tag: str,
+) -> tuple[str, str | None]:
+    """Stream 2x-supersampled animated rectangular split seam divider + optional sliding clip mask for tile 2."""
+    c1 = color1 or color0
+    ss = 2
+    sw, sh_px = w * ss, h * ss
+    ys = (_np.arange(sh_px, dtype=np.float32) + 0.5)[:, None]
+    xs = (_np.arange(sw, dtype=np.float32) + 0.5)[None, :]
+    aa = 1.6 * ss
+    base_lh = max(2.0, w * 0.0020) * ss
+    sh_sig = 7.0 * ss
+
+    seams_path = os.path.join(directory, f"aseams-{tag}.mkv")
+    # For a 2-way sliding split, also emit a crisp sliding alpha mask for tile 1 so the boundary moves smoothly
+    is_vslide = (
+        len(rects0) == 2
+        and len(rects1) == 2
+        and abs(rects0[0].h - 1.0) < 0.02
+        and abs(rects1[0].h - 1.0) < 0.02
+        and abs(rects0[0].w - rects1[0].w) > 0.004
+    )
+    is_hslide = (
+        len(rects0) == 2
+        and len(rects1) == 2
+        and abs(rects0[0].w - 1.0) < 0.02
+        and abs(rects1[0].w - 1.0) < 0.02
+        and abs(rects0[0].h - rects1[0].h) > 0.004
+    )
+    clip_path = os.path.join(directory, f"aslide-{tag}.mkv") if (is_vslide or is_hslide) else None
+
+    s_proc = _open_lossless_rgba_writer(exe, seams_path, w, h, fps, pix_fmt="rgba")
+    c_proc = _open_lossless_rgba_writer(exe, clip_path, w, h, fps, pix_fmt="gray") if clip_path else None
+    if s_proc.stdin is None:
+        raise RuntimeError("animated seams writer stdin missing")
+
+    try:
+        for fi in range(frames):
+            u = _eval_ease(fi / max(1, frames - 1), ease)
+            lh = base_lh * (bw0 + (bw1 - bw0) * u)
+            line_a = _np.zeros((sh_px, sw), dtype=np.float32)
+            shadow_a = _np.zeros((sh_px, sw), dtype=np.float32)
+            for r0, r1 in zip(rects0, rects1, strict=True):
+                rx = r0.x + (r1.x - r0.x) * u
+                ry = r0.y + (r1.y - r0.y) * u
+                rw = r0.w + (r1.w - r0.w) * u
+                rh = r0.h + (r1.h - r0.h) * u
+                x0, y0, x1, y1 = rx * sw, ry * sh_px, (rx + rw) * sw, (ry + rh) * sh_px
+                for sx in ([x0] if rx > 0.005 else []) + ([x1] if rx + rw < 0.995 else []):
+                    in_y = (ys >= y0 - lh) & (ys <= y1 + lh)
+                    dx = (xs - sx).astype(np.float32)
+                    line_a = _np.maximum(line_a, _np.where(in_y, _stroke_alpha(dx, lh, aa), 0.0)).astype(np.float32)
+                    shadow_a = _np.maximum(
+                        shadow_a, _np.where(in_y, _np.exp(-(((dx - 2.2 * ss) / sh_sig) ** 2)) * 0.40, 0.0)
+                    ).astype(np.float32)
+                for sy in ([y0] if ry > 0.005 else []) + ([y1] if ry + rh < 0.995 else []):
+                    in_x = (xs >= x0 - lh) & (xs <= x1 + lh)
+                    dy = (ys - sy).astype(np.float32)
+                    line_a = _np.maximum(line_a, _np.where(in_x, _stroke_alpha(dy, lh, aa), 0.0)).astype(np.float32)
+                    shadow_a = _np.maximum(
+                        shadow_a, _np.where(in_x, _np.exp(-(((dy - 2.2 * ss) / sh_sig) ** 2)) * 0.40, 0.0)
+                    ).astype(np.float32)
+            col_u = _lerp_hex(color0, c1, u)
+            s_proc.stdin.write(_compose_line_over_shadow(line_a, shadow_a, col_u, downsample_2x=True).tobytes())
+            if c_proc is not None and c_proc.stdin is not None:
+                if is_vslide:
+                    sx_cut = (rects0[0].w + (rects1[0].w - rects0[0].w) * u) * sw
+                    alpha_c = _smoothstep(sx_cut - aa * 0.5, sx_cut + aa * 0.5, xs)
+                else:
+                    sy_cut = (rects0[0].h + (rects1[0].h - rects0[0].h) * u) * sh_px
+                    alpha_c = _smoothstep(sy_cut - aa * 0.5, sy_cut + aa * 0.5, ys)
+                alpha_ds = _downsample_2x_gray(_np.broadcast_to(alpha_c, (sh_px, sw)).astype(np.float32))
+                c_proc.stdin.write(_np.clip(np.rint(alpha_ds * 255.0), 0, 255).astype(np.uint8).tobytes())
+    finally:
+        s_proc.stdin.close()
+        if c_proc is not None and c_proc.stdin is not None:
+            c_proc.stdin.close()
+        if s_proc.wait() != 0:
+            raise RuntimeError("animated seams ffmpeg encode failed")
+        if c_proc is not None and c_proc.wait() != 0:
+            raise RuntimeError("animated slide mask ffmpeg encode failed")
+
+    return seams_path, clip_path
+
+
+_FESTIVE_HAT_STYLES: tuple[str, ...] = (
+    "classic_santa",
+    "tall_santa",
+    "nordic_santa",
+    "elf_green",
+    "elf_striped",
+    "reindeer_antlers",
+)
+
+
+def _make_santa_hat_sprite(
+    size: int = 256,
+    *,
+    flip: bool = False,
+    style: str = "classic_santa",
+) -> NDArray[np.float32]:
+    """Render a 2x-supersampled, antialiased 3D-style festive headwear RGBA float32 sprite `(size, size, 4)` in `[0, 1]`.
+    Supports `classic_santa`, `tall_santa`, `nordic_santa`, `elf_green`, `elf_striped`, and `reindeer_antlers`.
+    Forehead brim bottom-centre anchor is at `(0.50 * size, 0.80 * size)`, brim width `~0.62 * size`."""
+    ss_n = size * 2
+    ys = (_np.arange(ss_n, dtype=np.float32) + 0.5)[:, None] / ss_n
+    xs = (_np.arange(ss_n, dtype=np.float32) + 0.5)[None, :] / ss_n
+    if flip:
+        xs = 1.0 - xs
+    r = _np.zeros((ss_n, ss_n), dtype=np.float32)
+    g = _np.zeros((ss_n, ss_n), dtype=np.float32)
+    b = _np.zeros((ss_n, ss_n), dtype=np.float32)
+    a = _np.zeros((ss_n, ss_n), dtype=np.float32)
+
+    def _over(
+        cr: float | NDArray[np.float32],
+        cg: float | NDArray[np.float32],
+        cb: float | NDArray[np.float32],
+        ca: NDArray[np.float32],
+    ) -> None:
+        nonlocal r, g, b, a
+        inv = 1.0 - ca
+        r = cr * ca + r * inv
+        g = cg * ca + g * inv
+        b = cb * ca + b * inv
+        a = ca + a * inv
+
+    def _ss_arr(
+        e0: float | NDArray[np.float32], e1: float | NDArray[np.float32], x: NDArray[np.float32]
+    ) -> NDArray[np.float32]:
+        t = _np.clip((x - e0) / _np.maximum(1e-6, e1 - e0), 0.0, 1.0)
+        return (t * t * (3.0 - 2.0 * t)).astype(np.float32)
+
+    f_x = _np.clip((xs - 0.50) / 0.30, -1.2, 1.2)
+    brim_cy = 0.78 - 0.028 * (1.0 - _np.minimum(1.0, f_x**2))
+
+    if style == "reindeer_antlers":
+        hb_cy = 0.79 - 0.045 * (1.0 - _np.minimum(1.0, f_x**2))
+        sh_a = (0.28 * _np.exp(-0.5 * (((xs - 0.50) / 0.30) ** 2 + ((ys - (hb_cy + 0.04)) / 0.035) ** 2))).astype(
+            np.float32
+        )
+        _over(0.05, 0.02, 0.02, sh_a)
+
+        def _cap_seg(
+            p0: tuple[float, float], p1: tuple[float, float], r0: float, r1: float
+        ) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+            d_m = _np.full((ss_n, ss_n), 1e9, dtype=np.float32)
+            s_m = _np.zeros((ss_n, ss_n), dtype=np.float32)
+            for si in range(26):
+                t = si / 25.0
+                cx = p0[0] + (p1[0] - p0[0]) * t
+                cy = p0[1] + (p1[1] - p0[1]) * t
+                rad = r0 + (r1 - r0) * t
+                d = _np.sqrt((xs - cx) ** 2 + (ys - cy) ** 2) - rad
+                bt = d < d_m
+                d_m = _np.where(bt, d, d_m)
+                s_m = _np.where(bt, (xs - cx) / max(0.01, rad), s_m)
+            return d_m, s_m
+
+        ant_d = _np.full((ss_n, ss_n), 1e9, dtype=np.float32)
+        ant_s = _np.zeros((ss_n, ss_n), dtype=np.float32)
+        for side in (-1.0, 1.0):
+            for p0_a, p1_a, r0_a, r1_a in (
+                ((0.50 + side * 0.14, 0.74), (0.50 + side * 0.24, 0.52), 0.034, 0.028),
+                ((0.50 + side * 0.24, 0.52), (0.50 + side * 0.33, 0.30), 0.028, 0.020),
+                ((0.50 + side * 0.33, 0.30), (0.50 + side * 0.30, 0.16), 0.020, 0.013),
+                ((0.50 + side * 0.21, 0.58), (0.50 + side * 0.13, 0.41), 0.022, 0.013),
+                ((0.50 + side * 0.27, 0.45), (0.50 + side * 0.40, 0.36), 0.021, 0.012),
+                ((0.50 + side * 0.32, 0.32), (0.50 + side * 0.22, 0.22), 0.018, 0.011),
+            ):
+                d_s, sd_s = _cap_seg(p0_a, p1_a, r0_a, r1_a)
+                bt = d_s < ant_d
+                ant_d = _np.where(bt, d_s, ant_d)
+                ant_s = _np.where(bt, sd_s, ant_s)
+        ant_a = (1.0 - _ss_arr(-0.005, 0.005, ant_d)).astype(np.float32)
+        lit_a = _np.clip(0.82 - 0.30 * ant_s, 0.38, 1.08)
+        _over(
+            _np.clip(0.56 * lit_a, 0.0, 1.0), _np.clip(0.34 * lit_a, 0.0, 1.0), _np.clip(0.18 * lit_a, 0.0, 1.0), ant_a
+        )
+
+        hb_d = _np.abs(ys - hb_cy) - 0.032
+        hb_x = 1.0 - _ss_arr(0.28, 0.31, _np.abs(xs - 0.50))
+        hb_a = ((1.0 - _ss_arr(-0.005, 0.005, hb_d)) * hb_x).astype(np.float32)
+        hblit = _np.clip(0.88 - 0.22 * _np.abs(f_x), 0.5, 1.0)
+        _over(0.82 * hblit, 0.11 * hblit, 0.14 * hblit, hb_a)
+
+        for side in (-1.0, 1.0):
+            lx = (xs - (0.50 + side * 0.065)) * math.cos(side * 0.35) + (ys - 0.74) * math.sin(side * 0.35)
+            ly = -(xs - (0.50 + side * 0.065)) * math.sin(side * 0.35) + (ys - 0.74) * math.cos(side * 0.35)
+            ld = _np.sqrt((lx / 0.060) ** 2 + (ly / 0.028) ** 2) - 1.0
+            _over(0.11, 0.52, 0.21, (1.0 - _ss_arr(-0.08, 0.08, ld)).astype(np.float32))
+        for bx_p, by_p in ((0.50, 0.735), (0.478, 0.755), (0.522, 0.755)):
+            bd = _np.sqrt((xs - bx_p) ** 2 + (ys - by_p) ** 2) - 0.022
+            ba = (1.0 - _ss_arr(-0.004, 0.004, bd)).astype(np.float32)
+            hl = _np.exp(-0.5 * (((xs - (bx_p - 0.007)) / 0.008) ** 2 + ((ys - (by_p - 0.007)) / 0.008) ** 2))
+            _over(
+                _np.clip(0.88 + 0.15 * hl, 0.0, 1.0),
+                _np.clip(0.10 + 0.30 * hl, 0.0, 1.0),
+                _np.clip(0.12 + 0.25 * hl, 0.0, 1.0),
+                ba,
+            )
+    else:
+        # 1. Soft forehead cast shadow just under brim
+        sh_a = (0.34 * _np.exp(-0.5 * (((xs - 0.50) / 0.30) ** 2 + ((ys - (brim_cy + 0.055)) / 0.045) ** 2))).astype(
+            np.float32
+        )
+        _over(0.05, 0.02, 0.02, sh_a)
+
+        # 2. Curved cone spine per style
+        if style == "tall_santa":
+            p0, p1, p2, p3 = (0.50, 0.77), (0.45, 0.16), (0.64, 0.08), (0.77, 0.28)
+            base_rad, tip_rad = 0.270, 0.028
+        elif style == "nordic_santa":
+            p0, p1, p2, p3 = (0.50, 0.77), (0.40, 0.32), (0.68, 0.22), (0.87, 0.56)
+            base_rad, tip_rad = 0.280, 0.032
+        elif style == "elf_green":
+            p0, p1, p2, p3 = (0.50, 0.77), (0.46, 0.22), (0.66, 0.10), (0.88, 0.34)
+            base_rad, tip_rad = 0.265, 0.018
+        elif style == "elf_striped":
+            p0, p1, p2, p3 = (0.50, 0.77), (0.42, 0.18), (0.72, 0.08), (0.86, 0.42)
+            base_rad, tip_rad = 0.265, 0.018
+        else:
+            p0, p1, p2, p3 = (0.50, 0.77), (0.43, 0.28), (0.71, 0.17), (0.85, 0.49)
+            base_rad, tip_rad = 0.275, 0.030
+
+        cap_d = _np.full((ss_n, ss_n), 1e9, dtype=np.float32)
+        cap_u = _np.zeros((ss_n, ss_n), dtype=np.float32)
+        cap_side = _np.zeros((ss_n, ss_n), dtype=np.float32)
+        for i in range(46):
+            t = i / 45.0
+            u = 1.0 - t
+            cx = u**3 * p0[0] + 3 * u**2 * t * p1[0] + 3 * u * t**2 * p2[0] + t**3 * p3[0]
+            cy = u**3 * p0[1] + 3 * u**2 * t * p1[1] + 3 * u * t**2 * p2[1] + t**3 * p3[1]
+            rad = base_rad * ((1.0 - t) ** 0.92) + tip_rad * t
+            d = _np.sqrt((xs - cx) ** 2 + (ys - cy) ** 2) - rad
+            better = d < cap_d
+            cap_d = _np.where(better, d, cap_d)
+            cap_u = _np.where(better, t, cap_u)
+            cap_side = _np.where(better, (xs - cx) / max(0.02, rad), cap_side)
+        above_brim = (1.0 - _ss_arr(brim_cy - 0.012, brim_cy + 0.012, ys)).astype(np.float32)
+        cap_a = ((1.0 - _ss_arr(-0.005, 0.005, cap_d)) * above_brim).astype(np.float32)
+        lit = _np.clip(0.78 - 0.28 * cap_side - 0.14 * (cap_u - 0.35) ** 2, 0.32, 1.06)
+
+        if style == "elf_green":
+            _over(_np.clip(0.11 * lit, 0.0, 1.0), _np.clip(0.58 * lit, 0.0, 1.0), _np.clip(0.24 * lit, 0.0, 1.0), cap_a)
+        elif style == "elf_striped":
+            stripe = _np.sin((cap_u * 6.5 + cap_side * 0.25) * math.pi) > 0.0
+            _over(
+                _np.clip(_np.where(stripe, 0.84 * lit, 0.12 * lit), 0.0, 1.0),
+                _np.clip(_np.where(stripe, 0.13 * lit * lit, 0.56 * lit), 0.0, 1.0),
+                _np.clip(_np.where(stripe, 0.14 * lit * lit, 0.23 * lit), 0.0, 1.0),
+                cap_a,
+            )
+        elif style == "nordic_santa":
+            _over(
+                _np.clip(0.64 * lit, 0.0, 1.0),
+                _np.clip(0.08 * lit * lit, 0.0, 1.0),
+                _np.clip(0.18 * lit * lit, 0.0, 1.0),
+                cap_a,
+            )
+        else:
+            _over(
+                _np.clip(0.86 * lit, 0.0, 1.0),
+                _np.clip(0.11 * lit * lit, 0.0, 1.0),
+                _np.clip(0.13 * lit * lit, 0.0, 1.0),
+                cap_a,
+            )
+
+        if style == "tall_santa":
+            band_a = (cap_a * (1.0 - _ss_arr(0.014, 0.022, _np.abs(ys - (brim_cy - 0.068))))).astype(np.float32)
+            _over(0.95 * lit, 0.78 * lit, 0.28 * lit, band_a)
+
+        # 3. Brim: elf zig-zag collar OR plush fur brim
+        if style in ("elf_green", "elf_striped"):
+            zig = 0.048 * _np.abs(((f_x * 3.5 + 10.0) % 1.0) * 2.0 - 1.0)
+            in_x = 1.0 - _ss_arr(0.295, 0.315, _np.abs(xs - 0.50))
+            top_e = _ss_arr(brim_cy - 0.075, brim_cy - 0.055, ys)
+            bot_e = 1.0 - _ss_arr(brim_cy + 0.015 + zig, brim_cy + 0.032 + zig, ys)
+            col_a = (in_x * top_e * bot_e).astype(np.float32)
+            clit = _np.clip(0.88 - 0.18 * _np.abs(f_x), 0.55, 1.0)
+            if style == "elf_green":
+                _over(0.84 * clit, 0.13 * clit, 0.15 * clit, col_a)
+            else:
+                _over(0.13 * clit, 0.56 * clit, 0.24 * clit, col_a)
+            for tk in range(-3, 4):
+                tx_p = 0.50 + (tk / 3.5) * 0.30
+                ty_p = 0.78 - 0.028 * (1.0 - min(1.0, (tk / 3.5) ** 2)) + 0.055
+                da = (1.0 - _ss_arr(0.010, 0.016, _np.sqrt((xs - tx_p) ** 2 + (ys - ty_p) ** 2))).astype(np.float32)
+                _over(0.98, 0.84, 0.32, da)
+        else:
+            brim_d = _np.full((ss_n, ss_n), 1e9, dtype=np.float32)
+            brim_y_rel = _np.zeros((ss_n, ss_n), dtype=np.float32)
+            for k in range(15):
+                f = (k / 14.0) * 2.0 - 1.0
+                bx = 0.50 + f * 0.295
+                by = 0.78 - 0.028 * (1.0 - f * f) + 0.006 * math.sin(k * 2.3)
+                br = 0.062 + 0.009 * math.cos(k * 1.9)
+                d = _np.sqrt((xs - bx) ** 2 + (ys - by) ** 2) - br
+                better = d < brim_d
+                brim_d = _np.where(better, d, brim_d)
+                brim_y_rel = _np.where(better, (ys - by) / br, brim_y_rel)
+            brim_a = (1.0 - _ss_arr(-0.006, 0.006, brim_d)).astype(np.float32)
+            fur_l = _np.clip(0.97 - 0.14 * _np.maximum(0.0, brim_y_rel), 0.76, 1.0)
+            tint = (0.98, 0.94, 0.86) if style == "nordic_santa" else (0.99, 0.97, 0.94)
+            _over(fur_l * tint[0], fur_l * tint[1], fur_l * tint[2], brim_a)
+
+        # 4. Tip: 3D gold jingle bell (elves) OR fluffy pom-pom (Santas)
+        tx_tip, ty_tip = p3[0] + 0.01, p3[1] + 0.015
+        if style in ("elf_green", "elf_striped"):
+            bd = _np.sqrt((xs - tx_tip) ** 2 + (ys - ty_tip) ** 2) - 0.044
+            ba = (1.0 - _ss_arr(-0.005, 0.005, bd)).astype(np.float32)
+            hl = _np.exp(-0.5 * (((xs - (tx_tip - 0.015)) / 0.016) ** 2 + ((ys - (ty_tip - 0.015)) / 0.016) ** 2))
+            b_lit = _np.clip(0.75 + 0.35 * hl - 0.25 * (ys - ty_tip) / 0.045, 0.35, 1.1)
+            _over(
+                _np.clip(0.98 * b_lit, 0.0, 1.0), _np.clip(0.80 * b_lit, 0.0, 1.0), _np.clip(0.24 * b_lit, 0.0, 1.0), ba
+            )
+        else:
+            pom_d = _np.full((ss_n, ss_n), 1e9, dtype=np.float32)
+            pom_y = _np.zeros((ss_n, ss_n), dtype=np.float32)
+            for k in range(9):
+                ang = 2.0 * math.pi * k / 9.0
+                px = tx_tip + (0.025 * math.cos(ang) if k > 0 else 0.0)
+                py = ty_tip + (0.025 * math.sin(ang) if k > 0 else 0.0)
+                pr = 0.050 if k == 0 else 0.034
+                d = _np.sqrt((xs - px) ** 2 + (ys - py) ** 2) - pr
+                better = d < pom_d
+                pom_d = _np.where(better, d, pom_d)
+                pom_y = _np.where(better, (ys - ty_tip) / 0.065, pom_y)
+            pom_a = (1.0 - _ss_arr(-0.006, 0.006, pom_d)).astype(np.float32)
+            pom_l = _np.clip(0.98 - 0.15 * _np.maximum(0.0, pom_y), 0.75, 1.0)
+            tint = (0.98, 0.94, 0.86) if style == "nordic_santa" else (0.99, 0.97, 0.94)
+            _over(pom_l * tint[0], pom_l * tint[1], pom_l * tint[2], pom_a)
+
+    # Box-downsample premultiplied 2x RGBA -> `size x size` for razor-sharp antialiased edges
+    r_ds = r.reshape(size, 2, size, 2).mean(axis=(1, 3))
+    g_ds = g.reshape(size, 2, size, 2).mean(axis=(1, 3))
+    b_ds = b.reshape(size, 2, size, 2).mean(axis=(1, 3))
+    a_ds = a.reshape(size, 2, size, 2).mean(axis=(1, 3))
+    safe = _np.maximum(a_ds, 1e-5)
+    out = _np.zeros((size, size, 4), dtype=np.float32)
+    out[..., 0] = _np.where(a_ds > 1e-5, r_ds / safe, 0.0)
+    out[..., 1] = _np.where(a_ds > 1e-5, g_ds / safe, 0.0)
+    out[..., 2] = _np.where(a_ds > 1e-5, b_ds / safe, 0.0)
+    out[..., 3] = _np.clip(a_ds, 0.0, 1.0)
+    return out
+
+
+def _interp_face_track(
+    track_samples: Sequence[_FaceSample],
+    t_src: float,
+    max_gap: float = 0.65,
+) -> tuple[float, float, float, float] | None:
+    """Linearly interpolate a face track's `(x1, y1, x2, y2)` box at `t_src` if within `max_gap` of a detection."""
+    if not track_samples:
+        return None
+    if t_src < track_samples[0].time - max_gap or t_src > track_samples[-1].time + max_gap:
+        return None
+    if t_src <= track_samples[0].time:
+        return track_samples[0].box
+    if t_src >= track_samples[-1].time:
+        return track_samples[-1].box
+    lo, hi = 0, len(track_samples) - 1
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if track_samples[mid].time <= t_src:
+            lo = mid
+        else:
+            hi = mid
+    a, b = track_samples[lo], track_samples[hi]
+    if b.time - a.time > max_gap * 2.5:
+        if t_src - a.time <= max_gap:
+            return a.box
+        if b.time - t_src <= max_gap:
+            return b.box
+        return None
+    u = (t_src - a.time) / max(1e-6, b.time - a.time)
+    return (
+        a.box[0] + (b.box[0] - a.box[0]) * u,
+        a.box[1] + (b.box[1] - a.box[1]) * u,
+        a.box[2] + (b.box[2] - a.box[2]) * u,
+        a.box[3] + (b.box[3] - a.box[3]) * u,
+    )
+
+
+def _gaussian_smooth_track(
+    raw_boxes: Sequence[tuple[float, float, float, float] | None],
+    fps: float,
+    *,
+    pos_sigma_s: float = 0.24,
+    size_sigma_s: float = 0.50,
+) -> list[tuple[float, float, float, float] | None]:
+    """Apply C-infinity Gaussian temporal smoothing to `(cx, top_y, fw, fh)` so face-tracked overlays glide
+    smoothly with zero detection-cadence judder or box-size breathing."""
+    n = len(raw_boxes)
+    sig_p = max(1.0, pos_sigma_s * fps)
+    sig_s = max(1.5, size_sigma_s * fps)
+    rad_p = math.ceil(sig_p * 2.5)
+    rad_s = math.ceil(sig_s * 2.5)
+    # Pre-convert to (cx, top_y, fw, fh)
+    pts: list[tuple[float, float, float, float] | None] = [
+        (0.5 * (b[0] + b[2]), b[1], b[2] - b[0], b[3] - b[1]) if b is not None else None for b in raw_boxes
+    ]
+    out: list[tuple[float, float, float, float] | None] = []
+    for i in range(n):
+        if pts[i] is None:
+            out.append(None)
+            continue
+        wp_sum = cx_sum = ty_sum = 0.0
+        for j in range(max(0, i - rad_p), min(n, i + rad_p + 1)):
+            pj = pts[j]
+            if pj is None:
+                continue
+            w = math.exp(-0.5 * ((j - i) / sig_p) ** 2)
+            wp_sum += w
+            cx_sum += w * pj[0]
+            ty_sum += w * pj[1]
+        ws_sum = fw_sum = fh_sum = 0.0
+        for j in range(max(0, i - rad_s), min(n, i + rad_s + 1)):
+            pj = pts[j]
+            if pj is None:
+                continue
+            w = math.exp(-0.5 * ((j - i) / sig_s) ** 2)
+            ws_sum += w
+            fw_sum += w * pj[2]
+            fh_sum += w * pj[3]
+        out.append((cx_sum / wp_sum, ty_sum / wp_sum, fw_sum / ws_sum, fh_sum / ws_sum))
+    return out
+
+
+def _has_real_festive_headwear(
+    exe: str,
+    src: Source,
+    tile: VisionTileOut,
+    group: Sequence[_FaceSample],
+    fps: float,
+) -> bool:
+    """Check 3 timestamps across the tile in a tall crown strip above the forehead to reliably skip anyone
+    already wearing a real Santa hat (including thick white-brimmed hats) or red antlers."""
+    c0 = tile.crop
+    c1 = tile.crop_end or tile.crop
+    dur_src = max(0.05, tile.src_end - tile.src_start)
+    for frac in (0.2, 0.5, 0.8):
+        t_s = tile.src_start + dur_src * frac
+        box = _interp_face_track(group, t_s, max_gap=0.8)
+        if box is None:
+            continue
+        cc = RectOut(
+            x=c0.x + (c1.x - c0.x) * frac,
+            y=c0.y + (c1.y - c0.y) * frac,
+            w=max(1e-4, c0.w + (c1.w - c0.w) * frac),
+            h=max(1e-4, c0.h + (c1.h - c0.h) * frac),
+        )
+        rgb = (
+            _decode_pip_clip_rgb(
+                exe,
+                src.path,
+                src_start=t_s,
+                dur_s=0.08,
+                crop=cc,
+                tw=280,
+                th=210,
+                fps=fps,
+                speed=tile.speed,
+                n_frames=1,
+            )[0].astype(np.float32)
+            / 255.0
+        )
+        mh, mw, _ = rgb.shape
+        nx1 = (box[0] - cc.x) / cc.w
+        nx2 = (box[2] - cc.x) / cc.w
+        ny1 = (box[1] - cc.y) / cc.h
+        ny2 = (box[3] - cc.y) / cc.h
+        fw_m = (nx2 - nx1) * mw
+        fh_m = (ny2 - ny1) * mh
+        if fw_m < 10.0 or fh_m < 10.0:
+            continue
+        cx_m = 0.5 * (nx1 + nx2) * mw
+        top_m = ny1 * mh
+        # Tall crown region catches red velvet cap even above a thick white fur brim, plus red antlers
+        cy0 = max(0, int(top_m - 0.78 * fh_m))
+        cy1 = max(cy0 + 1, int(top_m + 0.04 * fh_m))
+        cx0 = max(0, int(cx_m - 0.45 * fw_m))
+        cx1 = min(mw, int(cx_m + 0.45 * fw_m))
+        if cy1 <= cy0 or cx1 <= cx0:
+            continue
+        crown = rgb[cy0:cy1, cx0:cx1]
+        if crown.size == 0:
+            continue
+        r_ch, g_ch, b_ch = crown[..., 0], crown[..., 1], crown[..., 2]
+        red_diff = r_ch - _np.maximum(g_ch, b_ch)
+        mean_red = float(_np.mean(red_diff))
+        red_frac = float(_np.mean((r_ch > 0.38) & (red_diff > 0.14)))
+        if mean_red > 0.10 or red_frac >= 0.055:
+            return True
+    return False
+
+
+def _write_tile_santa_hats_overlay(
+    exe: str,
+    tile: VisionTileOut,
+    src: Source,
+    face_samples: Sequence[_FaceSample],
+    *,
+    tw: int,
+    th: int,
+    seg_frames: int,
+    fps: float,
+    hat_wardrobe: Sequence[tuple[NDArray[np.float32], NDArray[np.float32]]],
+    directory: str,
+    tag: str,
+) -> str | None:
+    """Stream a full-native-resolution `(tw, th)` antialiased RGBA festive headwear overlay for one tile (applied BEFORE
+    masking, PiP overlays, and split dividers), with Gaussian temporal smoothing & sub-pixel bilinear placement."""
+    if seg_frames < 2 or not face_samples or not hat_wardrobe:
+        return None
+    by_tid: dict[int, list[_FaceSample]] = {}
+    for f in face_samples:
+        if f.score >= 0.45 and tile.src_start - 1.2 <= f.time <= tile.src_end + 1.2:
+            by_tid.setdefault(f.track_id, []).append(f)
+    if not by_tid:
+        return None
+
+    spd = tile.speed if tile.speed > 0.0 else 1.0
+    eligible: list[tuple[int, list[tuple[float, float, float, float] | None]]] = []
+    for tid, group in by_tid.items():
+        group.sort(key=lambda x: x.time)
+        if _has_real_festive_headwear(exe, src, tile, group, fps):
+            continue
+        raw_boxes = [
+            _interp_face_track(group, tile.src_start + (fi / fps) * spd, max_gap=0.55) for fi in range(seg_frames)
+        ]
+        if not any(b is not None for b in raw_boxes):
+            continue
+        eligible.append((tid, _gaussian_smooth_track(raw_boxes, fps, pos_sigma_s=0.24, size_sigma_s=0.50)))
+    if not eligible:
+        return None
+
+    spr_max = float(hat_wardrobe[0][0].shape[0] - 1)
+    n_styles = len(hat_wardrobe)
+    c0 = tile.crop
+    c1 = tile.crop_end or tile.crop
+    out_path = os.path.join(directory, f"hats-{tag}.mkv")
+    proc = _open_lossless_rgba_writer(exe, out_path, tw, th, fps, pix_fmt="rgba")
+    if proc.stdin is None:
+        raise media.MediaError("ffmpeg stdin unavailable for tile Santa hats")
+
+    try:
+        for fi in range(seg_frames):
+            u = fi / max(1, seg_frames - 1)
+            eu = _eval_ease(u, tile.motion_ease)
+            cx_c = c0.x + (c1.x - c0.x) * eu
+            cy_c = c0.y + (c1.y - c0.y) * eu
+            cw_c = max(1e-4, c0.w + (c1.w - c0.w) * eu)
+            ch_c = max(1e-4, c0.h + (c1.h - c0.h) * eu)
+            canvas = _np.zeros((th, tw, 4), dtype=np.float32)
+
+            for tid, sm_tracks in eligible:
+                pt = sm_tracks[fi]
+                if pt is None:
+                    continue
+                fcx, ftop, ffw, ffh = pt
+                fw_px = (ffw / cw_c) * tw
+                fh_px = (ffh / ch_c) * th
+                if fw_px < 46.0:
+                    continue
+                cx_px = ((fcx - cx_c) / cw_c) * tw
+                top_px = ((ftop - cy_c) / ch_c) * th
+                hat_sz_f = max(44.0, (fw_px * 1.32) / 0.62)
+                # Deterministic per-person style & droop direction so neighbours get distinct hats/elves/antlers!
+                st_idx = (tile.source_id * 5 + tid * 3) % n_styles
+                flip_i = (tile.source_id + tid) % 2
+                spr = hat_wardrobe[st_idx][flip_i]
+                # True sub-pixel floating-point anchor (no integer-pixel snapping -> zero judder!)
+                x0_f = cx_px - 0.50 * hat_sz_f
+                y0_f = top_px + 0.04 * fh_px - 0.80 * hat_sz_f
+                yy0 = max(0, math.floor(y0_f))
+                yy1 = min(th, math.ceil(y0_f + hat_sz_f))
+                xx0 = max(0, math.floor(x0_f))
+                xx1 = min(tw, math.ceil(x0_f + hat_sz_f))
+                if yy1 <= yy0 or xx1 <= xx0:
+                    continue
+                sy = ((_np.arange(yy0, yy1, dtype=np.float32) + 0.5 - y0_f) / hat_sz_f * spr_max)[:, None]
+                sx = ((_np.arange(xx0, xx1, dtype=np.float32) + 0.5 - x0_f) / hat_sz_f * spr_max)[None, :]
+                samp = _bilinear_sample_rgba(
+                    spr,
+                    _np.broadcast_to(sx, (yy1 - yy0, xx1 - xx0)),
+                    _np.broadcast_to(sy, (yy1 - yy0, xx1 - xx0)),
+                )
+                ha = samp[..., 3]
+                inv = 1.0 - ha
+                sub = canvas[yy0:yy1, xx0:xx1]
+                out_a = ha + sub[..., 3] * inv
+                safe_a = _np.maximum(out_a, 1e-5)
+                for ch_i in range(3):
+                    sub[..., ch_i] = _np.where(
+                        out_a > 1e-5,
+                        (samp[..., ch_i] * ha + sub[..., ch_i] * sub[..., 3] * inv) / safe_a,
+                        0.0,
+                    )
+                sub[..., 3] = _np.clip(out_a, 0.0, 1.0)
+            proc.stdin.write(_np.clip(canvas * 255.0, 0.0, 255.0).astype(np.uint8).tobytes())
+    finally:
+        proc.stdin.close()
+        rc = proc.wait()
+        if rc != 0:
+            raise media.MediaError(f"ffmpeg tile Santa hats encoder failed (rc={rc})")
+    return out_path
+
+
+def _write_snowfall_overlay(
+    exe: str,
+    seg_start: float,
+    *,
+    w: int,
+    h: int,
+    seg_frames: int,
+    fps: float,
+    directory: str,
+    tag: str,
+) -> str | None:
+    """Stream a continuous world-time 3-layer parallax soft-bokeh snowfall RGBA overlay."""
+    if seg_frames < 2:
+        return None
+    ow = max(2, (w // 2) - ((w // 2) % 2))
+    oh = max(2, (h // 2) - ((h // 2) % 2))
+    rng_s = random.Random(20251225)  # noqa: S311
+    flakes: list[tuple[float, float, float, float, float, float, float, float]] = []
+    for _layer, count, vy_lo, vy_hi, rad_lo, rad_hi, al_lo, al_hi in (
+        (0, 38, 0.045, 0.075, 1.4, 2.4, 0.24, 0.40),
+        (1, 26, 0.085, 0.135, 2.5, 3.8, 0.42, 0.62),
+        (2, 14, 0.145, 0.210, 4.0, 5.8, 0.58, 0.78),
+    ):
+        for _ in range(count):
+            flakes.append(
+                (
+                    rng_s.random(),
+                    rng_s.random(),
+                    rng_s.uniform(vy_lo, vy_hi),
+                    rng_s.uniform(-0.015, 0.025),
+                    rng_s.uniform(0.008, 0.026),
+                    rng_s.uniform(0.6, 1.6),
+                    rng_s.uniform(rad_lo, rad_hi),
+                    rng_s.uniform(al_lo, al_hi),
+                )
+            )
+    stamps: dict[int, NDArray[np.float32]] = {}
+    for sr in range(2, 8):
+        gy, gx = _np.mgrid[-sr : sr + 1, -sr : sr + 1].astype(np.float32)
+        stamps[sr] = _np.exp(-0.5 * (gx * gx + gy * gy) / max(0.5, (sr * 0.48) ** 2)).astype(np.float32)
+
+    out_path = os.path.join(directory, f"snow-{tag}.mkv")
+    proc = _open_lossless_rgba_writer(exe, out_path, ow, oh, fps, pix_fmt="rgba")
+    if proc.stdin is None:
+        raise media.MediaError("ffmpeg stdin unavailable for snowfall")
+    try:
+        for fi in range(seg_frames):
+            t_world = seg_start + fi / fps
+            snow_env = min(1.0, max(0.25, (t_world - 8.0) / 10.0))
+            snow_a = _np.zeros((oh, ow), dtype=np.float32)
+            for x0_n, y0_n, vy_n, vx_n, amp, freq, rad_f, op in flakes:
+                sr = max(2, min(7, round(rad_f)))
+                fx = round(((x0_n + vx_n * t_world + amp * math.sin(freq * t_world + x0_n * 17.0)) % 1.0) * ow)
+                fy = round(((y0_n + vy_n * t_world) % 1.0) * oh)
+                y0, y1 = max(0, fy - sr), min(oh, fy + sr + 1)
+                x0, x1 = max(0, fx - sr), min(ow, fx + sr + 1)
+                if y1 <= y0 or x1 <= x0:
+                    continue
+                st_sub = stamps[sr][y0 - (fy - sr) : y1 - (fy - sr), x0 - (fx - sr) : x1 - (fx - sr)]
+                snow_a[y0:y1, x0:x1] = _np.maximum(snow_a[y0:y1, x0:x1], st_sub * (op * snow_env))
+            out_u8 = _np.zeros((oh, ow, 4), dtype=np.uint8)
+            out_u8[..., 0] = 248
+            out_u8[..., 1] = 250
+            out_u8[..., 2] = 255
+            out_u8[..., 3] = _np.clip(snow_a * 255.0, 0.0, 255.0).astype(np.uint8)
+            proc.stdin.write(out_u8.tobytes())
+    finally:
+        proc.stdin.close()
+        rc = proc.wait()
+        if rc != 0:
+            raise media.MediaError(f"ffmpeg snowfall encoder failed (rc={rc})")
+    return out_path
+
+
+def _split_slide_exprs(
+    tile: VisionTileOut,
+    tx: int,
+    ty: int,
+    tw: int,
+    th: int,
+    *,
+    slide_d: float = 0.36,
+) -> tuple[str, str]:
+    """Return FFmpeg overlay `(x_expr, y_expr)` sliding a split/diagonal/grid panel independently from its
+    outer screen edge or corner with a smooth ease-out cubic curve (`0 -> slide_d`)."""
+    ease = f"pow(1-min(1,t/{slide_d:.3f}),3)"
+    rx, ry, rw, rh = tile.rect.x, tile.rect.y, tile.rect.w, tile.rect.h
+    if tile.mask in ("diag_tl", "diag_bl", "bezier_l", "wave_l"):
+        return f"'{tx}-{tw}*{ease}'", f"{ty}"
+    if tile.mask in ("diag_br", "diag_tr", "bezier_r", "wave_r"):
+        return f"'{tx}+{tw}*{ease}'", f"{ty}"
+    if rw >= 0.92 and rh < 0.85:
+        # Horizontal split: top slides down from top, bottom slides up from bottom
+        sign_y = "-" if (ry + rh * 0.5) < 0.5 else "+"
+        return f"{tx}", f"'{ty}{sign_y}{th}*{ease}'"
+    if rh >= 0.92 and rw < 0.85:
+        # Vertical split: left slides from left, right slides from right
+        sign_x = "-" if (rx + rw * 0.5) < 0.5 else "+"
+        return f"'{tx}{sign_x}{tw}*{ease}'", f"{ty}"
+    # 3-way / 4-way corner tile: slide diagonally from its nearest corner
+    sign_x = "-" if (rx + rw * 0.5) < 0.5 else "+"
+    sign_y = "-" if (ry + rh * 0.5) < 0.5 else "+"
+    return f"'{tx}{sign_x}{tw}*{ease}'", f"'{ty}{sign_y}{th}*{ease}'"
+
+
+FaceSample = _FaceSample
+face_samples_for_source = _face_samples_for_source
 
 
 def _lut3d_escape(path: str) -> str:
@@ -3787,6 +6279,8 @@ def render_vision_mix(
     origin_s: float = 0.0,
     total_s: float | None = None,
     source_looks: dict[int, Look] | None = None,
+    festive_flair: str = "none",
+    face_samples_by_source: dict[int, Sequence[_FaceSample]] | None = None,
 ) -> None:
     """Composite `segments` (cropped, scaled, LUT-graded, masked, and stacked onto `width x height`) into a silent video
     file at `dest`.
@@ -3800,6 +6294,14 @@ def render_vision_mix(
     w = max(2, width - (width % 2))
     h = max(2, height - (height % 2))
     looks_map = source_looks or {}
+    hat_wardrobe: list[tuple[NDArray[np.float32], NDArray[np.float32]]] = (
+        [
+            (_make_santa_hat_sprite(256, flip=False, style=st), _make_santa_hat_sprite(256, flip=True, style=st))
+            for st in _FESTIVE_HAT_STYLES
+        ]
+        if festive_flair == "festive"
+        else []
+    )
 
     def _encode_black(out_path: str, frames: int) -> None:
         dur_s = frames / fps + 0.5
@@ -3834,37 +6336,110 @@ def render_vision_mix(
         )
 
     with tempfile.TemporaryDirectory(prefix="reels-vm-") as tmp_dir:
-        seg_files: list[str] = []
+        # Each record: (path, base_timeline_frames, tx_in_style, tx_in_frames)
+        seg_records: list[tuple[str, int, str, int]] = []
         emitted_frames = 0
         part_idx = 0
-        for seg in segments:
+        prev_tx_out_frames = 0
+        for seg_idx, seg in enumerate(segments):
             gap_target = round((seg.start - origin_s) * fps)
             gap_frames = gap_target - emitted_frames
             if gap_frames > 0:
                 gap_out = os.path.join(tmp_dir, f"part-{part_idx:04d}.mp4")
                 _encode_black(gap_out, gap_frames)
-                seg_files.append(gap_out)
+                seg_records.append((gap_out, gap_frames, "", 0))
                 part_idx += 1
                 emitted_frames += gap_frames
+                prev_tx_out_frames = 0
             seg_target = round((seg.end - origin_s) * fps)
-            seg_frames = max(1, seg_target - emitted_frames)
+            base_frames = max(1, seg_target - emitted_frames)
+            tx_in_style = seg.transition_in if prev_tx_out_frames > 0 else ""
+            tx_in_frames = prev_tx_out_frames if tx_in_style else 0
+
+            # Peek ahead: if the next contiguous segment requests an xfade transition, render extra tail handle
+            # frames on this segment so xfade overlaps the handle with the next segment at 0.000 ms timeline drift!
+            tx_out_frames = 0
+            if seg_idx + 1 < len(segments):
+                nxt_seg = segments[seg_idx + 1]
+                if (
+                    abs(nxt_seg.start - seg.end) <= 0.05
+                    and nxt_seg.transition_in
+                    and nxt_seg.transition_dur > 0.0
+                    and base_frames >= 12
+                ):
+                    nxt_frames = max(1, round((nxt_seg.end - origin_s) * fps) - seg_target)
+                    if nxt_frames >= 12:
+                        tx_out_frames = max(
+                            2, min(round(nxt_seg.transition_dur * fps), base_frames // 3, nxt_frames // 3)
+                        )
+
+            seg_frames = base_frames + tx_out_frames + (2 if tx_out_frames > 0 else 0)
             seg_dur = seg_frames / fps
             seg_out = os.path.join(tmp_dir, f"part-{part_idx:04d}.mp4")
             part_idx += 1
+            use_split_slide = (
+                seg_idx > 0
+                and seg.layout in ("split", "diagonal", "weighted")
+                and len(seg.tiles) >= 2
+                and base_frames >= 16
+                and bool(seg_records)
+                and not tx_in_style
+            )
             cmd: list[str] = [exe, "-nostdin", "-hide_banner", "-v", "error", "-y"]
-            cmd += ["-f", "lavfi", "-t", f"{seg_dur + 0.5:.6f}", "-i", f"color=c=black:s={w}x{h}:r={fps:.4f}"]
+            if use_split_slide:
+                cmd += ["-sseof", f"-{max(0.15, 2.0 / fps):.3f}", "-i", seg_records[-1][0]]
+            else:
+                cmd += ["-f", "lavfi", "-t", f"{seg_dur + 0.5:.6f}", "-i", f"color=c=black:s={w}x{h}:r={fps:.4f}"]
             in_idx = 1
 
             fc: list[str] = []
             has_overlays = len(seg.tiles) > 1 or any(t.mask != "rect" for t in seg.tiles)
-            if has_overlays:
+            if use_split_slide:
+                fc.append(
+                    f"[0:v]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={seg_dur + 0.5:.4f},fps={fps:.4f},format=rgba[bg0]"
+                )
+                prev = "[bg0]"
+            elif has_overlays:
                 # Composite all masks, curved dividers, coloured lines, and drop shadows in full 4:4:4 RGB
                 # before converting once to yuv420p at [vout], avoiding 4:2:0 chroma stair-stepping on thin lines.
                 fc.append("[0:v]format=rgba[bg0]")
                 prev = "[bg0]"
             else:
                 prev = "[0:v]"
-            ov_fmt = ":format=rgb" if has_overlays else ""
+            ov_fmt = ":format=rgb" if (has_overlays or use_split_slide) else ""
+
+            # Precompute animated split seams + optional sliding clip mask for rectangular multi-tile splits
+            is_rect_split = len(seg.tiles) > 1 and all(t.mask == "rect" for t in seg.tiles)
+            anim_split_seams: str | None = None
+            anim_slide_clip: str | None = None
+            if is_rect_split and seg_frames >= 2:
+                has_slide = any(_rects_differ(t.rect, t.rect_end) for t in seg.tiles)
+                has_seam_anim = has_slide or any(
+                    (t.border_color_end and t.border_color_end != t.border_color)
+                    or abs(t.border_width_scale - t.border_width_scale_end) > 0.01
+                    for t in seg.tiles
+                )
+                if has_seam_anim:
+                    t0_s = seg.tiles[0]
+                    seam_c0 = next((t.border_color for t in seg.tiles if t.border_color), "#F2ECE1")
+                    seam_c1 = next((t.border_color_end for t in seg.tiles if t.border_color_end), "")
+                    anim_split_seams, anim_slide_clip = _write_animated_split_seams_video(
+                        exe,
+                        [t.rect for t in seg.tiles],
+                        [t.rect_end or t.rect for t in seg.tiles],
+                        w,
+                        h,
+                        seg_frames,
+                        fps,
+                        seam_c0,
+                        seam_c1,
+                        t0_s.border_width_scale,
+                        t0_s.border_width_scale_end,
+                        t0_s.motion_ease,
+                        tmp_dir,
+                        f"p{part_idx}",
+                    )
+
             for ti, tile in enumerate(seg.tiles, start=1):
                 src = sources_by_id.get(tile.source_id)
                 if src is None:
@@ -3875,20 +6450,69 @@ def render_vision_mix(
                 vid_in = in_idx
                 cmd += ["-ss", f"{clip_off + tile.src_start:.6f}", "-t", f"{src_read_dur:.6f}", "-i", src.path]
                 in_idx += 1
-                tw = max(2, round(tile.rect.w * w) & ~1)
-                th = max(2, round(tile.rect.h * h) & ~1)
-                tx = max(0, min(w - tw, round(tile.rect.x * w)))
-                ty = max(0, min(h - th, round(tile.rect.y * h)))
-                c = tile.crop
-                crop_f = f"crop=iw*{c.w:.4f}:ih*{c.h:.4f}:iw*{c.x:.4f}:ih*{c.y:.4f}"
-                pts_f = f"setpts=(PTS-STARTPTS)/{spd:.6f}," if abs(spd - 1.0) >= 1e-5 else "setpts=PTS-STARTPTS,"
 
-                base_chain = (
-                    f"[{vid_in}:v]{pts_f}{crop_f},"
-                    f"scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=lanczos,"
-                    f"pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:color=black,"
-                    f"fps={fps:.4f},setsar=1"
-                )
+                # Compute tile canvas placement (for animated sliding/growing tiles, render into the union bbox)
+                if anim_slide_clip is not None and is_rect_split:
+                    # Sliding 2-way split: render each half into its own union rect (never full canvas, which would
+                    # pillarbox a half-width crop with black bars!), and clip tile 2 at the sliding seam in local coords.
+                    r_u0 = tile.rect
+                    r_u1 = tile.rect_end or tile.rect
+                    ux0 = min(r_u0.x, r_u1.x)
+                    uy0 = min(r_u0.y, r_u1.y)
+                    ux1 = max(r_u0.x + r_u0.w, r_u1.x + r_u1.w)
+                    uy1 = max(r_u0.y + r_u0.h, r_u1.y + r_u1.h)
+                    tw = max(2, round((ux1 - ux0) * w) & ~1)
+                    th = max(2, round((uy1 - uy0) * h) & ~1)
+                    tx = max(0, min(w - tw, round(ux0 * w)))
+                    ty = max(0, min(h - th, round(uy0 * h)))
+                    box0_local = None
+                    box1_local = None
+                elif tile.mask != "rect" and _rects_differ(tile.rect, tile.rect_end):
+                    r_u0 = tile.rect
+                    r_u1 = tile.rect_end or tile.rect
+                    ux0 = max(0.0, min(r_u0.x, r_u1.x) - 0.01)
+                    uy0 = max(0.0, min(r_u0.y, r_u1.y) - 0.01)
+                    ux1 = min(1.0, max(r_u0.x + r_u0.w, r_u1.x + r_u1.w) + 0.01)
+                    uy1 = min(1.0, max(r_u0.y + r_u0.h, r_u1.y + r_u1.h) + 0.01)
+                    tw = max(2, round((ux1 - ux0) * w) & ~1)
+                    th = max(2, round((uy1 - uy0) * h) & ~1)
+                    tx = max(0, min(w - tw, round(ux0 * w)))
+                    ty = max(0, min(h - th, round(uy0 * h)))
+                    box0_local = (r_u0.x * w - tx, r_u0.y * h - ty, r_u0.w * w, r_u0.h * h)
+                    box1_local = (r_u1.x * w - tx, r_u1.y * h - ty, r_u1.w * w, r_u1.h * h)
+                else:
+                    tw = max(2, round(tile.rect.w * w) & ~1)
+                    th = max(2, round(tile.rect.h * h) & ~1)
+                    tx = max(0, min(w - tw, round(tile.rect.x * w)))
+                    ty = max(0, min(h - th, round(tile.rect.y * h)))
+                    box0_local = None
+                    box1_local = None
+
+                pts_f = f"setpts=(PTS-STARTPTS)/{spd:.6f}," if abs(spd - 1.0) >= 1e-5 else "setpts=PTS-STARTPTS,"
+                has_pan_zoom = seg_frames >= 4 and tile.crop_end is not None and _rects_differ(tile.crop, tile.crop_end)
+                if has_pan_zoom and tile.crop_end is not None:
+                    sw_src, sh_src = _source_dims(src)
+                    cam_filters = _camera_pan_zoom_filters(
+                        tile.crop,
+                        tile.crop_end,
+                        src_w=sw_src,
+                        src_h=sh_src,
+                        out_w=tw,
+                        out_h=th,
+                        dur_s=seg_dur,
+                        fps=fps,
+                        ease=tile.motion_ease,
+                    )
+                    base_chain = f"[{vid_in}:v]{pts_f}fps={fps:.4f}," + ",".join(cam_filters) + ",setsar=1"
+                else:
+                    c = tile.crop
+                    crop_f = f"crop=iw*{c.w:.4f}:ih*{c.h:.4f}:iw*{c.x:.4f}:ih*{c.y:.4f}"
+                    base_chain = (
+                        f"[{vid_in}:v]{pts_f}{crop_f},"
+                        f"scale={tw}:{th}:force_original_aspect_ratio=increase:flags=lanczos,"
+                        f"crop={tw}:{th},"
+                        f"fps={fps:.4f},setsar=1"
+                    )
                 look = looks_map.get(tile.source_id)
                 tile_lbl = f"[t{ti}]"
                 if look is not None and look.strength > 0.0 and os.path.isfile(look.path):
@@ -3903,44 +6527,263 @@ def render_vision_mix(
                 else:
                     fc.append(f"{base_chain}{tile_lbl}")
 
-                if tile.mask != "rect":
-                    mask_png, border_png = _write_mask_and_border_pngs(
-                        tile.mask, tw, th, tmp_dir, color_hex=tile.border_color or "#F2ECE1"
+                # Render face-tracked Santa hats directly onto each tile at native resolution BEFORE masking,
+                # split slide-ins, PiP overlays, and split dividers (so hats stay inside their tile & behind seams!)
+                if (
+                    festive_flair == "festive"
+                    and hat_wardrobe
+                    and face_samples_by_source is not None
+                    and tile.mask not in ("circle", "rounded", "diamond", "hex")
+                ):
+                    tile_fs = face_samples_by_source.get(tile.source_id, ())
+                    hat_vid = _write_tile_santa_hats_overlay(
+                        exe,
+                        tile,
+                        src,
+                        tile_fs,
+                        tw=tw,
+                        th=th,
+                        seg_frames=seg_frames,
+                        fps=fps,
+                        hat_wardrobe=hat_wardrobe,
+                        directory=tmp_dir,
+                        tag=f"p{part_idx}-t{ti}",
                     )
-                    mask_in = in_idx
-                    cmd += ["-loop", "1", "-i", mask_png]
+                    if hat_vid is not None:
+                        hat_in = in_idx
+                        cmd += ["-i", hat_vid]
+                        in_idx += 1
+                        hat_lbl = f"[th{ti}]"
+                        fc.append(
+                            f"{tile_lbl}format=rgba[tb{ti}];"
+                            f"[{hat_in}:v]setpts=PTS-STARTPTS,format=rgba[ho{ti}];"
+                            f"[tb{ti}][ho{ti}]overlay=0:0:format=rgb:eof_action=repeat:shortest=1{hat_lbl}"
+                        )
+                        tile_lbl = hat_lbl
+
+                if tile.mask != "rect":
+                    is_anim_mask = seg_frames >= 2 and (
+                        bool(tile.mask_end and tile.mask_end != tile.mask)
+                        or box0_local is not None
+                        or bool(tile.border_color_end and tile.border_color_end != tile.border_color)
+                        or abs(tile.border_width_scale - tile.border_width_scale_end) > 0.01
+                    )
+                    if is_anim_mask:
+                        mask_media, border_media = _write_animated_mask_and_border_videos(
+                            exe,
+                            tile.mask,
+                            tile.mask_end or tile.mask,
+                            tw,
+                            th,
+                            seg_frames,
+                            fps,
+                            tmp_dir,
+                            f"p{part_idx}-t{ti}",
+                            color0=tile.border_color or "#F2ECE1",
+                            color1=tile.border_color_end,
+                            bw0=tile.border_width_scale,
+                            bw1=tile.border_width_scale_end,
+                            ease=tile.motion_ease,
+                            box0=box0_local,
+                            box1=box1_local,
+                        )
+                        mask_in = in_idx
+                        cmd += ["-i", mask_media]
+                        in_idx += 1
+                    else:
+                        mask_media, border_media = _write_mask_and_border_pngs(
+                            tile.mask, tw, th, tmp_dir, color_hex=tile.border_color or "#F2ECE1"
+                        )
+                        mask_in = in_idx
+                        cmd += ["-loop", "1", "-i", mask_media]
+                        in_idx += 1
+                    fc.append(f"{tile_lbl}format=rgba[tr{ti}]")
+                    fc.append(f"[{mask_in}:v]setpts=PTS-STARTPTS,format=gray[ma{ti}]")
+                    fc.append(f"[tr{ti}][ma{ti}]alphamerge[tm{ti}]")
+
+                    # Optional 3D / geometric PiP entry & exit transitions (`pop`, `flip3d`, `swing3d`, `unfold`, `explode`)
+                    has_pip_tx = (
+                        seg_frames >= 16
+                        and box0_local is None
+                        and bool(tile.pip_in or tile.pip_out)
+                        and tile.mask in ("circle", "rounded", "diamond", "hex")
+                    )
+                    n_tx_in = min(11, seg_frames // 4) if (has_pip_tx and tile.pip_in) else 0
+                    n_tx_out = min(11, seg_frames // 4) if (has_pip_tx and tile.pip_out) else 0
+                    t_in_edge = (n_tx_in - 0.5) / fps if n_tx_in > 0 else -1.0
+                    t_out_edge = (seg_frames - n_tx_out - 0.5) / fps if n_tx_out > 0 else seg_dur + 1.0
+                    steady_en = (
+                        f":enable='between(t,{max(0.0, t_in_edge):.4f},{t_out_edge:.4f})'"
+                        if (n_tx_in > 0 or n_tx_out > 0)
+                        else ""
+                    )
+
+                    ov_x, ov_y = (
+                        _split_slide_exprs(tile, tx, ty, tw, th)
+                        if (use_split_slide and tile.mask not in ("circle", "rounded", "diamond", "hex"))
+                        else (f"{tx}", f"{ty}")
+                    )
+                    nxt = f"[v{ti}]"
+                    fc.append(
+                        f"{prev}[tm{ti}]overlay={ov_x}:{ov_y}{ov_fmt}:eof_action=repeat:shortest=1{steady_en}{nxt}"
+                    )
+                    prev = nxt
+                    if border_media is not None:
+                        bdr_in = in_idx
+                        cmd += ([] if is_anim_mask else ["-loop", "1"]) + ["-i", border_media]
+                        in_idx += 1
+                        bnxt = f"[vb{ti}]"
+                        fc.append(
+                            f"[{bdr_in}:v]setpts=PTS-STARTPTS,format=rgba[bd{ti}];"
+                            f"{prev}[bd{ti}]overlay={ov_x}:{ov_y}{ov_fmt}:eof_action=repeat:shortest=1{steady_en}{bnxt}"
+                        )
+                        prev = bnxt
+
+                    if n_tx_in > 0 or n_tx_out > 0:
+                        tx_pad = max(48, int(min(tw, th) * 0.28))
+                        hinge_r = (tile.rect.x + tile.rect.w * 0.5) >= 0.5
+                        if n_tx_in > 0:
+                            in_rgb = _decode_pip_clip_rgb(
+                                exe,
+                                src.path,
+                                src_start=tile.src_start,
+                                dur_s=n_tx_in / fps * spd,
+                                crop=tile.crop,
+                                tw=tw,
+                                th=th,
+                                fps=fps,
+                                speed=spd,
+                                n_frames=n_tx_in,
+                                look=look,
+                            )
+                            in_vid = _write_pip_transition_video(
+                                exe,
+                                tile.pip_in,
+                                "in",
+                                in_rgb,
+                                mask_name=tile.mask,
+                                border_hex=tile.border_color or "#F2ECE1",
+                                tw=tw,
+                                th=th,
+                                pad=tx_pad,
+                                fps=fps,
+                                hinge_right=hinge_r,
+                                directory=tmp_dir,
+                                tag=f"p{part_idx}-t{ti}-in",
+                            )
+                            txi_in = in_idx
+                            cmd += ["-i", in_vid]
+                            in_idx += 1
+                            in_nxt = f"[vti{ti}]"
+                            fc.append(
+                                f"[{txi_in}:v]setpts=PTS-STARTPTS,format=rgba[ptxi{ti}];"
+                                f"{prev}[ptxi{ti}]overlay={tx - tx_pad}:{ty - tx_pad}{ov_fmt}"
+                                f":eof_action=pass:enable='lt(t,{t_in_edge:.4f})'{in_nxt}"
+                            )
+                            prev = in_nxt
+                        if n_tx_out > 0:
+                            out_t0_seg = (seg_frames - n_tx_out) / fps
+                            out_rgb = _decode_pip_clip_rgb(
+                                exe,
+                                src.path,
+                                src_start=tile.src_start + out_t0_seg * spd,
+                                dur_s=n_tx_out / fps * spd,
+                                crop=tile.crop_end or tile.crop,
+                                tw=tw,
+                                th=th,
+                                fps=fps,
+                                speed=spd,
+                                n_frames=n_tx_out,
+                                look=look,
+                            )
+                            out_vid = _write_pip_transition_video(
+                                exe,
+                                tile.pip_out,
+                                "out",
+                                out_rgb,
+                                mask_name=tile.mask_end or tile.mask,
+                                border_hex=tile.border_color_end or tile.border_color or "#F2ECE1",
+                                tw=tw,
+                                th=th,
+                                pad=tx_pad,
+                                fps=fps,
+                                hinge_right=hinge_r,
+                                directory=tmp_dir,
+                                tag=f"p{part_idx}-t{ti}-out",
+                            )
+                            txo_in = in_idx
+                            cmd += ["-i", out_vid]
+                            in_idx += 1
+                            out_nxt = f"[vto{ti}]"
+                            fc.append(
+                                f"[{txo_in}:v]setpts=PTS-STARTPTS+{out_t0_seg:.4f}/TB,format=rgba[ptxo{ti}];"
+                                f"{prev}[ptxo{ti}]overlay={tx - tx_pad}:{ty - tx_pad}{ov_fmt}"
+                                f":eof_action=pass:enable='gte(t,{t_out_edge:.4f})'{out_nxt}"
+                            )
+                            prev = out_nxt
+                elif anim_slide_clip is not None and ti == 2:
+                    clip_in = in_idx
+                    cmd += ["-i", anim_slide_clip]
                     in_idx += 1
                     fc.append(f"{tile_lbl}format=rgba[tr{ti}]")
-                    fc.append(f"[{mask_in}:v]format=gray[ma{ti}]")
+                    fc.append(f"[{clip_in}:v]setpts=PTS-STARTPTS,crop={tw}:{th}:{tx}:{ty},format=gray[ma{ti}]")
                     fc.append(f"[tr{ti}][ma{ti}]alphamerge[tm{ti}]")
                     nxt = f"[v{ti}]"
                     fc.append(f"{prev}[tm{ti}]overlay={tx}:{ty}{ov_fmt}:eof_action=repeat:shortest=1{nxt}")
                     prev = nxt
-                    if border_png is not None:
-                        bdr_in = in_idx
-                        cmd += ["-loop", "1", "-i", border_png]
-                        in_idx += 1
-                        bnxt = f"[vb{ti}]"
-                        fc.append(f"{prev}[{bdr_in}:v]overlay={tx}:{ty}{ov_fmt}:eof_action=repeat:shortest=1{bnxt}")
-                        prev = bnxt
                 else:
-                    tile_fmt = "rgba" if has_overlays else "yuv420p"
+                    tile_fmt = "rgba" if (has_overlays or use_split_slide) else "yuv420p"
                     fc.append(f"{tile_lbl}format={tile_fmt}[ty{ti}]")
+                    ov_x, ov_y = _split_slide_exprs(tile, tx, ty, tw, th) if use_split_slide else (f"{tx}", f"{ty}")
                     nxt = f"[v{ti}]"
-                    fc.append(f"{prev}[ty{ti}]overlay={tx}:{ty}{ov_fmt}:eof_action=repeat{nxt}")
+                    fc.append(f"{prev}[ty{ti}]overlay={ov_x}:{ov_y}{ov_fmt}:eof_action=repeat{nxt}")
                     prev = nxt
 
             # Consistent drawn dividers + soft drop shadow on rectangular split layouts (`split`, `weighted`, `bento`)
-            if len(seg.tiles) > 1 and all(t.mask == "rect" for t in seg.tiles):
-                seam_col = next((t.border_color for t in seg.tiles if t.border_color), "#F2ECE1")
-                seams_png = _write_split_seams_png([t.rect for t in seg.tiles], w, h, seam_col, tmp_dir)
-                if seams_png is not None:
+            if is_rect_split:
+                seam_en = ":enable='gte(t,0.34)'" if use_split_slide else ""
+                if anim_split_seams is not None:
                     seam_in = in_idx
-                    cmd += ["-loop", "1", "-i", seams_png]
+                    cmd += ["-i", anim_split_seams]
                     in_idx += 1
                     snxt = "[vseams]"
-                    fc.append(f"{prev}[{seam_in}:v]overlay=0:0{ov_fmt}:eof_action=repeat:shortest=1{snxt}")
+                    fc.append(
+                        f"[{seam_in}:v]setpts=PTS-STARTPTS,format=rgba[sm0];"
+                        f"{prev}[sm0]overlay=0:0{ov_fmt}:eof_action=repeat:shortest=1{seam_en}{snxt}"
+                    )
                     prev = snxt
+                else:
+                    seam_col = next((t.border_color for t in seg.tiles if t.border_color), "#F2ECE1")
+                    seams_png = _write_split_seams_png([t.rect for t in seg.tiles], w, h, seam_col, tmp_dir)
+                    if seams_png is not None:
+                        seam_in = in_idx
+                        cmd += ["-loop", "1", "-i", seams_png]
+                        in_idx += 1
+                        snxt = "[vseams]"
+                        fc.append(f"{prev}[{seam_in}:v]overlay=0:0{ov_fmt}:eof_action=repeat:shortest=1{seam_en}{snxt}")
+                        prev = snxt
+
+            if festive_flair in ("snow", "festive"):
+                snow_vid = _write_snowfall_overlay(
+                    exe,
+                    seg.start,
+                    w=w,
+                    h=h,
+                    seg_frames=seg_frames,
+                    fps=fps,
+                    directory=tmp_dir,
+                    tag=f"p{part_idx}",
+                )
+                if snow_vid is not None:
+                    fl_in = in_idx
+                    cmd += ["-i", snow_vid]
+                    in_idx += 1
+                    fnxt = "[vflair]"
+                    fc.append(
+                        f"[{fl_in}:v]setpts=PTS-STARTPTS,scale={w}:{h}:flags=bicubic,format=rgba[flov];"
+                        f"{prev}[flov]overlay=0:0{ov_fmt}:eof_action=repeat:shortest=1{fnxt}"
+                    )
+                    prev = fnxt
 
             if fc:
                 fc.append(f"{prev}format=yuv420p[vout]")
@@ -3968,8 +6811,9 @@ def render_vision_mix(
                 seg_out,
             ]
             subprocess.run(cmd, check=True)  # noqa: S603 - fixed ffmpeg argv
-            seg_files.append(seg_out)
-            emitted_frames += seg_frames
+            seg_records.append((seg_out, base_frames, tx_in_style, tx_in_frames))
+            emitted_frames += base_frames
+            prev_tx_out_frames = tx_out_frames
 
         if total_s is not None:
             tail_target = round(total_s * fps)
@@ -3977,8 +6821,61 @@ def render_vision_mix(
             if tail_frames > 0:
                 tail_out = os.path.join(tmp_dir, f"part-{part_idx:04d}.mp4")
                 _encode_black(tail_out, tail_frames)
-                seg_files.append(tail_out)
+                seg_records.append((tail_out, tail_frames, "", 0))
                 emitted_frames += tail_frames
+
+        # Collapse contiguous xfade runs (exact zero-drift handle overlap) while keeping non-transitioning segments
+        # untouched for zero-reencode concat copy.
+        seg_files: list[str] = []
+        ri = 0
+        while ri < len(seg_records):
+            rj = ri
+            while rj + 1 < len(seg_records) and seg_records[rj + 1][3] > 0 and seg_records[rj + 1][2]:
+                rj += 1
+            if rj == ri:
+                seg_files.append(seg_records[ri][0])
+            else:
+                run = seg_records[ri : rj + 1]
+                xf_out = os.path.join(tmp_dir, f"xf-{ri:04d}-{rj:04d}.mp4")
+                xf_cmd: list[str] = [exe, "-nostdin", "-hide_banner", "-v", "error", "-y"]
+                for path_k, _, _, _ in run:
+                    xf_cmd += ["-i", path_k]
+                xf_fc: list[str] = []
+                for k in range(len(run)):
+                    xf_fc.append(f"[{k}:v]settb=1/90000,fps={fps:.4f},setpts=PTS-STARTPTS[xfin{k}]")
+                cur_lbl = "[xfin0]"
+                cum_base_f = run[0][1]
+                for k in range(1, len(run)):
+                    _, b_k, style_k, txf_k = run[k]
+                    nxt_lbl = f"[xf{k}]"
+                    xf_fc.append(
+                        f"{cur_lbl}[xfin{k}]xfade=transition={style_k}:duration={txf_k / fps:.6f}"
+                        f":offset={cum_base_f / fps:.6f}{nxt_lbl}"
+                    )
+                    cur_lbl = nxt_lbl
+                    cum_base_f += b_k
+                xf_fc.append(f"{cur_lbl}tpad=stop_mode=clone:stop_duration=0.25,format=yuv420p[xfout]")
+                xf_cmd += [
+                    "-filter_complex",
+                    ";".join(xf_fc),
+                    "-map",
+                    "[xfout]",
+                    "-an",
+                    "-c:v",
+                    "libx264",
+                    "-crf",
+                    str(crf),
+                    "-preset",
+                    preset,
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-frames:v",
+                    str(cum_base_f),
+                    xf_out,
+                ]
+                subprocess.run(xf_cmd, check=True)  # noqa: S603 - fixed ffmpeg argv
+                seg_files.append(xf_out)
+            ri = rj + 1
 
         if len(seg_files) == 1:
             os.replace(seg_files[0], dest)
