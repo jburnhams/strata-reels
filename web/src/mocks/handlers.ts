@@ -1118,13 +1118,26 @@ export const handlers = [
       score: 0.8,
       mask: 'rect',
       border_color: '',
+      crop_end: null,
+      rect_end: null,
+      mask_end: '',
+      border_color_end: '',
+      border_width_scale: 1,
+      border_width_scale_end: 1,
+      motion_ease: 'inout',
+      pip_in: '',
+      pip_out: '',
     }))
     return HttpResponse.json({
       filter_id: vm ? vm.id : 'aspect-pan-scan',
       bpm: vm ? 120 : 0,
       beats: vm ? [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4] : [],
       output_aspect: targetAr ?? 16 / 9,
-      segments: tiles.length > 0 ? [{ start: 0, end: 4, layout: tiles.length === 1 ? 'single' : 'split', tiles }] : [],
+      festive_flair: 'none',
+      segments:
+        tiles.length > 0
+          ? [{ start: 0, end: 4, layout: tiles.length === 1 ? 'single' : 'split', transition_in: '', transition_dur: 0, tiles }]
+          : [],
     })
   }),
   http.get(

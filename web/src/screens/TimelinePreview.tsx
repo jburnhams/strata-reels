@@ -303,8 +303,26 @@ export function TimelinePreview({
         {visionSeg && visionMix ? (
           <>
             {visionSeg.tiles.map(tile => {
-              const tileAr = (tile.rect.w * visionMix.output_aspect) / tile.rect.h
-              const cropAr = (tile.crop.w * tile.src_aspect) / tile.crop.h
+              const rawU = Math.max(0, Math.min(1, (position - visionSeg.start) / (visionSeg.end - visionSeg.start)))
+              const u = rawU * rawU * (3 - 2 * rawU)
+              const rect = tile.rect_end
+                ? {
+                    x: tile.rect.x + (tile.rect_end.x - tile.rect.x) * u,
+                    y: tile.rect.y + (tile.rect_end.y - tile.rect.y) * u,
+                    w: tile.rect.w + (tile.rect_end.w - tile.rect.w) * u,
+                    h: tile.rect.h + (tile.rect_end.h - tile.rect.h) * u,
+                  }
+                : tile.rect
+              const crop = tile.crop_end
+                ? {
+                    x: tile.crop.x + (tile.crop_end.x - tile.crop.x) * u,
+                    y: tile.crop.y + (tile.crop_end.y - tile.crop.y) * u,
+                    w: tile.crop.w + (tile.crop_end.w - tile.crop.w) * u,
+                    h: tile.crop.h + (tile.crop_end.h - tile.crop.h) * u,
+                  }
+                : tile.crop
+              const tileAr = (rect.w * visionMix.output_aspect) / rect.h
+              const cropAr = (crop.w * tile.src_aspect) / crop.h
               const innerW = cropAr >= tileAr ? 100 : (cropAr / tileAr) * 100
               const innerH = cropAr >= tileAr ? (tileAr / cropAr) * 100 : 100
               const mask = tile.mask || 'rect'
@@ -316,10 +334,10 @@ export function TimelinePreview({
                   data-testid={`vm-tile-${tile.shot_id}`}
                   className="absolute flex items-center justify-center overflow-hidden bg-black"
                   style={{
-                    left: `${tile.rect.x * 100}%`,
-                    top: `${tile.rect.y * 100}%`,
-                    width: `${tile.rect.w * 100}%`,
-                    height: `${tile.rect.h * 100}%`,
+                    left: `${rect.x * 100}%`,
+                    top: `${rect.y * 100}%`,
+                    width: `${rect.w * 100}%`,
+                    height: `${rect.h * 100}%`,
                     ...maskStyle,
                   }}
                 >
@@ -337,10 +355,10 @@ export function TimelinePreview({
                       onCanPlay={syncNow}
                       className="absolute max-w-none object-cover"
                       style={{
-                        width: `${100 / tile.crop.w}%`,
-                        height: `${100 / tile.crop.h}%`,
-                        left: `${-(tile.crop.x / tile.crop.w) * 100}%`,
-                        top: `${-(tile.crop.y / tile.crop.h) * 100}%`,
+                        width: `${100 / crop.w}%`,
+                        height: `${100 / crop.h}%`,
+                        left: `${-(crop.x / crop.w) * 100}%`,
+                        top: `${-(crop.y / crop.h) * 100}%`,
                       }}
                     />
                   </div>

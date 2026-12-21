@@ -523,16 +523,31 @@ describe('TimelinePreview', () => {
     }
     vi.stubGlobal('AudioContext', FakeAudioCtx)
 
+    const tileMotionDefaults = {
+      crop_end: null,
+      rect_end: null,
+      mask_end: '',
+      border_color_end: '',
+      border_width_scale: 1,
+      border_width_scale_end: 1,
+      motion_ease: 'inout',
+      pip_in: '',
+      pip_out: '',
+    }
+
     const plan = {
       filter_id: 'f-vm',
       bpm: 128,
       beats: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4],
       output_aspect: 16 / 9,
+      festive_flair: 'none',
       segments: [
         {
           start: 0,
           end: 2,
           layout: 'single',
+          transition_in: '',
+          transition_dur: 0,
           tiles: [
             {
               shot_id: 'v0',
@@ -549,6 +564,7 @@ describe('TimelinePreview', () => {
               score: 0.9,
               mask: 'rect',
               border_color: '',
+              ...tileMotionDefaults,
             },
           ],
         },
@@ -556,6 +572,8 @@ describe('TimelinePreview', () => {
           start: 2,
           end: 4,
           layout: 'split',
+          transition_in: '',
+          transition_dur: 0,
           tiles: [
             {
               shot_id: 'v0',
@@ -572,6 +590,7 @@ describe('TimelinePreview', () => {
               score: 0.85,
               mask: 'rect',
               border_color: '#E6B84C',
+              ...tileMotionDefaults,
             },
             {
               shot_id: 'v1',
@@ -588,6 +607,7 @@ describe('TimelinePreview', () => {
               score: 0.8,
               mask: 'rect',
               border_color: '#E6B84C',
+              ...tileMotionDefaults,
             },
           ],
         },
@@ -667,8 +687,17 @@ describe('TimelinePreview', () => {
               start: 0,
               end: 2,
               layout: 'pip',
+              transition_in: '',
+              transition_dur: 0,
               tiles: [
-                { ...baseTile, shot_id: 'm1', mask: 'circle', border_color: '#6CB880' },
+                {
+                  ...baseTile,
+                  shot_id: 'm1',
+                  mask: 'circle',
+                  border_color: '#6CB880',
+                  rect_end: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+                  crop_end: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+                },
                 { ...baseTile, shot_id: 'm2', mask: 'rounded', border_color: '' },
                 { ...baseTile, shot_id: 'm3', mask: 'bezier_l', border_color: '#5C95B8' },
                 { ...baseTile, shot_id: 'm4', mask: '', border_color: '' },

@@ -1845,12 +1845,20 @@ def test_audio_boost_expr_screen_area_ducking_and_ramps() -> None:
     )
     expr_s1 = visionmixer.audio_boost_expr("s1", 0.0, [seg_solo, seg_split], 0.0, offscreen_duck_db=-7.5, ramp_s=0.06)
     assert expr_s1.startswith("10^((-7.50+")
-    assert "min(1,min((t-0.000)/0.060" in expr_s1
+    # Touching segments suppress interior dip-to-floor while keeping smooth outer entry & exit ramps
+    assert "min(1,(t-0.000)/0.060)" in expr_s1
+    assert "min(1,(4.000-t)/0.060)" in expr_s1
     # Full screen lifts by 4.5 - (-7.5) = 12.00 dB; half screen lifts by 12.0 * (0.5**0.45) = 8.78 dB
     assert "*12.00" in expr_s1
     assert "*8.78" in expr_s1
     # Off-screen shot stays ducked at -7.50 dB
     assert visionmixer.audio_boost_expr("s2", 0.0, [seg_solo], 0.0, offscreen_duck_db=-7.5, ramp_s=0.06) == "-7.50dB"
+    # Banter-gated audio with music_span lifts off-screen ensemble bed during singing and uses 100ms banter fades
+    expr_banter = visionmixer.audio_boost_expr(
+        "s1", 0.0, [seg_solo, seg_split], 0.0, offscreen_duck_db=-7.5, ramp_s=0.06, music_span=(1.0, 3.0)
+    )
+    assert expr_banter.startswith("10^((-45.00+")
+    assert "*37.50" in expr_banter
 
 
 def test_write_split_seams_png_and_supersampled_masks(tmp_path: Path) -> None:
@@ -2444,3 +2452,777 @@ def test_visionmixer_edge_cases_and_ratings_backfill(engine: Engine, tmp_path: P
         assert visionmixer._source_aspect(a_only) == pytest.approx(16.0 / 9.0)
         vm_empty = {"id": "ve", "kind": "visionmixer", "at": "0", "length": "5", "params": {}}
         assert visionmixer.plan_vision_mix(db, {"shots": [], "filters": [vm_empty]}, vm_empty).segments == []
+
+
+def test_motion_morph_helpers_banter_and_anomaly(engine: Engine, tmp_path: Path) -> None:
+    """Test pan/zoom visibility guard, banter word clamping, anomaly helpers, full-bleed crop, and split slide exprs."""
+    # Easing, hex interpolation, rect diff, and camera pan/zoom filters
+    for ez in ("inout", "in", "out", "linear"):
+        assert visionmixer._eval_ease(0.0, ez) == pytest.approx(0.0)
+        assert visionmixer._eval_ease(1.0, ez) == pytest.approx(1.0)
+        assert 0.0 <= visionmixer._eval_ease(0.5, ez) <= 1.0
+    assert visionmixer._lerp_hex("#000000", "#FFFFFF", 0.5) in ("#808080", "#7F7F7F")
+    r0 = visionmixer.RectOut(x=0.0, y=0.0, w=0.8, h=0.8)
+    r1 = visionmixer.RectOut(x=0.1, y=0.05, w=0.75, h=0.75)
+    assert visionmixer._rects_differ(r0, r1)
+    assert not visionmixer._rects_differ(r0, None)
+    cam_f = visionmixer._camera_pan_zoom_filters(
+        r0, r1, src_w=320, src_h=180, out_w=160, out_h=120, dur_s=1.0, fps=10.0
+    )
+    assert any("zoompan=" in f for f in cam_f)
+
+    # Visibility guard rejects moves that clip/drop faces or push a face behind a PiP rect
+    faces = [((0.4, 0.2, 0.55, 0.45), 1.0, "p1")]
+    assert visionmixer._crop_move_preserves_visibility(
+        r0,
+        visionmixer.RectOut(x=0.05, y=0.0, w=0.75, h=0.75),
+        faces,
+        faces,
+        faces,
+        "rect",
+        min_vis=1,
+        max_clip=0,
+        pip_rects=[],
+    )
+    assert not visionmixer._crop_move_preserves_visibility(
+        r0,
+        visionmixer.RectOut(x=0.6, y=0.0, w=0.4, h=0.4),
+        faces,
+        faces,
+        faces,
+        "rect",
+        min_vis=1,
+        max_clip=0,
+        pip_rects=[],
+    )
+    assert not visionmixer._crop_move_preserves_visibility(
+        r0,
+        r0,
+        faces,
+        faces,
+        faces,
+        "rect",
+        min_vis=1,
+        max_clip=0,
+        pip_rects=[(0.4, 0.2, 0.3, 0.3)],
+    )
+
+    # Full-bleed aspect-matched crop fallback (`allow_blank=False`) never widens past 4:3 max_w
+    wide_faces = [((0.02, 0.2, 0.16, 0.5), 1.0), ((0.82, 0.2, 0.96, 0.5), 0.9)]
+    crop_fb = visionmixer.compute_crop(
+        src_aspect=16.0 / 9.0,
+        tile_aspect=4.0 / 3.0,
+        area_share=1.0,
+        focus_box=None,
+        face_zoom=0.5,
+        face_boxes=wide_faces,
+        allow_blank=False,
+    )
+    assert crop_fb.w <= 0.7505
+
+    # Banter text quality & interval overlap
+    assert visionmixer._banter_text_quality("Three, two, one! Ready?") >= 0.9
+    assert visionmixer._banter_text_quality("Það er hann.") == 0.0
+    assert visionmixer._banter_text_quality("ok") == 0.0
+    segs_b = [(1.0, 2.5, "Right, everybody, look!")]
+    assert visionmixer._banter_quality_in(segs_b, 1.2, 1.8) >= 0.8
+    assert visionmixer._banter_quality_in(segs_b, 3.0, 4.0) == 0.0
+
+    # Scene max anomaly helper
+    scs = [
+        visionmixer._SceneSample(0.0, 0.5, 0.2, 0.4, 0.3, 0.1, 0.1, (0.1,) * 4, (0.5,) * 4, anomaly=0.0),
+        visionmixer._SceneSample(1.0, 0.4, 0.04, 0.04, 0.5, 0.3, 0.2, (0.1,) * 4, (0.5,) * 4, anomaly=3.5),
+    ]
+    assert visionmixer._scene_max_anomaly_in(scs, 0.85, 1.15) == pytest.approx(3.5)
+    assert visionmixer._scene_max_anomaly_in([], 0.0, 1.0) == 0.0
+
+    # Split slide expressions across horizontal, vertical, diagonal, and 4-way corner tiles
+    for mask_k, rect_k in (
+        ("diag_tl", visionmixer.RectOut(x=0.0, y=0.0, w=0.62, h=1.0)),
+        ("diag_br", visionmixer.RectOut(x=0.38, y=0.0, w=0.62, h=1.0)),
+        ("rect", visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=0.5)),
+        ("rect", visionmixer.RectOut(x=0.0, y=0.5, w=1.0, h=0.5)),
+        ("rect", visionmixer.RectOut(x=0.0, y=0.0, w=0.5, h=1.0)),
+        ("rect", visionmixer.RectOut(x=0.5, y=0.0, w=0.5, h=1.0)),
+        ("rect", visionmixer.RectOut(x=0.0, y=0.0, w=0.5, h=0.5)),
+        ("rect", visionmixer.RectOut(x=0.5, y=0.5, w=0.5, h=0.5)),
+    ):
+        t_sl = visionmixer.VisionTileOut(
+            shot_id="s1",
+            source_id=1,
+            lane=0,
+            src_start=0.0,
+            src_end=2.0,
+            rect=rect_k,
+            crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+            area_share=0.5,
+            boost_db=0.0,
+            score=1.0,
+            mask=mask_k,
+        )
+        ox, oy = visionmixer._split_slide_exprs(t_sl, 0, 0, 80, 60)
+        assert "pow(1-min(1,t/" in (ox + oy)
+
+
+def test_pip_transitions_hat_wardrobe_and_flair_render(engine: Engine, tmp_path: Path) -> None:
+    """Exercise all 10 PiP transitions, all 6 festive hat styles, smooth tracking, animated seams/masks,
+    independent split slide-ins, zero-drift xfade, and festive_flair rendering end-to-end on tiny synthetic clips."""
+    import numpy as np
+    from strata_python import media
+
+    exe = media.tool("ffmpeg")
+    # 1. All 6 festive headwear styles (2x supersampled) + track interpolation & Gaussian smoothing
+    wardrobe = [
+        (
+            visionmixer._make_santa_hat_sprite(32, flip=False, style=st),
+            visionmixer._make_santa_hat_sprite(32, flip=True, style=st),
+        )
+        for st in visionmixer._FESTIVE_HAT_STYLES
+    ]
+    assert all(a.shape == (32, 32, 4) and b.shape == (32, 32, 4) for a, b in wardrobe)
+    fs = [
+        visionmixer._FaceSample(
+            time=0.0, box=(0.2, 0.25, 0.68, 0.72), score=0.9, track_id=1, person_id=None, embedding=None
+        ),
+        visionmixer._FaceSample(
+            time=0.5, box=(0.22, 0.26, 0.70, 0.73), score=0.9, track_id=1, person_id=None, embedding=None
+        ),
+        visionmixer._FaceSample(
+            time=1.5, box=(0.24, 0.25, 0.72, 0.72), score=0.9, track_id=1, person_id=None, embedding=None
+        ),
+    ]
+    assert visionmixer._interp_face_track(fs, 0.25) is not None
+    assert visionmixer._interp_face_track(fs, -2.0) is None
+    sm = visionmixer._gaussian_smooth_track([fs[0].box, fs[1].box, None, fs[2].box], fps=10.0)
+    assert len(sm) == 4
+    assert sm[2] is None
+    assert sm[0] is not None
+
+    # 2. All 10 PiP transitions (classic + festive) on tiny 32x32 3-frame synthetic RGB clips
+    rgb3 = [np.full((32, 32, 3), 140, dtype=np.uint8) for _ in range(3)]
+    for style in visionmixer.PIP_TRANSITIONS:
+        out_v = visionmixer._write_pip_transition_video(
+            exe,
+            style,
+            "in" if style != "explode" else "out",
+            rgb3,
+            mask_name="circle",
+            border_hex="#E6B86A",
+            tw=32,
+            th=32,
+            pad=12,
+            fps=10.0,
+            hinge_right=True,
+            directory=str(tmp_path),
+            tag=f"tx-{style}",
+        )
+        assert Path(out_v).stat().st_size > 0
+
+    # 3. Animated 2x-supersampled mask/border morph + animated sliding split seams
+    am_p, ab_p = visionmixer._write_animated_mask_and_border_videos(
+        exe,
+        "rounded",
+        "circle",
+        32,
+        32,
+        3,
+        10.0,
+        str(tmp_path),
+        "morph",
+        color0="#E6B86A",
+        color1="#6EC4A7",
+        bw0=1.0,
+        bw1=1.2,
+        ease="inout",
+        box0=(0.0, 0.0, 32.0, 32.0),
+        box1=(2.0, 2.0, 28.0, 28.0),
+    )
+    assert Path(am_p).stat().st_size > 0
+    assert ab_p is not None
+    assert Path(ab_p).stat().st_size > 0
+    as_p, ac_p = visionmixer._write_animated_split_seams_video(
+        exe,
+        [visionmixer.RectOut(x=0.0, y=0.0, w=0.5, h=1.0), visionmixer.RectOut(x=0.5, y=0.0, w=0.5, h=1.0)],
+        [visionmixer.RectOut(x=0.0, y=0.0, w=0.6, h=1.0), visionmixer.RectOut(x=0.6, y=0.0, w=0.4, h=1.0)],
+        64,
+        48,
+        3,
+        10.0,
+        "#E6B86A",
+        "#6EC4A7",
+        1.0,
+        1.1,
+        "inout",
+        str(tmp_path),
+        "seams",
+    )
+    assert Path(as_p).stat().st_size > 0
+    assert ac_p is not None
+    assert Path(ac_p).stat().st_size > 0
+
+    # 4. End-to-end render_vision_mix with pan/zoom, PiP transitions, split slide-in, zero-drift xfade, & festive flair
+    clip_a = tmp_path / "a.mp4"
+    clip_b = tmp_path / "b.mp4"
+    for p_c, col_c in ((clip_a, "0x336699"), (clip_b, "0x448855")):
+        subprocess.run(
+            [
+                exe,
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c={col_c}:s=128x96:r=10:d=4",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(p_c),
+            ],
+            check=True,
+        )
+    with Session(engine, expire_on_commit=False) as db:
+        sa, _ = sources.add(db, str(clip_a))
+        sb, _ = sources.add(db, str(clip_b))
+        db.commit()
+        srcs = {sa.id: sa, sb.id: sb}
+        segs = [
+            visionmixer.VisionSegmentOut(
+                start=0.0,
+                end=1.6,
+                layout="single",
+                tiles=[
+                    visionmixer.VisionTileOut(
+                        shot_id="s1",
+                        source_id=sa.id,
+                        lane=0,
+                        src_start=0.0,
+                        src_end=1.6,
+                        rect=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                        crop=visionmixer.RectOut(x=0.0, y=0.0, w=0.95, h=0.95),
+                        crop_end=visionmixer.RectOut(x=0.05, y=0.05, w=0.9, h=0.9),
+                        src_aspect=4.0 / 3.0,
+                        area_share=1.0,
+                        boost_db=0.0,
+                        score=1.0,
+                    )
+                ],
+            ),
+            visionmixer.VisionSegmentOut(
+                start=1.6,
+                end=3.2,
+                layout="pip",
+                transition_in="diagtl",
+                transition_dur=0.3,
+                tiles=[
+                    visionmixer.VisionTileOut(
+                        shot_id="s2",
+                        source_id=sb.id,
+                        lane=1,
+                        src_start=0.0,
+                        src_end=1.6,
+                        rect=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                        crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                        src_aspect=4.0 / 3.0,
+                        area_share=0.85,
+                        boost_db=0.0,
+                        score=1.0,
+                    ),
+                    visionmixer.VisionTileOut(
+                        shot_id="s1",
+                        source_id=sa.id,
+                        lane=0,
+                        src_start=1.6,
+                        src_end=3.2,
+                        rect=visionmixer.RectOut(x=0.65, y=0.05, w=0.3, h=0.35),
+                        crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                        src_aspect=4.0 / 3.0,
+                        area_share=0.15,
+                        boost_db=0.0,
+                        score=1.0,
+                        mask="circle",
+                        border_color="#E6B86A",
+                        pip_in="bauble",
+                        pip_out="jingle",
+                    ),
+                ],
+            ),
+            visionmixer.VisionSegmentOut(
+                start=3.2,
+                end=4.8,
+                layout="split",
+                tiles=[
+                    visionmixer.VisionTileOut(
+                        shot_id="s1",
+                        source_id=sa.id,
+                        lane=0,
+                        src_start=0.0,
+                        src_end=1.6,
+                        rect=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=0.5),
+                        crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                        src_aspect=4.0 / 3.0,
+                        area_share=0.5,
+                        boost_db=0.0,
+                        score=1.0,
+                        border_color="#6EC4A7",
+                    ),
+                    visionmixer.VisionTileOut(
+                        shot_id="s2",
+                        source_id=sb.id,
+                        lane=1,
+                        src_start=0.0,
+                        src_end=1.6,
+                        rect=visionmixer.RectOut(x=0.0, y=0.5, w=1.0, h=0.5),
+                        crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                        src_aspect=4.0 / 3.0,
+                        area_share=0.5,
+                        boost_db=0.0,
+                        score=1.0,
+                        border_color="#6EC4A7",
+                    ),
+                ],
+            ),
+        ]
+        out_mp4 = tmp_path / "vm_full.mp4"
+        visionmixer.render_vision_mix(
+            segs,
+            srcs,
+            str(out_mp4),
+            width=128,
+            height=96,
+            fps=10.0,
+            crf=28,
+            preset="ultrafast",
+            origin_s=0.0,
+            total_s=4.8,
+            festive_flair="festive",
+            face_samples_by_source={sa.id: fs, sb.id: fs},
+        )
+        pr = media.probe(str(out_mp4))
+        assert pr.video is not None
+        assert pr.video.width == 128
+        assert pr.video.height == 96
+        assert pr.duration == pytest.approx(4.8, abs=0.15)
+
+        # 5. Scene features 2fps baseline + anomaly computation (>=6 frames on 4s clip) + horizontal sliding split + animated mask/rect morph
+        sc_feats = visionmixer._scene_features_for_source(str(clip_a), start=0.0, duration=4.0, allow_decode=True)
+        assert len(sc_feats) >= 6
+        # Second call hits disk cache
+        sc_cached = visionmixer._scene_features_for_source(str(clip_a), start=0.0, duration=4.0, allow_decode=True)
+        assert len(sc_cached) == len(sc_feats)
+
+        # Diamond, hex, rect, and diagonal SDF morphs + horizontal sliding split seams
+        for m0, m1 in (("diamond", "hex"), ("rect", "rounded"), ("diag_br", "diag_tr"), ("bezier_r", "wave_r")):
+            pm, pb = visionmixer._write_animated_mask_and_border_videos(
+                exe, m0, m1, 32, 32, 2, 10.0, str(tmp_path), f"m-{m0}", color0="#E6B86A", color1="#6EC4A7"
+            )
+            assert Path(pm).stat().st_size > 0
+            assert pb is not None
+        hs_p, hc_p = visionmixer._write_animated_split_seams_video(
+            exe,
+            [visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=0.45), visionmixer.RectOut(x=0.0, y=0.45, w=1.0, h=0.55)],
+            [visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=0.55), visionmixer.RectOut(x=0.0, y=0.55, w=1.0, h=0.45)],
+            64,
+            48,
+            2,
+            10.0,
+            "#E6B86A",
+            "#6EC4A7",
+            1.0,
+            1.1,
+            "inout",
+            str(tmp_path),
+            "hseams",
+        )
+        assert Path(hs_p).stat().st_size > 0
+        assert hc_p is not None
+
+        # Render animated PiP mask morph + sliding 2-way split with anim_slide_clip & anim_split_seams
+        morph_segs = [
+            visionmixer.VisionSegmentOut(
+                start=0.0,
+                end=0.6,
+                layout="split",
+                tiles=[
+                    visionmixer.VisionTileOut(
+                        shot_id="s1",
+                        source_id=sa.id,
+                        lane=0,
+                        src_start=0.0,
+                        src_end=0.6,
+                        rect=visionmixer.RectOut(x=0.0, y=0.0, w=0.45, h=1.0),
+                        rect_end=visionmixer.RectOut(x=0.0, y=0.0, w=0.55, h=1.0),
+                        crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                        src_aspect=4.0 / 3.0,
+                        area_share=0.5,
+                        boost_db=0.0,
+                        score=1.0,
+                        border_color="#E6B86A",
+                        border_color_end="#6EC4A7",
+                    ),
+                    visionmixer.VisionTileOut(
+                        shot_id="s2",
+                        source_id=sb.id,
+                        lane=1,
+                        src_start=0.0,
+                        src_end=0.6,
+                        rect=visionmixer.RectOut(x=0.45, y=0.0, w=0.55, h=1.0),
+                        rect_end=visionmixer.RectOut(x=0.55, y=0.0, w=0.45, h=1.0),
+                        crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                        src_aspect=4.0 / 3.0,
+                        area_share=0.5,
+                        boost_db=0.0,
+                        score=1.0,
+                        border_color="#E6B86A",
+                        border_color_end="#6EC4A7",
+                    ),
+                ],
+            ),
+            visionmixer.VisionSegmentOut(
+                start=0.6,
+                end=1.2,
+                layout="pip",
+                tiles=[
+                    visionmixer.VisionTileOut(
+                        shot_id="s1",
+                        source_id=sa.id,
+                        lane=0,
+                        src_start=0.6,
+                        src_end=1.2,
+                        rect=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                        crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                        src_aspect=4.0 / 3.0,
+                        area_share=0.85,
+                        boost_db=0.0,
+                        score=1.0,
+                    ),
+                    visionmixer.VisionTileOut(
+                        shot_id="s2",
+                        source_id=sb.id,
+                        lane=1,
+                        src_start=0.6,
+                        src_end=1.2,
+                        rect=visionmixer.RectOut(x=0.65, y=0.05, w=0.3, h=0.35),
+                        rect_end=visionmixer.RectOut(x=0.62, y=0.08, w=0.32, h=0.36),
+                        crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                        src_aspect=4.0 / 3.0,
+                        area_share=0.15,
+                        boost_db=0.0,
+                        score=1.0,
+                        mask="rounded",
+                        mask_end="circle",
+                        border_color="#E6B86A",
+                        border_color_end="#6EC4A7",
+                    ),
+                ],
+            ),
+        ]
+        out_morph = tmp_path / "vm_morph.mp4"
+        visionmixer.render_vision_mix(
+            morph_segs, srcs, str(out_morph), width=64, height=48, fps=10.0, crf=28, preset="ultrafast"
+        )
+        assert out_morph.stat().st_size > 0
+
+        # 6. Word-clamped speech segments with pause splitting + festive plan_vision_mix with dynamic_motion
+        results.record(
+            db,
+            sa,
+            "transcript",
+            results.Provenance(role="transcribe", model="test"),
+            inputs=[sa.sha256 or "a"],
+            payload={
+                "language": "en",
+                "segments": [
+                    {
+                        "start": 0.0,
+                        "end": 4.0,
+                        "text": "turn back you start",
+                        "words": [
+                            {"start": 0.0, "end": 0.3, "word": "turn"},
+                            {"start": 0.3, "end": 0.6, "word": "back"},
+                            {"start": 0.6, "end": 3.4, "word": "you"},
+                            {"start": 3.4, "end": 4.0, "word": "start"},
+                        ],
+                    },
+                    {"start": 5.0, "end": 6.0, "text": "skip me", "doubtful": True},
+                ],
+            },
+        )
+        results.record(
+            db,
+            sa,
+            "face_tracks",
+            results.Provenance(role="faces", model="test"),
+            inputs=[sa.sha256 or "a"],
+            payload={
+                "tracks": [
+                    {
+                        "track_id": 1,
+                        "samples": [
+                            {"time": float(t_i), "box": [0.15 + 0.04 * t_i, 0.2, 0.35 + 0.04 * t_i, 0.55], "score": 0.9}
+                            for t_i in range(13)
+                        ],
+                    }
+                ]
+            },
+        )
+        results.record(
+            db,
+            sb,
+            "face_tracks",
+            results.Provenance(role="faces", model="test"),
+            inputs=[sb.sha256 or "b"],
+            payload={
+                "tracks": [
+                    {
+                        "track_id": 2,
+                        "samples": [
+                            {"time": float(t_i), "box": [0.60 - 0.04 * t_i, 0.2, 0.80 - 0.04 * t_i, 0.55], "score": 0.9}
+                            for t_i in range(13)
+                        ],
+                    }
+                ]
+            },
+        )
+        db.commit()
+        clamped_segs = visionmixer._speech_segments_for_source(db, sa)
+        assert len(clamped_segs) == 2
+        assert clamped_segs[0][1] < 1.0
+        assert clamped_segs[1][0] > 2.5
+
+        # 12s pulsed 120 BPM audio beat track -> non-zero music intensity exercising pan/zoom, PiP adaptation,
+        # crop continuity, and inter-clip xfade transition assignment
+        import wave
+
+        wav_beat = tmp_path / "beat12.wav"
+        sr_w = 16000
+        t_w = np.arange(sr_w * 12, dtype=np.float32) / sr_w
+        pulse = (np.sin(2.0 * np.pi * 2.0 * t_w) > 0.2).astype(np.float32)
+        sig = (0.7 * pulse * np.sin(2.0 * np.pi * 220.0 * t_w) * 32767.0).astype(np.int16)
+        with wave.open(str(wav_beat), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr_w)
+            wf.writeframes(sig.tobytes())
+        sc_aud, _ = sources.add(db, str(wav_beat))
+        sa.duration = 12.0
+        sb.duration = 12.0
+        db.commit()
+
+        from app import timeline_doc
+
+        doc_f = timeline_doc.empty()
+        doc_f, _ = timeline_doc.add(doc_f, sa.id, [("0", "12")], how="source", name="A", at="0", lane=0, domain="video")
+        doc_f, _ = timeline_doc.add(doc_f, sb.id, [("0", "12")], how="source", name="B", at="0", lane=1, domain="video")
+        doc_f, _ = timeline_doc.add(
+            doc_f, sc_aud.id, [("0", "10")], how="source", name="M", at="2", lane=0, domain="audio"
+        )
+        vm_fest = {
+            "id": "vf",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "12",
+            "params": {
+                "cut_rate": 1.8,
+                "layout_mode": "auto",
+                "max_simultaneous": 2,
+                "dynamic_motion": 0.9,
+                "pip_theme": "festive",
+                "festive_flair": "festive",
+            },
+        }
+        doc_f["filters"] = [vm_fest]
+        plan_f = visionmixer.plan_vision_mix(db, doc_f, vm_fest, compute_motion=False, target_aspect=4.0 / 3.0)
+        assert plan_f.festive_flair == "festive"
+        assert len(plan_f.segments) >= 2
+        # Also exercise classic, all, and single-mode xfade/pan-zoom branches + dynamic_motion=0.0
+        for th_name, lmode, dm_v in (("classic", "single", 0.9), ("all", "pip", 0.9), ("classic", "single", 0.0)):
+            vm_t = {
+                **vm_fest,
+                "params": {**vm_fest["params"], "pip_theme": th_name, "layout_mode": lmode, "dynamic_motion": dm_v},
+            }
+            plan_t = visionmixer.plan_vision_mix(db, doc_f, vm_t, compute_motion=False, target_aspect=16.0 / 9.0)
+            assert len(plan_t.segments) >= 2
+
+        # Cover LUT branches in _decode_pip_clip_rgb, red-headwear skip in _has_real_festive_headwear, and edge cases
+        from strata_python.grade import Look
+
+        cube_p = tmp_path / "id.cube"
+        cube_p.write_text("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n")
+        for st_v in (1.0, 0.5):
+            fr_l = visionmixer._decode_pip_clip_rgb(
+                exe,
+                str(clip_a),
+                src_start=0.0,
+                dur_s=0.2,
+                crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+                tw=32,
+                th=24,
+                fps=10.0,
+                speed=1.0,
+                n_frames=2,
+                look=Look(path=str(cube_p), strength=st_v),
+            )
+            assert len(fr_l) == 2
+
+        red_clip = tmp_path / "red.mp4"
+        subprocess.run(
+            [
+                exe,
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=0xDD2222:s=128x96:r=10:d=2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(red_clip),
+            ],
+            check=True,
+        )
+        sred, _ = sources.add(db, str(red_clip))
+        db.commit()
+        red_tile = visionmixer.VisionTileOut(
+            shot_id="sr",
+            source_id=sred.id,
+            lane=0,
+            src_start=0.0,
+            src_end=1.5,
+            rect=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+            crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+            area_share=1.0,
+            boost_db=0.0,
+            score=1.0,
+        )
+        assert visionmixer._has_real_festive_headwear(exe, sred, red_tile, fs, 10.0) is True
+        assert (
+            visionmixer._write_tile_santa_hats_overlay(
+                exe,
+                red_tile,
+                sred,
+                fs,
+                tw=128,
+                th=96,
+                seg_frames=5,
+                fps=10.0,
+                hat_wardrobe=wardrobe,
+                directory=str(tmp_path),
+                tag="skipred",
+            )
+            is None
+        )
+        assert visionmixer._interp_face_track([], 0.5) is None
+        gap_fs = [
+            visionmixer._FaceSample(
+                time=0.0, box=(0.2, 0.2, 0.5, 0.6), score=0.9, track_id=1, person_id=None, embedding=None
+            ),
+            visionmixer._FaceSample(
+                time=5.0, box=(0.2, 0.2, 0.5, 0.6), score=0.9, track_id=1, person_id=None, embedding=None
+            ),
+        ]
+        assert visionmixer._interp_face_track(gap_fs, 0.2, max_gap=0.5) is not None
+        assert visionmixer._interp_face_track(gap_fs, 4.8, max_gap=0.5) is not None
+        assert visionmixer._interp_face_track(gap_fs, 2.5, max_gap=0.5) is None
+
+
+def test_plan_face_pan_and_pip_dodge_morph(engine: Engine, tmp_path: Path, monkeypatch: Any) -> None:
+    """plan_vision_mix pans crop_end with moving faces (4:3 slack) and slides PiP rect_end when a hero face walks under it."""
+    monkeypatch.setattr(
+        visionmixer,
+        "detect_beats",
+        lambda path, *, start=0.0, duration=0.0: (120.0, [i * 0.5 for i in range(17)]),
+    )
+    monkeypatch.setattr(
+        visionmixer,
+        "compute_music_envelope",
+        lambda path, beats, *, start=0.0, duration=0.0: ([0.8] * max(0, len(beats) - 1), [0.5] * len(beats)),
+    )
+    monkeypatch.setattr(visionmixer, "_motion_grid_for_source", lambda *a, **kw: [])
+
+    with Session(engine, expire_on_commit=False) as db:
+        proj = projects.create(db, "PanDodge")
+        srcs: list[Any] = []
+        for idx in range(2):
+            p = tmp_path / f"pd{idx}.mp4"
+            p.write_bytes(f"pd{idx}".encode() * 64)
+            s, _ = sources.add(db, str(p), probe=answer(TAPE))
+            s.sha256 = (f"{idx + 40:02x}" * 32)[:64]
+            s.duration = 8.0
+            projects.add_source(db, proj, s)
+            srcs.append(s)
+        db.commit()
+
+        # Hero cam0 face drifts left -> right (from x=0.18 to x=0.72) across the 8s window
+        moving_faces = [
+            visionmixer.FaceSample(
+                time=float(i) * 0.5,
+                box=(0.15 + 0.035 * i, 0.15, 0.30 + 0.035 * i, 0.48),
+                score=0.95,
+                track_id=1,
+                person_id=10,
+            )
+            for i in range(17)
+        ]
+        static_faces = [
+            visionmixer.FaceSample(
+                time=float(i) * 0.5, box=(0.35, 0.25, 0.65, 0.65), score=0.95, track_id=2, person_id=20
+            )
+            for i in range(17)
+        ]
+        monkeypatch.setattr(
+            visionmixer,
+            "face_samples_for_source",
+            lambda _db, src: moving_faces if src.id == srcs[0].id else static_faces,
+        )
+        monkeypatch.setattr(
+            visionmixer,
+            "_face_samples_for_source",
+            lambda _db, src: moving_faces if src.id == srcs[0].id else static_faces,
+        )
+        shots_list = [
+            {"id": "s0", "source_id": srcs[0].id, "domain": "video", "lane": 0, "at": "0", "start": "0", "end": "8"},
+            {"id": "s1", "source_id": srcs[1].id, "domain": "video", "lane": 1, "at": "0", "start": "0", "end": "8"},
+        ]
+
+        vm_pan = {
+            "id": "vm_pan",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "8",
+            "seed": 1,
+            "params": {
+                "layout_mode": "single",
+                "max_simultaneous": 1,
+                "dynamic_motion": 1.0,
+                "cut_rate": 0.25,
+            },
+        }
+        plan_pan = visionmixer.plan_vision_mix(
+            db, {"shots": shots_list[:1], "filters": [vm_pan]}, vm_pan, target_aspect=4.0 / 3.0, compute_motion=False
+        )
+        assert plan_pan.segments
+        assert any(t.crop_end is not None for seg in plan_pan.segments for t in seg.tiles)
+
+        vm_pip = {
+            "id": "vm_pip_dodge",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "8",
+            "seed": 1,
+            "params": {
+                "layout_mode": "pip",
+                "max_simultaneous": 2,
+                "dynamic_motion": 1.0,
+                "cut_rate": 0.25,
+            },
+        }
+        plan_pip = visionmixer.plan_vision_mix(
+            db, {"shots": shots_list, "filters": [vm_pip]}, vm_pip, target_aspect=16.0 / 9.0, compute_motion=False
+        )
+        assert plan_pip.segments
+        assert all(seg.layout == "pip" for seg in plan_pip.segments)
