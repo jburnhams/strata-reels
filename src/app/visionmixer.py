@@ -3179,8 +3179,8 @@ def plan_vision_mix(
                 mid_counts.append(len(vis_p))
         typical_cast = sorted(mid_counts)[len(mid_counts) // 2] if mid_counts else len(med_fw)
 
-        # Helper to check whether beat `bi` shows someone approaching the lens or leaving shot
-        def _is_cam_mess(
+        # Helper to check whether beat `bi` shows someone approaching the lens (instant) or leaving shot
+        def _cam_mess_flags(
             bi_k: int,
             *,
             fw_thr: float,
@@ -3188,40 +3188,51 @@ def plan_vision_mix(
             samples: list[_FaceSample] = fs_all,
             cast_n: int = typical_cast,
             fw_med: dict[int, float] = med_fw,
-        ) -> bool:
+        ) -> tuple[bool, bool]:
             st_mid = to_src_time(shot, 0.5 * (beats[bi_k] + beats[bi_k + 1]))
             near = [f for f in samples if abs(f.time - st_mid) <= 0.35]
             vis_pids = {f.person_id for f in near}
-            if cast_n >= 2 and len(vis_pids) < cast_n:
-                return True
-            if cast_n >= 1 and len(vis_pids) == 0:
-                return True
-            for f in near:
-                if (
-                    f.person_id in fw_med
-                    and fw_med[f.person_id] > 0.01
-                    and (f.box[2] - f.box[0]) / fw_med[f.person_id] >= fw_thr
-                ):
-                    return True
-            return False
+            shortfall = (cast_n >= 2 and len(vis_pids) < cast_n) or (cast_n >= 1 and len(vis_pids) == 0)
+            balloon = any(
+                f.person_id in fw_med
+                and fw_med[f.person_id] > 0.01
+                and (f.box[2] - f.box[0]) / fw_med[f.person_id] >= fw_thr
+                for f in near
+            )
+            return balloon, shortfall
 
-        # Head setup (first 11s of shot): flag beats where people are still walking in / leaving camera
-        for bi in range(n_int):
-            if not valid[si, bi]:
-                continue
+        # Head setup (first <= 11s, clamped to first 35% of short clips)
+        head_hi = min(ss_clip + 0.35 * clip_dur, ss_clip + 11.0)
+        head_bis = [
+            bi for bi in range(n_int) if valid[si, bi] and to_src_time(s, 0.5 * (beats[bi] + beats[bi + 1])) <= head_hi
+        ]
+        head_flags = [_cam_mess_flags(bi, fw_thr=1.42) for bi in head_bis]
+        for idx_b, bi in enumerate(head_bis):
+            bal, shf = head_flags[idx_b]
             st_mid = to_src_time(s, 0.5 * (beats[bi] + beats[bi + 1]))
-            if st_mid - ss_clip <= 11.0 and _is_cam_mess(bi, fw_thr=1.42):
+            persists = shf and (
+                (st_mid - ss_clip) <= 1.5
+                or (idx_b > 0 and head_flags[idx_b - 1][1])
+                or (idx_b + 1 < len(head_bis) and head_flags[idx_b + 1][1])
+            )
+            if bal or persists:
                 occl_mat[si, bi] = max(occl_mat[si, bi], 2.5)
 
-        # Tail teardown (last 18s of shot): flag beats where someone is actively leaning into the lens
-        # or out of shot, while keeping clean beats if someone returns to shot for a later outro moment.
+        # Tail teardown (last <= 18s, clamped to last 45% of short clips so middle of 12-18s clips is untouched)
+        tail_lo = max(ss_clip + 0.55 * clip_dur, se_clip - 18.0)
         tail_bis = [
-            bi
-            for bi in range(n_int)
-            if valid[si, bi] and (se_clip - to_src_time(s, 0.5 * (beats[bi] + beats[bi + 1]))) <= 18.0
+            bi for bi in range(n_int) if valid[si, bi] and to_src_time(s, 0.5 * (beats[bi] + beats[bi + 1])) >= tail_lo
         ]
-        for bi in tail_bis:
-            if _is_cam_mess(bi, fw_thr=1.38):
+        tail_flags = [_cam_mess_flags(bi, fw_thr=1.38) for bi in tail_bis]
+        for idx_b, bi in enumerate(tail_bis):
+            bal, shf = tail_flags[idx_b]
+            st_mid = to_src_time(s, 0.5 * (beats[bi] + beats[bi + 1]))
+            persists = shf and (
+                (se_clip - st_mid) <= 1.5
+                or (idx_b > 0 and tail_flags[idx_b - 1][1])
+                or (idx_b + 1 < len(tail_bis) and tail_flags[idx_b + 1][1])
+            )
+            if bal or persists:
                 occl_mat[si, bi] = max(occl_mat[si, bi], 2.5)
 
     # Hard-disqualify severely occluded / hand-over-lens / camera-messing beats (anomaly >= 2.0) whenever another
@@ -6059,7 +6070,6 @@ def _gaussian_smooth_track(
     raw_boxes: Sequence[tuple[float, float, float, float] | None],
     fps: float,
     *,
-    pos_sigma_s: float = 0.08,
     size_sigma_s: float = 0.25,
 ) -> list[tuple[float, float, float, float] | None]:
     """Apply velocity-adaptive bidirectional One-Euro smoothing to `(cx, top_y)` (zero judder when still,
@@ -6144,11 +6154,21 @@ def _has_real_festive_headwear(
         vivid_red_frac = float(_np.mean((r_ch > 0.46) & (red_diff > 0.21)))
         if vivid_red_frac >= 0.09:
             return True
-        # Also catch white-fur / white Santa hats clipped right at the top edge of the frame (e.g. white festive cap)
+        # Also catch white-fur / white Santa hats clipped right at the top edge of the frame (bounded over the head,
+        # not a uniform white wall/ceiling behind a bare head!)
         if box[1] <= 0.14:
             bright_white_frac = float(_np.mean((r_ch > 0.72) & (g_ch > 0.72) & (b_ch > 0.72)))
             if bright_white_frac >= 0.42:
-                return True
+                # Check flanking background strips on left/right of the crown: a white cap is brighter than the room
+                # beside it (or has red festive stitching on the white fabric).
+                has_red_stitch = float(_np.mean((r_ch > 0.45) & (red_diff > 0.10))) >= 0.02
+                flank_l = rgb[cy0:cy1, max(0, cx0 - max(4, int(0.35 * fw_m))) : cx0]
+                flank_r = rgb[cy0:cy1, cx1 : min(mw, cx1 + max(4, int(0.35 * fw_m)))]
+                flank_lumas = [float(_np.mean(fl)) for fl in (flank_l, flank_r) if fl.size > 0]
+                crown_luma = float(_np.mean(crown))
+                bounded_cap = bool(flank_lumas) and (crown_luma - min(flank_lumas)) >= 0.08
+                if has_red_stitch or bounded_cap:
+                    return True
         return False
 
     # 1. Check 5 evenly-spaced samples across the person's full track in this source (consensus >= 2 skips everywhere)
@@ -6232,7 +6252,7 @@ def _write_tile_santa_hats_overlay(
         if not any(b is not None for b in raw_boxes):
             continue
         style_key = pid if pid is not None else tid
-        eligible.append((style_key, _gaussian_smooth_track(raw_boxes, fps, pos_sigma_s=0.24, size_sigma_s=0.50)))
+        eligible.append((style_key, _gaussian_smooth_track(raw_boxes, fps, size_sigma_s=0.25)))
     if not eligible:
         return None
 
@@ -6267,9 +6287,9 @@ def _write_tile_santa_hats_overlay(
                 cx_px = ((fcx - cx_c) / cw_c) * tw
                 top_px = ((ftop - cy_c) / ch_c) * th
                 hat_sz_f = max(32.0, (fw_px * 1.28) / 0.62)
-                # Deterministic per-person style & droop direction (coprime step -> cycles Santa, Elf, Antlers!)
+                # Deterministic per-person style & independent droop direction (coprime step -> cycles Santa/Elf/Antlers!)
                 st_idx = (tile.source_id * 7 + tid) % n_styles
-                flip_i = (tile.source_id + tid) % 2
+                flip_i = ((tile.source_id * 3 + tid) // n_styles) % 2
                 spr = hat_wardrobe[st_idx][flip_i]
                 # True sub-pixel floating-point anchor (no integer-pixel snapping -> zero judder!)
                 x0_f = cx_px - 0.50 * hat_sz_f
