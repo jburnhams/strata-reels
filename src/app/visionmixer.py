@@ -323,7 +323,7 @@ CUT_TRANSITIONS_FESTIVE: tuple[str, ...] = (
     "circleclose",
     "radial",
     "hrslice",
-    "vrslice",
+    "vdslice",
     "fadewhite",
     "smoothleft",
     "smoothright",
@@ -3146,8 +3146,97 @@ def plan_vision_mix(
         for pk in present_in_beat:
             person_avail_s[pk] = person_avail_s.get(pk, 0.0) + dt
 
-    # Hard-disqualify severely occluded / hand-over-lens beats (anomaly >= 2.0) whenever another clean camera
-    # is available at that beat, so SA can never accidentally include a covered-lens frame.
+    # Automatic head-setup & tail-teardown guard: detect when someone walks back from pressing Record (head)
+    # or gets up / leaves shot / leans into the lens to press Stop (tail), and mark those beats occluded (>= 2.5)
+    # so the mixer cuts away cleanly instead of showing people messing with the camera.
+    for si, s in enumerate(video_shots):
+        fs_all = [f for f in face_samples.get(int(s["source_id"]), ()) if f.score >= 0.45 and f.person_id is not None]
+        if len(fs_all) < 10:
+            continue
+        _, _, ss_clip, se_clip = shot_span(s)
+        clip_dur = se_clip - ss_clip
+        if clip_dur < 12.0:
+            continue
+        mid_lo = ss_clip + 0.20 * clip_dur
+        mid_hi = ss_clip + 0.80 * clip_dur
+        fw_by_pid: dict[int, list[float]] = {}
+        for f in fs_all:
+            if mid_lo <= f.time <= mid_hi and f.person_id is not None:
+                fw_by_pid.setdefault(f.person_id, []).append(f.box[2] - f.box[0])
+        if not fw_by_pid:
+            continue
+        med_fw = {pid: sorted(ws)[len(ws) // 2] for pid, ws in fw_by_pid.items() if len(ws) >= 3}
+        if not med_fw:
+            continue
+        # Typical cast count in the stable middle 60% of the shot
+        mid_counts: list[int] = []
+        for bi in range(n_int):
+            if not valid[si, bi]:
+                continue
+            st_mid = to_src_time(s, 0.5 * (beats[bi] + beats[bi + 1]))
+            if mid_lo <= st_mid <= mid_hi:
+                vis_p = {f.person_id for f in fs_all if abs(f.time - st_mid) <= 0.35}
+                mid_counts.append(len(vis_p))
+        typical_cast = sorted(mid_counts)[len(mid_counts) // 2] if mid_counts else len(med_fw)
+
+        # Helper to check whether beat `bi` shows someone approaching the lens (instant) or leaving shot
+        def _cam_mess_flags(
+            bi_k: int,
+            *,
+            fw_thr: float,
+            shot: dict[str, Any] = s,
+            samples: list[_FaceSample] = fs_all,
+            cast_n: int = typical_cast,
+            fw_med: dict[int, float] = med_fw,
+        ) -> tuple[bool, bool]:
+            st_mid = to_src_time(shot, 0.5 * (beats[bi_k] + beats[bi_k + 1]))
+            near = [f for f in samples if abs(f.time - st_mid) <= 0.35]
+            vis_pids = {f.person_id for f in near}
+            shortfall = (cast_n >= 2 and len(vis_pids) < cast_n) or (cast_n >= 1 and len(vis_pids) == 0)
+            balloon = any(
+                f.person_id in fw_med
+                and fw_med[f.person_id] > 0.01
+                and (f.box[2] - f.box[0]) / fw_med[f.person_id] >= fw_thr
+                for f in near
+            )
+            return balloon, shortfall
+
+        # Head setup (first <= 11s, clamped to first 35% of short clips)
+        head_hi = min(ss_clip + 0.35 * clip_dur, ss_clip + 11.0)
+        head_bis = [
+            bi for bi in range(n_int) if valid[si, bi] and to_src_time(s, 0.5 * (beats[bi] + beats[bi + 1])) <= head_hi
+        ]
+        head_flags = [_cam_mess_flags(bi, fw_thr=1.42) for bi in head_bis]
+        for idx_b, bi in enumerate(head_bis):
+            bal, shf = head_flags[idx_b]
+            st_mid = to_src_time(s, 0.5 * (beats[bi] + beats[bi + 1]))
+            persists = shf and (
+                (st_mid - ss_clip) <= 1.5
+                or (idx_b > 0 and head_flags[idx_b - 1][1])
+                or (idx_b + 1 < len(head_bis) and head_flags[idx_b + 1][1])
+            )
+            if bal or persists:
+                occl_mat[si, bi] = max(occl_mat[si, bi], 2.5)
+
+        # Tail teardown (last <= 18s, clamped to last 45% of short clips so middle of 12-18s clips is untouched)
+        tail_lo = max(ss_clip + 0.55 * clip_dur, se_clip - 18.0)
+        tail_bis = [
+            bi for bi in range(n_int) if valid[si, bi] and to_src_time(s, 0.5 * (beats[bi] + beats[bi + 1])) >= tail_lo
+        ]
+        tail_flags = [_cam_mess_flags(bi, fw_thr=1.38) for bi in tail_bis]
+        for idx_b, bi in enumerate(tail_bis):
+            bal, shf = tail_flags[idx_b]
+            st_mid = to_src_time(s, 0.5 * (beats[bi] + beats[bi + 1]))
+            persists = shf and (
+                (se_clip - st_mid) <= 1.5
+                or (idx_b > 0 and tail_flags[idx_b - 1][1])
+                or (idx_b + 1 < len(tail_bis) and tail_flags[idx_b + 1][1])
+            )
+            if bal or persists:
+                occl_mat[si, bi] = max(occl_mat[si, bi], 2.5)
+
+    # Hard-disqualify severely occluded / hand-over-lens / camera-messing beats (anomaly >= 2.0) whenever another
+    # clean camera is available at that beat, so SA can never accidentally include a covered-lens or teardown frame.
     for bi in range(n_int):
         has_clean = any(valid[si, bi] and occl_mat[si, bi] < 1.5 for si in range(n_shots))
         if has_clean:
@@ -5631,9 +5720,9 @@ def _write_animated_split_seams_video(
 
 _FESTIVE_HAT_STYLES: tuple[str, ...] = (
     "classic_santa",
-    "tall_santa",
-    "nordic_santa",
     "elf_green",
+    "reindeer_antlers",
+    "nordic_santa",
     "elf_striped",
     "reindeer_antlers",
 )
@@ -5682,9 +5771,8 @@ def _make_santa_hat_sprite(
 
     if style == "reindeer_antlers":
         hb_cy = 0.79 - 0.045 * (1.0 - _np.minimum(1.0, f_x**2))
-        sh_a = (0.28 * _np.exp(-0.5 * (((xs - 0.50) / 0.30) ** 2 + ((ys - (hb_cy + 0.04)) / 0.035) ** 2))).astype(
-            np.float32
-        )
+        hb_mask_x = 1.0 - _ss_arr(0.26, 0.30, _np.abs(xs - 0.50))
+        sh_a = (0.20 * hb_mask_x * _np.exp(-0.5 * ((ys - (hb_cy + 0.026)) / 0.016) ** 2)).astype(np.float32)
         _over(0.05, 0.02, 0.02, sh_a)
 
         def _cap_seg(
@@ -5746,10 +5834,9 @@ def _make_santa_hat_sprite(
                 ba,
             )
     else:
-        # 1. Soft forehead cast shadow just under brim
-        sh_a = (0.34 * _np.exp(-0.5 * (((xs - 0.50) / 0.30) ** 2 + ((ys - (brim_cy + 0.055)) / 0.045) ** 2))).astype(
-            np.float32
-        )
+        # 1. Tight forehead cast shadow strictly under the brim (never stretching past either side!)
+        brim_mask_x = 1.0 - _ss_arr(0.25, 0.295, _np.abs(xs - 0.50))
+        sh_a = (0.22 * brim_mask_x * _np.exp(-0.5 * ((ys - (brim_cy + 0.032)) / 0.018) ** 2)).astype(np.float32)
         _over(0.05, 0.02, 0.02, sh_a)
 
         # 2. Curved cone spine per style
@@ -5882,6 +5969,7 @@ def _make_santa_hat_sprite(
     g_ds = g.reshape(size, 2, size, 2).mean(axis=(1, 3))
     b_ds = b.reshape(size, 2, size, 2).mean(axis=(1, 3))
     a_ds = a.reshape(size, 2, size, 2).mean(axis=(1, 3))
+    a_ds = _np.where(a_ds >= 0.025, a_ds, 0.0).astype(np.float32)
     safe = _np.maximum(a_ds, 1e-5)
     out = _np.zeros((size, size, 4), dtype=np.float32)
     out[..., 0] = _np.where(a_ds > 1e-5, r_ds / safe, 0.0)
@@ -5928,38 +6016,79 @@ def _interp_face_track(
     )
 
 
+def _one_euro_1d(
+    vals: Sequence[float | None],
+    fps: float,
+    *,
+    min_cutoff: float = 1.4,
+    beta: float = 22.0,
+    d_cutoff: float = 1.5,
+) -> list[float | None]:
+    """Zero-lag bidirectional One-Euro filter: rock-solid against back-and-forth jitter when still,
+    yet responds promptly in 1-2 frames when moving steadily in one direction."""
+    dt = 1.0 / max(1.0, fps)
+
+    def _alpha(cutoff: float) -> float:
+        tau = 1.0 / (2.0 * math.pi * max(1e-4, cutoff))
+        return 1.0 / (1.0 + tau / dt)
+
+    def _pass(seq: Sequence[float | None]) -> list[float | None]:
+        out_p: list[float | None] = []
+        x_prev: float | None = None
+        dx_prev = 0.0
+        a_d = _alpha(d_cutoff)
+        for v in seq:
+            if v is None:
+                out_p.append(None)
+                x_prev = None
+                dx_prev = 0.0
+                continue
+            if x_prev is None:
+                x_prev = v
+                dx_prev = 0.0
+                out_p.append(v)
+                continue
+            dx = (v - x_prev) / dt
+            edx = a_d * dx + (1.0 - a_d) * dx_prev
+            cutoff = min_cutoff + beta * abs(edx)
+            a_x = _alpha(cutoff)
+            x_hat = a_x * v + (1.0 - a_x) * x_prev
+            x_prev = x_hat
+            dx_prev = edx
+            out_p.append(x_hat)
+        return out_p
+
+    fwd = _pass(vals)
+    bwd = list(reversed(_pass(list(reversed(vals)))))
+    return [
+        0.5 * (f + b) if (f is not None and b is not None) else (f if f is not None else b)
+        for f, b in zip(fwd, bwd, strict=True)
+    ]
+
+
 def _gaussian_smooth_track(
     raw_boxes: Sequence[tuple[float, float, float, float] | None],
     fps: float,
     *,
-    pos_sigma_s: float = 0.24,
-    size_sigma_s: float = 0.50,
+    size_sigma_s: float = 0.25,
 ) -> list[tuple[float, float, float, float] | None]:
-    """Apply C-infinity Gaussian temporal smoothing to `(cx, top_y, fw, fh)` so face-tracked overlays glide
-    smoothly with zero detection-cadence judder or box-size breathing."""
+    """Apply velocity-adaptive bidirectional One-Euro smoothing to `(cx, top_y)` (zero judder when still,
+    prompt 1-2 frame response when moving in one direction) and gentle Gaussian smoothing to `(fw, fh)`."""
     n = len(raw_boxes)
-    sig_p = max(1.0, pos_sigma_s * fps)
-    sig_s = max(1.5, size_sigma_s * fps)
-    rad_p = math.ceil(sig_p * 2.5)
+    sig_s = max(1.2, size_sigma_s * fps)
     rad_s = math.ceil(sig_s * 2.5)
-    # Pre-convert to (cx, top_y, fw, fh)
     pts: list[tuple[float, float, float, float] | None] = [
         (0.5 * (b[0] + b[2]), b[1], b[2] - b[0], b[3] - b[1]) if b is not None else None for b in raw_boxes
     ]
+    cxs = _one_euro_1d([p[0] if p is not None else None for p in pts], fps)
+    tys = _one_euro_1d([p[1] if p is not None else None for p in pts], fps)
     out: list[tuple[float, float, float, float] | None] = []
     for i in range(n):
-        if pts[i] is None:
+        cx_v = cxs[i]
+        ty_v = tys[i]
+        if pts[i] is None or cx_v is None or ty_v is None:
             out.append(None)
             continue
-        wp_sum = cx_sum = ty_sum = 0.0
-        for j in range(max(0, i - rad_p), min(n, i + rad_p + 1)):
-            pj = pts[j]
-            if pj is None:
-                continue
-            w = math.exp(-0.5 * ((j - i) / sig_p) ** 2)
-            wp_sum += w
-            cx_sum += w * pj[0]
-            ty_sum += w * pj[1]
         ws_sum = fw_sum = fh_sum = 0.0
         for j in range(max(0, i - rad_s), min(n, i + rad_s + 1)):
             pj = pts[j]
@@ -5969,7 +6098,7 @@ def _gaussian_smooth_track(
             ws_sum += w
             fw_sum += w * pj[2]
             fh_sum += w * pj[3]
-        out.append((cx_sum / wp_sum, ty_sum / wp_sum, fw_sum / ws_sum, fh_sum / ws_sum))
+        out.append((cx_v, ty_v, fw_sum / ws_sum, fh_sum / ws_sum))
     return out
 
 
@@ -5979,64 +6108,89 @@ def _has_real_festive_headwear(
     tile: VisionTileOut,
     group: Sequence[_FaceSample],
     fps: float,
+    *,
+    full_group: Sequence[_FaceSample] | None = None,
 ) -> bool:
-    """Check 3 timestamps across the tile in a tall crown strip above the forehead to reliably skip anyone
-    already wearing a real Santa hat (including thick white-brimmed hats) or red antlers."""
-    c0 = tile.crop
-    c1 = tile.crop_end or tile.crop
-    dur_src = max(0.05, tile.src_end - tile.src_start)
-    for frac in (0.2, 0.5, 0.8):
-        t_s = tile.src_start + dur_src * frac
-        box = _interp_face_track(group, t_s, max_gap=0.8)
-        if box is None:
-            continue
-        cc = RectOut(
-            x=c0.x + (c1.x - c0.x) * frac,
-            y=c0.y + (c1.y - c0.y) * frac,
-            w=max(1e-4, c0.w + (c1.w - c0.w) * frac),
-            h=max(1e-4, c0.h + (c1.h - c0.h) * frac),
-        )
+    """Check uncropped source frames across the person's full track and this tile in a tall crown strip above the
+    forehead so anyone already wearing a real Santa hat (including thick white-brimmed hats or hats clipped by a
+    tight 4:3/PiP crop) is reliably skipped."""
+    full_crop = RectOut(x=0.0, y=0.0, w=1.0, h=1.0)
+
+    def _crown_is_festive(t_s: float, box: tuple[float, float, float, float]) -> bool:
         rgb = (
             _decode_pip_clip_rgb(
                 exe,
                 src.path,
                 src_start=t_s,
                 dur_s=0.08,
-                crop=cc,
-                tw=280,
-                th=210,
+                crop=full_crop,
+                tw=320,
+                th=180,
                 fps=fps,
-                speed=tile.speed,
+                speed=1.0,
                 n_frames=1,
             )[0].astype(np.float32)
             / 255.0
         )
         mh, mw, _ = rgb.shape
-        nx1 = (box[0] - cc.x) / cc.w
-        nx2 = (box[2] - cc.x) / cc.w
-        ny1 = (box[1] - cc.y) / cc.h
-        ny2 = (box[3] - cc.y) / cc.h
-        fw_m = (nx2 - nx1) * mw
-        fh_m = (ny2 - ny1) * mh
-        if fw_m < 10.0 or fh_m < 10.0:
-            continue
-        cx_m = 0.5 * (nx1 + nx2) * mw
-        top_m = ny1 * mh
+        fw_m = (box[2] - box[0]) * mw
+        fh_m = (box[3] - box[1]) * mh
+        if fw_m < 8.0 or fh_m < 8.0:
+            return False
+        cx_m = 0.5 * (box[0] + box[2]) * mw
+        top_m = box[1] * mh
         # Tall crown region catches red velvet cap even above a thick white fur brim, plus red antlers
-        cy0 = max(0, int(top_m - 0.78 * fh_m))
-        cy1 = max(cy0 + 1, int(top_m + 0.04 * fh_m))
-        cx0 = max(0, int(cx_m - 0.45 * fw_m))
-        cx1 = min(mw, int(cx_m + 0.45 * fw_m))
+        cy0 = max(0, int(top_m - 0.85 * fh_m))
+        cy1 = max(cy0 + 1, int(top_m + 0.06 * fh_m))
+        cx0 = max(0, int(cx_m - 0.50 * fw_m))
+        cx1 = min(mw, int(cx_m + 0.50 * fw_m))
         if cy1 <= cy0 or cx1 <= cx0:
-            continue
+            return False
         crown = rgb[cy0:cy1, cx0:cx1]
         if crown.size == 0:
-            continue
+            return False
         r_ch, g_ch, b_ch = crown[..., 0], crown[..., 1], crown[..., 2]
         red_diff = r_ch - _np.maximum(g_ch, b_ch)
-        mean_red = float(_np.mean(red_diff))
-        red_frac = float(_np.mean((r_ch > 0.38) & (red_diff > 0.14)))
-        if mean_red > 0.10 or red_frac >= 0.055:
+        vivid_red_frac = float(_np.mean((r_ch > 0.46) & (red_diff > 0.21)))
+        if vivid_red_frac >= 0.09:
+            return True
+        # Also catch white-fur / white Santa hats clipped right at the top edge of the frame (bounded over the head,
+        # not a uniform white wall/ceiling behind a bare head!)
+        if box[1] <= 0.14:
+            bright_white_frac = float(_np.mean((r_ch > 0.72) & (g_ch > 0.72) & (b_ch > 0.72)))
+            if bright_white_frac >= 0.42:
+                # Check flanking background strips on left/right of the crown: a white cap is brighter than the room
+                # beside it (or has red festive stitching on the white fabric).
+                has_red_stitch = float(_np.mean((r_ch > 0.45) & (red_diff > 0.10))) >= 0.02
+                flank_l = rgb[cy0:cy1, max(0, cx0 - max(4, int(0.35 * fw_m))) : cx0]
+                flank_r = rgb[cy0:cy1, cx1 : min(mw, cx1 + max(4, int(0.35 * fw_m)))]
+                flank_lumas = [float(_np.mean(fl)) for fl in (flank_l, flank_r) if fl.size > 0]
+                crown_luma = float(_np.mean(crown))
+                bounded_cap = bool(flank_lumas) and (crown_luma - min(flank_lumas)) >= 0.08
+                if has_red_stitch or bounded_cap:
+                    return True
+        return False
+
+    # 1. Check 5 evenly-spaced samples across the person's full track in this source (consensus >= 2 skips everywhere)
+    if full_group and len(full_group) >= 5:
+        hits = 0
+        n_fg = len(full_group)
+        for q in (0.12, 0.30, 0.50, 0.70, 0.88):
+            smp = full_group[min(n_fg - 1, int(q * n_fg))]
+            if _crown_is_festive(smp.time, smp.box):
+                hits += 1
+                if hits >= 2:
+                    return True
+        return False
+
+    # 2. Fallback for short / unnamed tracks: check 3 timestamps across this tile on the uncropped source frame
+    dur_src = max(0.05, tile.src_end - tile.src_start)
+    for frac in (0.2, 0.5, 0.8):
+        t_s = tile.src_start + dur_src * frac
+        box = _interp_face_track(group, t_s, max_gap=0.8)
+        if box is None:
+            continue
+        if _crown_is_festive(t_s, box):
             return True
     return False
 
@@ -6054,15 +6208,20 @@ def _write_tile_santa_hats_overlay(
     hat_wardrobe: Sequence[tuple[NDArray[np.float32], NDArray[np.float32]]],
     directory: str,
     tag: str,
+    real_hat_cache: dict[tuple[int, int], bool] | None = None,
 ) -> str | None:
     """Stream a full-native-resolution `(tw, th)` antialiased RGBA festive headwear overlay for one tile (applied BEFORE
     masking, PiP overlays, and split dividers), with Gaussian temporal smoothing & sub-pixel bilinear placement."""
     if seg_frames < 2 or not face_samples or not hat_wardrobe:
         return None
     by_tid: dict[int, list[_FaceSample]] = {}
+    full_by_pid: dict[int, list[_FaceSample]] = {}
     for f in face_samples:
-        if f.score >= 0.45 and tile.src_start - 1.2 <= f.time <= tile.src_end + 1.2:
-            by_tid.setdefault(f.track_id, []).append(f)
+        if f.score >= 0.45:
+            if f.person_id is not None:
+                full_by_pid.setdefault(f.person_id, []).append(f)
+            if tile.src_start - 1.2 <= f.time <= tile.src_end + 1.2:
+                by_tid.setdefault(f.track_id, []).append(f)
     if not by_tid:
         return None
 
@@ -6070,14 +6229,30 @@ def _write_tile_santa_hats_overlay(
     eligible: list[tuple[int, list[tuple[float, float, float, float] | None]]] = []
     for tid, group in by_tid.items():
         group.sort(key=lambda x: x.time)
-        if _has_real_festive_headwear(exe, src, tile, group, fps):
+        pid = next((f.person_id for f in group if f.person_id is not None), None)
+        # Skip tiny / low-confidence unnamed tracks (e.g. background objects or turkey wattles!)
+        if pid is None:
+            med_fw = sorted(f.box[2] - f.box[0] for f in group)[len(group) // 2]
+            max_sc = max(f.score for f in group)
+            if med_fw < 0.055 or max_sc < 0.80:
+                continue
+        cache_key = (src.id, pid if pid is not None else -(tid + 1))
+        if real_hat_cache is not None and cache_key in real_hat_cache:
+            has_real = real_hat_cache[cache_key]
+        else:
+            fg = full_by_pid.get(pid) if pid is not None else None
+            has_real = _has_real_festive_headwear(exe, src, tile, group, fps, full_group=fg)
+            if real_hat_cache is not None and pid is not None:
+                real_hat_cache[cache_key] = has_real
+        if has_real:
             continue
         raw_boxes = [
             _interp_face_track(group, tile.src_start + (fi / fps) * spd, max_gap=0.55) for fi in range(seg_frames)
         ]
         if not any(b is not None for b in raw_boxes):
             continue
-        eligible.append((tid, _gaussian_smooth_track(raw_boxes, fps, pos_sigma_s=0.24, size_sigma_s=0.50)))
+        style_key = pid if pid is not None else tid
+        eligible.append((style_key, _gaussian_smooth_track(raw_boxes, fps, size_sigma_s=0.25)))
     if not eligible:
         return None
 
@@ -6107,14 +6282,14 @@ def _write_tile_santa_hats_overlay(
                 fcx, ftop, ffw, ffh = pt
                 fw_px = (ffw / cw_c) * tw
                 fh_px = (ffh / ch_c) * th
-                if fw_px < 46.0:
+                if fw_px < 26.0:
                     continue
                 cx_px = ((fcx - cx_c) / cw_c) * tw
                 top_px = ((ftop - cy_c) / ch_c) * th
-                hat_sz_f = max(44.0, (fw_px * 1.32) / 0.62)
-                # Deterministic per-person style & droop direction so neighbours get distinct hats/elves/antlers!
-                st_idx = (tile.source_id * 5 + tid * 3) % n_styles
-                flip_i = (tile.source_id + tid) % 2
+                hat_sz_f = max(32.0, (fw_px * 1.28) / 0.62)
+                # Deterministic per-person style & independent droop direction (varies across small ids & styles)
+                st_idx = (tile.source_id * 7 + tid) % n_styles
+                flip_i = ((tile.source_id * 11 + tid * 7) // 2) % 2
                 spr = hat_wardrobe[st_idx][flip_i]
                 # True sub-pixel floating-point anchor (no integer-pixel snapping -> zero judder!)
                 x0_f = cx_px - 0.50 * hat_sz_f
@@ -6169,6 +6344,7 @@ def _write_snowfall_overlay(
         return None
     ow = max(2, (w // 2) - ((w // 2) % 2))
     oh = max(2, (h // 2) - ((h // 2) % 2))
+    rad_scale = max(1.0, oh / 540.0)
     rng_s = random.Random(20251225)  # noqa: S311
     flakes: list[tuple[float, float, float, float, float, float, float, float]] = []
     for _layer, count, vy_lo, vy_hi, rad_lo, rad_hi, al_lo, al_hi in (
@@ -6185,12 +6361,13 @@ def _write_snowfall_overlay(
                     rng_s.uniform(-0.015, 0.025),
                     rng_s.uniform(0.008, 0.026),
                     rng_s.uniform(0.6, 1.6),
-                    rng_s.uniform(rad_lo, rad_hi),
+                    rng_s.uniform(rad_lo, rad_hi) * rad_scale,
                     rng_s.uniform(al_lo, al_hi),
                 )
             )
+    max_sr = max(7, min(16, math.ceil(6.0 * rad_scale)))
     stamps: dict[int, NDArray[np.float32]] = {}
-    for sr in range(2, 8):
+    for sr in range(2, max_sr + 1):
         gy, gx = _np.mgrid[-sr : sr + 1, -sr : sr + 1].astype(np.float32)
         stamps[sr] = _np.exp(-0.5 * (gx * gx + gy * gy) / max(0.5, (sr * 0.48) ** 2)).astype(np.float32)
 
@@ -6204,7 +6381,7 @@ def _write_snowfall_overlay(
             snow_env = min(1.0, max(0.25, (t_world - 8.0) / 10.0))
             snow_a = _np.zeros((oh, ow), dtype=np.float32)
             for x0_n, y0_n, vy_n, vx_n, amp, freq, rad_f, op in flakes:
-                sr = max(2, min(7, round(rad_f)))
+                sr = max(2, min(max_sr, round(rad_f)))
                 fx = round(((x0_n + vx_n * t_world + amp * math.sin(freq * t_world + x0_n * 17.0)) % 1.0) * ow)
                 fy = round(((y0_n + vy_n * t_world) % 1.0) * oh)
                 y0, y1 = max(0, fy - sr), min(oh, fy + sr + 1)
@@ -6294,14 +6471,19 @@ def render_vision_mix(
     w = max(2, width - (width % 2))
     h = max(2, height - (height % 2))
     looks_map = source_looks or {}
+    hat_spr_sz = 512 if h >= 1800 else 256
     hat_wardrobe: list[tuple[NDArray[np.float32], NDArray[np.float32]]] = (
         [
-            (_make_santa_hat_sprite(256, flip=False, style=st), _make_santa_hat_sprite(256, flip=True, style=st))
+            (
+                _make_santa_hat_sprite(hat_spr_sz, flip=False, style=st),
+                _make_santa_hat_sprite(hat_spr_sz, flip=True, style=st),
+            )
             for st in _FESTIVE_HAT_STYLES
         ]
         if festive_flair == "festive"
         else []
     )
+    real_hat_cache: dict[tuple[int, int], bool] = {}
 
     def _encode_black(out_path: str, frames: int) -> None:
         dur_s = frames / fps + 0.5
@@ -6548,6 +6730,7 @@ def render_vision_mix(
                         hat_wardrobe=hat_wardrobe,
                         directory=tmp_dir,
                         tag=f"p{part_idx}-t{ti}",
+                        real_hat_cache=real_hat_cache,
                     )
                     if hat_vid is not None:
                         hat_in = in_idx
@@ -6786,10 +6969,10 @@ def render_vision_mix(
                     prev = fnxt
 
             if fc:
-                fc.append(f"{prev}format=yuv420p[vout]")
+                fc.append(f"{prev}tpad=stop_mode=clone:stop_duration=0.5,fps={fps:.4f},format=yuv420p[vout]")
                 out_lbl = "[vout]"
             else:
-                fc.append("[0:v]format=yuv420p[vout]")
+                fc.append(f"[0:v]tpad=stop_mode=clone:stop_duration=0.5,fps={fps:.4f},format=yuv420p[vout]")
                 out_lbl = "[vout]"
 
             cmd += [

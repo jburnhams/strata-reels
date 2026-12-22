@@ -3157,11 +3157,11 @@ def test_plan_face_pan_and_pip_dodge_morph(engine: Engine, tmp_path: Path, monke
             srcs.append(s)
         db.commit()
 
-        # Hero cam0 face drifts left -> right (from x=0.18 to x=0.72) across the 8s window
+        # Hero cam0 face drifts top-left -> bottom-right across the 8s window (triggers both pan and PiP corner dodge!)
         moving_faces = [
             visionmixer.FaceSample(
                 time=float(i) * 0.5,
-                box=(0.15 + 0.035 * i, 0.15, 0.30 + 0.035 * i, 0.48),
+                box=(0.08 + 0.038 * i, 0.08 + 0.030 * i, 0.26 + 0.038 * i, 0.42 + 0.030 * i),
                 score=0.95,
                 track_id=1,
                 person_id=10,
@@ -3226,3 +3226,292 @@ def test_plan_face_pan_and_pip_dodge_morph(engine: Engine, tmp_path: Path, monke
         )
         assert plan_pip.segments
         assert all(seg.layout == "pip" for seg in plan_pip.segments)
+
+
+def test_one_euro_tracking_tight_hat_masks_and_camera_mess_guard(
+    engine: Engine, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """One-Euro filter damps jitter while tracking fast moves; hat sprites have tight side masks;
+    head/tail camera-messing beats (ballooning face or person out-of-shot) are avoided when another camera is clean."""
+    # 1. One-Euro filter: damps ±0.005 jitter when still, tracks a 0.30 jump promptly, preserves None gaps
+    jitter = [0.5 + (0.005 if i % 2 == 0 else -0.005) for i in range(15)]
+    step = [0.80] * 15
+    seq: list[float | None] = [*jitter, None, *step]
+    sm = visionmixer._one_euro_1d(seq, 30.0)
+    assert sm[15] is None
+    assert max(abs(float(v) - 0.5) for v in sm[3:12] if v is not None) < 0.004
+    assert abs(float(sm[-1] or 0.0) - 0.80) < 0.02
+
+    # 2. Tight hat sprite masks: outer left/right edges at brim level have zero alpha (no stray halo)
+    for st in ("classic_santa", "tall_santa", "nordic_santa", "elf_green", "elf_striped", "reindeer_antlers"):
+        spr = visionmixer._make_santa_hat_sprite(128, style=st)
+        assert float(spr[100, 2, 3]) == 0.0
+        assert float(spr[100, 125, 3]) == 0.0
+    assert "vdslice" in visionmixer.CUT_TRANSITIONS_FESTIVE
+    assert "vrslice" not in visionmixer.CUT_TRANSITIONS_FESTIVE
+
+    # 2b. Uncropped full-track consensus, bounded top-edge white cap skip (vs uniform white wall), real_hat_cache,
+    # unnamed tiny-track skip, plus real ffmpeg vdslice xfade & tpad=stop_mode=clone frame-lock verification!
+    exe = visionmixer.media.tool("ffmpeg")
+    white_clip = tmp_path / "white_cap.mp4"
+    # Dark room with a bounded white cap centred over x=0.3..0.6, y=0..0.15
+    subprocess.run(
+        [
+            exe,
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x202020:s=160x120:r=10:d=2",
+            "-vf",
+            "drawbox=x=48:y=0:w=48:h=24:color=0xF5F5F5:t=fill",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(white_clip),
+        ],
+        check=True,
+    )
+    uniform_white = tmp_path / "uniform_white.mp4"
+    subprocess.run(
+        [
+            exe,
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0xF5F5F5:s=160x120:r=10:d=2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(uniform_white),
+        ],
+        check=True,
+    )
+    with Session(engine) as s_w:
+        sw, _ = sources.add(s_w, str(white_clip))
+        suw, _ = sources.add(s_w, str(uniform_white))
+        s_w.commit()
+        top_group = [
+            visionmixer.FaceSample(time=0.2 * k, box=(0.3, 0.08, 0.6, 0.45), score=0.95, track_id=1, person_id=50)
+            for k in range(8)
+        ]
+        tiny_unnamed = [
+            visionmixer.FaceSample(time=0.2 * k, box=(0.7, 0.5, 0.72, 0.55), score=0.60, track_id=9, person_id=None)
+            for k in range(6)
+        ]
+        wtile = visionmixer.VisionTileOut(
+            shot_id="sw",
+            source_id=sw.id,
+            lane=0,
+            src_start=0.0,
+            src_end=1.4,
+            rect=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+            crop=visionmixer.RectOut(x=0.0, y=0.0, w=1.0, h=1.0),
+            area_share=1.0,
+            boost_db=0.0,
+            score=1.0,
+        )
+        assert visionmixer._has_real_festive_headwear(exe, sw, wtile, top_group, 10.0, full_group=top_group) is True
+        # Uniform white wall behind bare head is NOT falsely skipped as a white Santa cap
+        assert visionmixer._has_real_festive_headwear(exe, suw, wtile, top_group, 10.0, full_group=top_group) is False
+        # Verify real ffmpeg vdslice xfade + tpad=stop_mode=clone frame-lock on render_vision_mix!
+        seen_cmds: list[list[str]] = []
+        real_run = visionmixer.subprocess.run
+
+        def _spy_run(cmd: Any, *a: Any, **kw: Any) -> Any:
+            if isinstance(cmd, list):
+                seen_cmds.append([str(x) for x in cmd])
+            return real_run(cmd, *a, **kw)
+
+        monkeypatch.setattr(visionmixer.subprocess, "run", _spy_run)
+        vd_out = tmp_path / "vdslice_tpad.mp4"
+        t_a = wtile.model_copy(update={"src_start": 0.0, "src_end": 1.3})
+        t_b = wtile.model_copy(update={"source_id": suw.id, "src_start": 0.0, "src_end": 1.3})
+        visionmixer.render_vision_mix(
+            [
+                visionmixer.VisionSegmentOut(start=0.0, end=1.3, layout="single", tiles=[t_a]),
+                visionmixer.VisionSegmentOut(
+                    start=1.3, end=2.6, layout="single", tiles=[t_b], transition_in="vdslice", transition_dur=0.3
+                ),
+            ],
+            {sw.id: sw, suw.id: suw},
+            str(vd_out),
+            width=160,
+            height=120,
+            fps=10.0,
+            origin_s=0.0,
+            total_s=2.6,
+        )
+        monkeypatch.setattr(visionmixer.subprocess, "run", real_run)
+        assert vd_out.stat().st_size > 0
+        joined = "\n".join(" ".join(c) for c in seen_cmds)
+        assert "tpad=stop_mode=clone" in joined
+        assert "xfade=transition=vdslice" in joined
+        # Non-festive (not top-edge, not red) full_group returns False; tiny face box skips safely
+        mid_group = [
+            visionmixer.FaceSample(time=0.2 * k, box=(0.3, 0.40, 0.6, 0.75), score=0.95, track_id=2, person_id=51)
+            for k in range(8)
+        ]
+        assert visionmixer._has_real_festive_headwear(exe, sw, wtile, mid_group, 10.0, full_group=mid_group) is False
+        tiny_box = [visionmixer.FaceSample(time=0.4, box=(0.5, 0.5, 0.51, 0.51), score=0.95, track_id=3, person_id=52)]
+        assert visionmixer._has_real_festive_headwear(exe, sw, wtile, tiny_box, 10.0) is False
+        cache: dict[tuple[int, int], bool] = {}
+        wardrobe = [
+            (
+                visionmixer._make_santa_hat_sprite(64, style="classic_santa"),
+                visionmixer._make_santa_hat_sprite(64, flip=True, style="classic_santa"),
+            )
+        ]
+        assert (
+            visionmixer._write_tile_santa_hats_overlay(
+                exe,
+                wtile,
+                sw,
+                [*top_group, *tiny_unnamed],
+                tw=128,
+                th=96,
+                seg_frames=6,
+                fps=10.0,
+                hat_wardrobe=wardrobe,
+                directory=str(tmp_path),
+                tag="wcap",
+                real_hat_cache=cache,
+            )
+            is None
+        )
+        assert cache[(sw.id, 50)] is True
+        # Second call hits real_hat_cache directly
+        assert (
+            visionmixer._write_tile_santa_hats_overlay(
+                exe,
+                wtile,
+                sw,
+                top_group,
+                tw=128,
+                th=96,
+                seg_frames=6,
+                fps=10.0,
+                hat_wardrobe=wardrobe,
+                directory=str(tmp_path),
+                tag="wcap2",
+                real_hat_cache=cache,
+            )
+            is None
+        )
+        # Edge cases: seg_frames < 2 and 4K snowfall rad_scale
+        assert (
+            visionmixer._write_tile_santa_hats_overlay(
+                exe,
+                wtile,
+                sw,
+                top_group,
+                tw=128,
+                th=96,
+                seg_frames=1,
+                fps=10.0,
+                hat_wardrobe=wardrobe,
+                directory=str(tmp_path),
+                tag="s1",
+            )
+            is None
+        )
+        assert (
+            visionmixer._write_snowfall_overlay(
+                exe, 0.0, w=128, h=96, seg_frames=1, fps=10.0, directory=str(tmp_path), tag="sn1"
+            )
+            is None
+        )
+        sn_4k = visionmixer._write_snowfall_overlay(
+            exe, 10.0, w=640, h=2160, seg_frames=2, fps=10.0, directory=str(tmp_path), tag="sn4k"
+        )
+        assert sn_4k is not None
+        assert Path(sn_4k).stat().st_size > 0
+
+    # 3. Camera-messing head/tail guard: s0 has someone ballooning toward the lens at t=14..16s (tail);
+    # s1 is clean -> plan_vision_mix avoids s0 during the tail teardown!
+    monkeypatch.setattr(
+        visionmixer,
+        "detect_beats",
+        lambda path, *, start=0.0, duration=0.0: (120.0, [i * 0.5 for i in range(33)]),
+    )
+    monkeypatch.setattr(
+        visionmixer,
+        "compute_music_envelope",
+        lambda path, beats, *, start=0.0, duration=0.0: ([0.8] * max(0, len(beats) - 1), [0.5] * len(beats)),
+    )
+    monkeypatch.setattr(visionmixer, "_motion_grid_for_source", lambda *a, **kw: [])
+
+    with Session(engine, expire_on_commit=False) as db:
+        proj = projects.create(db, "CamMess")
+        srcs: list[Any] = []
+        for idx in range(2):
+            p = tmp_path / f"cm{idx}.mp4"
+            p.write_bytes(f"cm{idx}".encode() * 64)
+            s, _ = sources.add(db, str(p), probe=answer(TAPE))
+            s.sha256 = (f"{idx + 60:02x}" * 32)[:64]
+            s.duration = 16.0
+            projects.add_source(db, proj, s)
+            srcs.append(s)
+        db.commit()
+
+        # s0: 2 people across 2..13s; person 10 balloons at head (0..1.5s) and leaves shot at tail (14..16s)
+        s0_faces = [
+            visionmixer.FaceSample(
+                time=float(i) * 0.5,
+                box=(0.35, 0.25, 0.67, 0.65) if i <= 3 else (0.42, 0.25, 0.57, 0.55),
+                score=0.95,
+                track_id=1,
+                person_id=10,
+            )
+            for i in range(28)
+        ] + [
+            visionmixer.FaceSample(
+                time=float(i) * 0.5,
+                box=(0.15, 0.25, 0.30, 0.55),
+                score=0.95,
+                track_id=3,
+                person_id=30,
+            )
+            for i in range(4, 33)
+        ]
+        s1_faces = [
+            visionmixer.FaceSample(
+                time=float(i) * 0.5, box=(0.40, 0.25, 0.56, 0.55), score=0.95, track_id=2, person_id=20
+            )
+            for i in range(33)
+        ]
+        monkeypatch.setattr(
+            visionmixer,
+            "face_samples_for_source",
+            lambda _db, src: s0_faces if src.id == srcs[0].id else s1_faces,
+        )
+        monkeypatch.setattr(
+            visionmixer,
+            "_face_samples_for_source",
+            lambda _db, src: s0_faces if src.id == srcs[0].id else s1_faces,
+        )
+        shots_list = [
+            {"id": "s0", "source_id": srcs[0].id, "domain": "video", "lane": 0, "at": "0", "start": "0", "end": "16"},
+            {"id": "s1", "source_id": srcs[1].id, "domain": "video", "lane": 1, "at": "0", "start": "0", "end": "16"},
+        ]
+        vm = {
+            "id": "vm_cm",
+            "kind": "visionmixer",
+            "at": "0",
+            "length": "16",
+            "seed": 1,
+            "params": {"layout_mode": "single", "max_simultaneous": 1, "cut_rate": 1.0},
+        }
+        plan = visionmixer.plan_vision_mix(db, {"shots": shots_list, "filters": [vm]}, vm, compute_motion=False)
+        assert plan.segments
+        # s0 is excluded at both head (0..1.5s) and tail (14..16s), yet still used in clean middle beats!
+        assert plan.segments[0].tiles[0].shot_id == "s1"
+        assert plan.segments[-1].tiles[0].shot_id == "s1"
+        assert any(t.shot_id == "s0" for seg in plan.segments for t in seg.tiles)
