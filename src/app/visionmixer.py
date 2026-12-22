@@ -6287,9 +6287,9 @@ def _write_tile_santa_hats_overlay(
                 cx_px = ((fcx - cx_c) / cw_c) * tw
                 top_px = ((ftop - cy_c) / ch_c) * th
                 hat_sz_f = max(32.0, (fw_px * 1.28) / 0.62)
-                # Deterministic per-person style & independent droop direction (coprime step -> cycles Santa/Elf/Antlers!)
+                # Deterministic per-person style & independent droop direction (varies across small ids & styles)
                 st_idx = (tile.source_id * 7 + tid) % n_styles
-                flip_i = ((tile.source_id * 3 + tid) // n_styles) % 2
+                flip_i = ((tile.source_id * 11 + tid * 7) // 2) % 2
                 spr = hat_wardrobe[st_idx][flip_i]
                 # True sub-pixel floating-point anchor (no integer-pixel snapping -> zero judder!)
                 x0_f = cx_px - 0.50 * hat_sz_f
