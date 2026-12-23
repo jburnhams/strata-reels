@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-23
+
+**macOS CI runs in its own workflow, so nothing waits for it**
+Asked: still see real macOS failures, without waiting for runners that are slow to start.
+
+- **new** `.github/workflows/macos.yml`: the macOS jobs, moved as they were.
+- The other workflows no longer have macOS in their matrices; docs that describe CI say so.
+
 ## 2026-12-21
 
 **Vision mixer polish: 4K-sharp headwear & snow, tight hat masks, One-Euro head tracking, VFR frame-lock, `vdslice` xfade fix, and head/tail camera-messing guard (branch `visionmixer-polish`).** Jonathan: refine festive headwear rendering, tracking responsiveness, A/V sync on VFR sources, and automatic exclusion of head-setup/tail-teardown beats when someone gets up to mess with the camera.

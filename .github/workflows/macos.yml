@@ -1,0 +1,57 @@
+# macOS runs apart from the other tests: its runners can take hours to start, and nothing (a merge, a release) waits for this
+# workflow. A failure here is still a real failure to fix.
+name: macOS
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  integration-python:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.13'
+          enable-cache: true
+      - name: Install ffmpeg (sources are probed with the real ffprobe in the tests)
+        shell: bash
+        run: |
+          brew install ffmpeg
+          ffmpeg -version | head -1 && ffprobe -version | head -1
+      - run: uv sync --locked
+      - name: Integration tests (CLI and HTTP API end-to-end)
+        run: uv run pytest tests/integration -n auto --durations=10
+
+  unit-python:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        python-version: ['3.13']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - name: Install ffmpeg (audio/video unit tests exercise real ffmpeg/ffprobe)
+        shell: bash
+        run: |
+          brew install ffmpeg
+          ffmpeg -version | head -1 && ffprobe -version | head -1
+      - run: uv sync --locked
+      - name: Unit tests with coverage (unit suite only)
+        run: uv run pytest tests/unit --cov --cov-report=term --cov-report=xml
