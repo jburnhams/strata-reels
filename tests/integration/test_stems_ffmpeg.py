@@ -1,4 +1,4 @@
-"""Integration tests for `app/stems.py` against real ffmpeg and ffprobe (installed by integration.yml)."""
+"""Integration tests for `app/stems.py` against real ffmpeg and ffprobe (installed by ci.yml)."""
 
 from __future__ import annotations
 

@@ -2,6 +2,11 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-24: one CI job per PR
+
+- `.github/workflows/ci.yml`: one Linux job with parallel steps replaces the separate jobs a PR waited for.
+- `.github/workflows/extended.yml`: other platforms and older Pythons, which nothing waits for.
+
 ## 2026-12-23
 
 **macOS CI runs in its own workflow, so nothing waits for it**
