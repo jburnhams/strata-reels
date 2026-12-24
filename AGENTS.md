@@ -72,7 +72,7 @@ The sample keeps its greetings in a database through `strata_python.db` (read st
 
 ## CI
 
-A PR waits for one job: `.github/workflows/ci.yml` (Linux, Python 3.13), with parallel steps for the checks and tests. Add new checks as steps in it, not as new jobs: jobs queue for a runner far longer than they run. `extended.yml` runs other platforms; no merge or release waits for it, but a failure there is still a failure to fix. `update-visual-baselines.yml` (manual) rewrites the visual baselines on the CI runner for a branch, which is how a Dependabot browser or icon bump gets new baselines. `.github/dependabot.yml` keeps uv, npm and Actions dependencies current, one grouped PR per ecosystem. CI installs with `uv sync --locked`, so a stale lockfile fails the build.
+A PR waits for one job: `.github/workflows/ci.yml` (Linux, Python 3.13), with parallel steps; add checks there, not as new jobs. `extended.yml` runs other platforms, which nothing waits for; a failure there is still one to fix. `update-visual-baselines.yml` (manual) rewrites the visual baselines on the CI runner for a branch, which is how a Dependabot browser or icon bump gets new baselines. `.github/dependabot.yml` keeps uv, npm and Actions dependencies current, one grouped PR per ecosystem. CI installs with `uv sync --locked`, so a stale lockfile fails the build.
 
 ## Before you say it is done
 
