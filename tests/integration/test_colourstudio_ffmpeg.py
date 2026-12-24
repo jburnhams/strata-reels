@@ -1,4 +1,4 @@
-"""The colour studio against the real ffmpeg (installed by integration.yml): three real stills of different colours go
+"""The colour studio against the real ffmpeg (installed by ci.yml): three real stills of different colours go
 through the render's own graph in the three ways, the readout measures how far apart they are, and tagging puts the look on
 the chosen sources only, in that project only."""
 

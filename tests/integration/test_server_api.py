@@ -62,7 +62,7 @@ def test_a_tape_added_over_http_is_listed_by_the_cli(server: str, cli: Cli, tmp_
             str(tape),
         ],
         check=True,
-    )  # ffmpeg is installed for the integration tests (integration.yml); without it this fails, never skips
+    )  # ffmpeg is installed for the integration tests (ci.yml); without it this fails, never skips
     status, body = call(server, "POST", "/api/sources", {"path": str(tape)})
     assert (status, body["video"]["rate"]) == (201, "25/1")
     assert call(server, "POST", "/api/sources", {"path": str(tape)})[0] == 200  # already a source

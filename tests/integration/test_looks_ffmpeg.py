@@ -1,4 +1,4 @@
-"""The Look page's pictures against the real ffmpeg (installed by integration.yml): a thumbnail goes through the render's
+"""The Look page's pictures against the real ffmpeg (installed by ci.yml): a thumbnail goes through the render's
 own look graph and comes back as a JPEG, so the black-and-white look has no colour left, a half-strength look is
 between, and no look gives the picture back."""
 

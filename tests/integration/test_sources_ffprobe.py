@@ -1,5 +1,5 @@
 """Adding footage as sources (app/sources.py) on the real ffprobe and a real database (the strata-python plugin's db_session: SQLite
-migrated from migrations/, or Postgres with --pg). ffmpeg is installed in CI for this (integration.yml); a machine without it fails these tests,
+migrated from migrations/, or Postgres with --pg). ffmpeg is installed in CI for this (ci.yml); a machine without it fails these tests,
 never skips them (AGENTS.md: install what the tests need)."""
 
 import os
