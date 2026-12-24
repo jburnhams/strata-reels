@@ -239,8 +239,7 @@ export const groupsOf = (doc: Doc): TimelineGroup[] => doc.groups.map(g => ({ id
 
 /** What a move or trim of one shot on the Timeline asks of the server (src/app/server/app.py TimelineEditIn). */
 export type ShotEdit =
-  | { op: 'move'; shots: string[]; at: string; lane?: number }
-  | { op: 'trim'; shots: string[]; start?: string; end?: string }
+  { op: 'move'; shots: string[]; at: string; lane?: number } | { op: 'trim'; shots: string[]; start?: string; end?: string }
 
 /** Refuse dragging a shot onto a lane of the other domain (or a filter/stem lane). */
 export function validateShotChange(shot: DocShot, next: TimelineChange): string | null {
