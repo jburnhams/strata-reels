@@ -21,7 +21,7 @@ You run without a human: nobody will answer questions, approve a plan or review 
    - `pytest tests/unit -n auto` (parallel), `pytest tests/unit -p randomly --randomly-seed=N` (reproduce an order)
    - `scripts/check`
    - `diff-cover coverage.xml --compare-branch origin/main` (coverage of just your changed lines)
-5. **GitHub Actions is the source of truth.** A PR waits for one job: `.github/workflows/ci.yml` (Linux, Python 3.13), with parallel steps for the Python and web work. Add new checks as steps in it, not as new jobs: jobs queue for a runner far longer than they run. `extended.yml` runs other platforms and older Pythons; no merge or release waits for it, but a failure there is still a failure to fix. The PR is done only when CI is green on the head commit. Code must be cross-platform: build paths with `os.path`/`pathlib`, don't assume symlinks or POSIX permissions (skip with a reason), and put OS differences only in `oslib.py`.
+5. **GitHub Actions is the source of truth.** A PR waits for one job: `.github/workflows/ci.yml` (Linux, Python 3.13), with parallel steps for the Python and web work. Add new checks as steps in it, not as new jobs: jobs queue for a runner far longer than they run. `extended.yml` runs other platforms; no merge or release waits for it, but a failure there is still a failure to fix. The PR is done only when CI is green on the head commit. Code must be cross-platform: build paths with `os.path`/`pathlib`, don't assume symlinks or POSIX permissions (skip with a reason), and put OS differences only in `oslib.py`.
 
 ## 1. Choose the slice (data-driven, so reruns don't collide)
 
