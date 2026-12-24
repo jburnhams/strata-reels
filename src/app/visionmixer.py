@@ -23,7 +23,7 @@ import tempfile
 import zlib
 from collections.abc import Sequence
 from fractions import Fraction
-from typing import Any, TypeAlias, cast
+from typing import Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -42,9 +42,9 @@ NAME = "visionmixer"
 log = logging.getLogger(__name__)
 _np: Any = np  # numpy 2.x overloads have partially-unknown stub signatures under pyright strict
 
-_TileSpec: TypeAlias = tuple[int, tuple[float, float, float, float], str, "RectOut", float]
-_LayoutEval: TypeAlias = tuple[float, frozenset[str], list[_TileSpec]]
-_Seg: TypeAlias = tuple[int, int, str, tuple[int, ...]]
+type _TileSpec = tuple[int, tuple[float, float, float, float], str, "RectOut", float]
+type _LayoutEval = tuple[float, frozenset[str], list[_TileSpec]]
+type _Seg = tuple[int, int, str, tuple[int, ...]]
 
 _DEFAULTS: dict[str, Any] = {
     "cut_rate": 1.0,

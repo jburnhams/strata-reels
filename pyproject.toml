@@ -7,7 +7,7 @@ name = "strata-reels"
 version = "0.1.0"        # the single source of truth: `app.__version__` reads it back with importlib.metadata
 description = "An AI-guided video editor: it works out what is in the footage and proposes an editable cut"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dependencies = [
     "numpy>=2.0",
     # The shared server code (settings, web serving, CLI commands, contracts, the database, the test plugin and the gate).
@@ -60,7 +60,7 @@ fail_under = 95
 
 [tool.ruff]
 line-length = 120
-target-version = "py311"
+target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "C4", "PT", "S", "TID"]
@@ -74,7 +74,7 @@ ignore = ["E501"]        # the formatter wraps code; long comments and docstring
 
 [tool.pyright]
 include = ["src"]
-pythonVersion = "3.11"
+pythonVersion = "3.13"
 typeCheckingMode = "strict"
 
 [tool.strata-db]
