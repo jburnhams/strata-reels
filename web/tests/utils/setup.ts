@@ -1,28 +1,18 @@
 import { afterAll, afterEach, beforeAll } from 'vitest'
-import { cleanup } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { installLayoutShims } from 'strata-react/testing'
+import { setupStrataTests } from 'strata-react/testing'
 import { resetMock, server } from './server'
 
 // jsdom does no layout and has no ResizeObserver: Strata's shims give measuring components (tables,
-// virtual lists) a box to render into. Real layout is checked by the visual suite in Chromium.
-installLayoutShims()
+// virtual lists) a box to render into, and a working localStorage where Node 25+ hides jsdom's. Real layout is checked by the visual suite in Chromium.
+// After each test it unmounts, clears the toast queue and forgets loaded thumbnails (Vitest's globals are off, so Testing Library does not clean up itself).
+setupStrataTests({ afterEach })
 
 // An endpoint without a handler fails the test, so a screen cannot quietly depend on a real server.
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
-afterEach(() => { cleanup(); server.resetHandlers(); resetMock(); document.documentElement.classList.remove('dark') })
+afterEach(() => {
+  server.resetHandlers()
+  resetMock()
+  document.documentElement.classList.remove('dark')
+})
 afterAll(() => server.close())
-
-// Node 25+ defines its own `localStorage` global, which is undefined without --localstorage-file and hides jsdom's: put a working in-memory one back so storage behaves as in a browser.
-if (typeof globalThis.localStorage?.getItem !== 'function') {
-  const data = new Map<string, string>()
-  const storage: Storage = {
-    get length() { return data.size },
-    clear: () => data.clear(),
-    getItem: k => data.get(k) ?? null,
-    key: i => Array.from(data.keys())[i] ?? null,
-    removeItem: k => { data.delete(k) },
-    setItem: (k, v) => { data.set(k, String(v)) },
-  }
-  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true, writable: true })
-}

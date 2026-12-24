@@ -1,5 +1,5 @@
 {
-  "name": "python-app-template-web",
+  "name": "strata-reels-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -8,8 +8,8 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build",
+    "typecheck": "node node_modules/typescript7/bin/tsc --noEmit",
     "test": "vitest",
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
@@ -19,46 +19,61 @@
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build --quiet -o storybook-static",
     "build:visual": "vite build --outDir dist-visual --emptyOutDir",
-    "test:visual": "npm run build:visual && npm run build-storybook && strata-visual",
-    "test:visual:update": "npm run build:visual && npm run build-storybook && strata-visual --update"
+    "test:visual": "npm run build:visual && npm run build-storybook && strata-visual --concurrency 2",
+    "test:visual:update": "npm run build:visual && npm run build-storybook && strata-visual --concurrency 2 --update",
+    "lint": "biome check . && oxlint --type-aware --deny-warnings",
+    "format": "biome format --write .",
+    "api-types": "strata-api-types openapi.json -o src/api.generated.ts",
+    "api-types:check": "strata-api-types openapi.json -o src/api.generated.ts --check"
   },
   "dependencies": {
-    "@fontsource-variable/fraunces": "^5.3.0",
-    "@fontsource-variable/jetbrains-mono": "^5.3.0",
-    "@fontsource-variable/source-sans-3": "^5.3.1",
-    "@tanstack/react-query": "^5.107.1",
-    "lucide-react": "^1.70.0",
+    "@fontsource-variable/fraunces": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/source-sans-3": "^5.3.2",
+    "@tanstack/react-query": "^5.108.9",
+    "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router": "^8.5.1",
-    "strata-react": "^0.1.16"
+    "react-router": "^8.5.5",
+    "strata-react": "^2.7.3"
   },
   "devDependencies": {
-    "@storybook/addon-a11y": "^10.6.6",
-    "@storybook/addon-docs": "^10.6.6",
-    "@storybook/react-vite": "^10.6.6",
+    "@biomejs/biome": "^2.6.11",
+    "@storybook/addon-a11y": "^11.0.7",
+    "@storybook/addon-docs": "^11.0.7",
+    "@storybook/builder-vite": "11.0.7",
+    "@storybook/react-vite": "^11.0.7",
     "@tailwindcss/vite": "^4.3.5",
-    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.8",
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.3.0",
+    "@testing-library/user-event": "^14.6.15",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.2.1",
-    "@vitest/coverage-v8": "^5.1.0",
-    "jsdom": "^31.0.0",
-    "msw": "^3.0.4",
-    "msw-storybook-addon": "^3.0.3",
-    "playwright": "1.65.0",
-    "storybook": "^10.6.6",
+    "@vitejs/plugin-react": "^6.3.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "jsdom": "31.2.0",
+    "msw": "^3.0.13",
+    "msw-storybook-addon": "3.0.3",
+    "openapi-typescript": "^7.13.0",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "playwright": "1.66.1",
+    "storybook": "^11.0.7",
     "tailwindcss": "^4.3.5",
-    "typescript": "~7.0",
-    "vite": "^8.3.6",
-    "vitest": "^5.1.0"
+    "typescript": "npm:@typescript/typescript6@~6.0.2",
+    "typescript7": "npm:typescript@~7.0.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.1"
   },
   "msw": {
     "workerDirectory": [
       ".storybook/public"
     ]
+  },
+  "overrides": {
+    "openapi-typescript": {
+      "typescript": "$typescript"
+    }
   }
 }
