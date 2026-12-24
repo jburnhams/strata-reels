@@ -99,8 +99,7 @@ export function filterItems(filters: readonly DocFilter[], kindLabel?: ReadonlyM
  *  trim (head or tail). A move of a bar to a lane of the other domain is refused with the reason, since a lane is the item's own
  *  stack place and the sound and picture stacks are drawn apart. */
 export type FilterEdit =
-  | { op: 'filter_move'; filter: string; at?: string; lane?: number }
-  | { op: 'filter_trim'; filter: string; at?: string; length?: string }
+  { op: 'filter_move'; filter: string; at?: string; lane?: number } | { op: 'filter_trim'; filter: string; at?: string; length?: string }
 
 export function filterEditOfChange(f: DocFilter, next: TimelineChange): FilterEdit {
   const EPS = 0.0005

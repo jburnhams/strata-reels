@@ -109,8 +109,7 @@ export function splitNote(chosen: number, of: number): string {
 
 /** What the person said about a group, for the Undo bar. */
 export type Answer =
-  | { answer: 'name'; name?: string; person?: number; who: string }
-  | { answer: 'skip' | 'not-faces'; name?: undefined; person?: undefined }
+  { answer: 'name'; name?: string; person?: number; who: string } | { answer: 'skip' | 'not-faces'; name?: undefined; person?: undefined }
 
 /** A group less the tracks answered while their Undo window is open: its time on screen and first sight are the rest's,
  * so "Play from" goes to a face still asked about. `tracks` stays whole, as the group's key. */

@@ -9,6 +9,11 @@ updates:
     groups: { python: { patterns: ["*"] } }
   - package-ecosystem: npm
     directory: /web
+    ignore:
+      # 3.0.4: declares a peer of msw ^2, so npm ci fails beside msw 3
+      - { dependency-name: "msw-storybook-addon", versions: ["3.0.4"] }
+      # 31.3.0: Vitest 5.1.2 cannot read the bytes of its Blobs
+      - { dependency-name: "jsdom", versions: ["31.3.0"] }
     schedule: { interval: weekly }
     groups: { web: { patterns: ["*"] } }
   - package-ecosystem: github-actions

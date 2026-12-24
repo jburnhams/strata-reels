@@ -96,8 +96,7 @@ const NEEDS = ['waiting', 'failed', 'running', 'stale', 'partial', 'ready', 'don
 
 /** A row in the Sources table: either a single source, or a logical group of split video parts collapsed into one row. */
 export type SourceRow =
-  | { kind: 'single'; key: string; source: Source }
-  | { kind: 'group'; key: string; group: SourceGroup; members: Source[] }
+  { kind: 'single'; key: string; source: Source } | { kind: 'group'; key: string; group: SourceGroup; members: Source[] }
 
 /** Collapse project members that share a `SourceGroup` (with 2+ parts in this project) into one row at the first part's position. */
 export function buildSourceRows(members: Source[], groups: SourceGroup[]): SourceRow[] {
