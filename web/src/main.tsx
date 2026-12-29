@@ -10,7 +10,7 @@ import './styles/app.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router'
-import { appBase, StrataQueryProvider, ThemeProvider, startClientLog } from 'strata-react'
+import { appBase, StrataQueryProvider, startClientLog, ThemeProvider } from 'strata-react'
 import { routes } from './routes'
 
 const router = createBrowserRouter(routes, { basename: appBase() || '/' })
