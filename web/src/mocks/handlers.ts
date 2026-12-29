@@ -576,6 +576,7 @@ const sampleSvg = (look: unknown, strength: number, fix: boolean) =>
 const isValidLook = (id: string) => mockLooks.some(l => l.id === id) || /^ref:[0-9a-f]{16}$/.test(id)
 
 export const handlers = [
+  http.post('/_events', () => new HttpResponse(null, { status: 204 })), // the client log's collector, at the site's root
   http.get(at(paths.health), () => HttpResponse.json({ ok: true, version: systemStatus.version, commit: systemStatus.commit })),
   http.get(at(paths.system), () => HttpResponse.json({ ...systemStatus, sources: mock.sources.length })),
   http.get(at(paths.sources), () => HttpResponse.json(mock.sources)),
