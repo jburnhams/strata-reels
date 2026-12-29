@@ -10,7 +10,7 @@ from app import dates
     [("May 1999", None), ("1700", None), ("1999-13", None), ("1999-05", "week")],
 )
 def test_a_date_that_cannot_be_read_is_refused(date: str, precision: str | None):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="capture|precision"):
         dates.normalise(date, precision)
 
 
