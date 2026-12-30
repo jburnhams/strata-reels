@@ -54,7 +54,7 @@ describe('Filters on the timeline', { timeout: 20_000 }, () => {
     const names = within(menu)
       .getAllByRole('option')
       .map(o => o.textContent)
-    expect(names).toEqual(['Paused VHS', 'vhs', 'blur', 'pause', 'focus', 'camera', 'gain', 'hiss'])
+    expect(names).toEqual(['Paused VHS', 'vhs', 'blur', 'pause', 'focus', 'camera', 'greenscreen', 'gain', 'hiss'])
   })
 
   it('adds the Paused VHS preset as a picture filter with its sound, linked, on lanes of their own', async () => {

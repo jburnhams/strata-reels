@@ -1426,6 +1426,61 @@
     "title": "Description",
     "type": "object"
    },
+   "DetectScreenOut": {
+    "description": "Result of auto-detecting the green screen across sampled frames of a shot.",
+    "properties": {
+     "green_median": {
+      "title": "Green Median",
+      "type": "number"
+     },
+     "height": {
+      "title": "Height",
+      "type": "integer"
+     },
+     "inscribed_rect": {
+      "items": {
+       "type": "number"
+      },
+      "title": "Inscribed Rect",
+      "type": "array"
+     },
+     "luminance_stops": {
+      "title": "Luminance Stops",
+      "type": "number"
+     },
+     "outer_rect": {
+      "items": {
+       "type": "number"
+      },
+      "title": "Outer Rect",
+      "type": "array"
+     },
+     "screen_hex": {
+      "title": "Screen Hex",
+      "type": "string"
+     },
+     "screen_hue": {
+      "title": "Screen Hue",
+      "type": "number"
+     },
+     "width": {
+      "title": "Width",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "inscribed_rect",
+     "outer_rect",
+     "screen_hue",
+     "screen_hex",
+     "luminance_stops",
+     "green_median",
+     "width",
+     "height"
+    ],
+    "title": "DetectScreenOut",
+    "type": "object"
+   },
    "EffectiveDate": {
     "description": "A capture date at one level of a tape, with which level it came from.",
     "properties": {
@@ -2024,6 +2079,20 @@
      "saturation"
     ],
     "title": "GradeOut",
+    "type": "object"
+   },
+   "GreenScreenDetectIn": {
+    "additionalProperties": false,
+    "properties": {
+     "filter_id": {
+      "title": "Filter Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "filter_id"
+    ],
+    "title": "GreenScreenDetectIn",
     "type": "object"
    },
    "Group": {
@@ -10103,6 +10172,208 @@
      }
     },
     "summary": "Post Timeline Edit"
+   }
+  },
+  "/api/projects/{project_id}/timeline/greenscreen/detect": {
+   "post": {
+    "description": "Auto-detect the green screen cloth bounds and lighting stats across sampled frames of the shot under `filter_id`.",
+    "operationId": "detect_greenscreen_api_projects__project_id__timeline_greenscreen_detect_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/GreenScreenDetectIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DetectScreenOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Detect Greenscreen"
+   }
+  },
+  "/api/projects/{project_id}/timeline/greenscreen/export": {
+   "get": {
+    "description": "Export the keyed green screen filter span at native resolution as ProRes 4444 RGBA (.mov), soft alpha matte (.mp4), or despilled foreground (.mp4).",
+    "operationId": "export_greenscreen_clip_api_projects__project_id__timeline_greenscreen_export_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "filter_id",
+      "required": true,
+      "schema": {
+       "title": "Filter Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "fmt",
+      "required": false,
+      "schema": {
+       "default": "rgba_mov",
+       "enum": [
+        "rgba_mov",
+        "matte_mp4",
+        "fg_mp4"
+       ],
+       "title": "Fmt",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "video/mp4": {},
+       "video/quicktime": {}
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Export Greenscreen Clip"
+   }
+  },
+  "/api/projects/{project_id}/timeline/greenscreen/preview": {
+   "get": {
+    "description": "Render a single keyed JPEG preview frame for a green screen filter.",
+    "operationId": "preview_greenscreen_api_projects__project_id__timeline_greenscreen_preview_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "filter_id",
+      "required": true,
+      "schema": {
+       "title": "Filter Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "at",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "At"
+      }
+     },
+     {
+      "in": "query",
+      "name": "view",
+      "required": false,
+      "schema": {
+       "default": "composite",
+       "enum": [
+        "composite",
+        "alpha"
+       ],
+       "title": "View",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "v",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "V"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "image/jpeg": {}
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Preview Greenscreen"
    }
   },
   "/api/projects/{project_id}/timeline/levels": {

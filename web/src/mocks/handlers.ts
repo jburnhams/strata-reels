@@ -256,6 +256,9 @@ export const paths = {
   timelineSubtracted: '/api/projects/:id/timeline/subtracted/:shotId',
   timelineLevels: '/api/projects/:id/timeline/levels',
   timelineVisionMixer: '/api/projects/:id/timeline/visionmixer',
+  timelineGreenScreenDetect: '/api/projects/:id/timeline/greenscreen/detect',
+  timelineGreenScreenPreview: '/api/projects/:id/timeline/greenscreen/preview',
+  timelineGreenScreenExport: '/api/projects/:id/timeline/greenscreen/export',
   timelineStill: '/api/projects/:id/timeline/still',
   sourceStill: '/api/sources/:id/still',
   sourceStills: '/api/sources/:id/stills',
@@ -1139,6 +1142,32 @@ export const handlers = [
         tiles.length > 0
           ? [{ start: 0, end: 4, layout: tiles.length === 1 ? 'single' : 'split', transition_in: '', transition_dur: 0, tiles }]
           : [],
+    })
+  }),
+  http.post(at(paths.timelineGreenScreenDetect), () =>
+    HttpResponse.json({
+      inscribed_rect: [0.24, 0, 0.58, 1],
+      outer_rect: [0.04, 0, 0.92, 1],
+      screen_hue: 73,
+      screen_hex: '#125e33',
+      luminance_stops: 1.7,
+      green_median: 0.37,
+      width: 1920,
+      height: 1080,
+    }),
+  ),
+  http.get(
+    at(paths.timelineGreenScreenPreview),
+    () => new HttpResponse(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { headers: { 'Content-Type': 'image/jpeg' } }),
+  ),
+  http.get(at(paths.timelineGreenScreenExport), ({ request }) => {
+    const fmt = new URL(request.url).searchParams.get('fmt') ?? 'rgba_mov'
+    const isMov = fmt === 'rgba_mov'
+    return new HttpResponse(new Uint8Array([0, 0, 0, 0]), {
+      headers: {
+        'Content-Type': isMov ? 'video/quicktime' : 'video/mp4',
+        'Content-Disposition': `attachment; filename="clip-${isMov ? 'rgba.mov' : fmt === 'matte_mp4' ? 'matte.mp4' : 'fg.mp4'}"`,
+      },
     })
   }),
   http.get(

@@ -5,7 +5,7 @@ effect there shows up here with no change."""
 from strata_python import effects
 from strata_python.contracts import ApiModel
 
-from . import filter_presets, timeline_doc, visionmixer
+from . import filter_presets, greenscreen, timeline_doc, visionmixer
 
 
 class FilterKindOut(ApiModel):
@@ -33,6 +33,7 @@ def listing() -> FilterKindsOut:
         FilterKindOut(kind=k, domain=timeline_doc.domain_of(k), settings=effects.schema(k)) for k in effects.names()
     ]
     kinds.append(FilterKindOut(kind=visionmixer.NAME, domain="picture", settings=visionmixer.SCHEMA))
+    kinds.append(FilterKindOut(kind=greenscreen.NAME, domain="picture", settings=greenscreen.SCHEMA))
     presets = [
         FilterPresetOut(
             name=n,

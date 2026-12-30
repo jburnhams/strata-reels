@@ -149,6 +149,7 @@ from app import (
     db,
     exports,
     filter_kinds,
+    greenscreen,
     jobs,
     looks,
     loudness,
@@ -248,6 +249,12 @@ class ExportRequestIn(BaseModel):
     kind: exports.ExportKind
     item_index: int | None = None
     project_id: int | None = None
+
+
+class GreenScreenDetectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filter_id: str
 
 
 class LookIn(BaseModel):
@@ -687,6 +694,52 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         if target_aspect is not None:
             return visionmixer.plan_pan_and_scan(s, doc, target_aspect)
         return None
+
+    @app.post("/api/projects/{project_id}/timeline/greenscreen/detect")
+    def detect_greenscreen(project_id: int, body: GreenScreenDetectIn, s: DbSession) -> greenscreen.DetectScreenOut:
+        """Auto-detect the green screen cloth bounds and lighting stats across sampled frames of the shot under `filter_id`."""
+        project = projects.get(s, project_id)
+        return greenscreen.detect_for_filter(s, project, body.filter_id)
+
+    @app.get(
+        "/api/projects/{project_id}/timeline/greenscreen/preview",
+        response_class=Response,
+        responses={200: {"content": {"image/jpeg": {}}}},
+    )
+    def preview_greenscreen(
+        project_id: int,
+        filter_id: str,
+        s: DbSession,
+        at: float | None = None,
+        view: Literal["composite", "alpha"] = "composite",
+        v: str | None = None,
+    ) -> Response:
+        """Render a single keyed JPEG preview frame for a green screen filter."""
+        _ = v  # cache-busting query param supplied by the editor
+        project = projects.get(s, project_id)
+        jpeg = greenscreen.preview_frame(s, project, filter_id, at=at, view=view)
+        return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": REVALIDATE})
+
+    @app.get(
+        "/api/projects/{project_id}/timeline/greenscreen/export",
+        response_class=FileResponse,
+        responses={200: {"content": {"video/quicktime": {}, "video/mp4": {}}}},
+    )
+    def export_greenscreen_clip(
+        project_id: int,
+        filter_id: str,
+        s: DbSession,
+        fmt: greenscreen.ExportFormat = "rgba_mov",
+    ) -> FileResponse:
+        """Export the keyed green screen filter span at native resolution as ProRes 4444 RGBA (.mov), soft alpha matte (.mp4), or despilled foreground (.mp4)."""
+        project = projects.get(s, project_id)
+        path, filename, media_type = greenscreen.export_clip(s, project, filter_id, fmt=fmt)
+        return FileResponse(
+            path,
+            media_type=media_type,
+            filename=filename,
+            headers={"Cache-Control": REVALIDATE},
+        )
 
     @app.get(
         "/api/projects/{project_id}/timeline/still",

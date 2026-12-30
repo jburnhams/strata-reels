@@ -685,6 +685,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/timeline/greenscreen/detect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Detect Greenscreen
+         * @description Auto-detect the green screen cloth bounds and lighting stats across sampled frames of the shot under `filter_id`.
+         */
+        post: operations["detect_greenscreen_api_projects__project_id__timeline_greenscreen_detect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/greenscreen/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Greenscreen Clip
+         * @description Export the keyed green screen filter span at native resolution as ProRes 4444 RGBA (.mov), soft alpha matte (.mp4), or despilled foreground (.mp4).
+         */
+        get: operations["export_greenscreen_clip_api_projects__project_id__timeline_greenscreen_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/timeline/greenscreen/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Greenscreen
+         * @description Render a single keyed JPEG preview frame for a green screen filter.
+         */
+        get: operations["preview_greenscreen_api_projects__project_id__timeline_greenscreen_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/timeline/levels": {
         parameters: {
             query?: never;
@@ -2748,6 +2808,28 @@ export interface components {
             who: components["schemas"]["Who"][];
         };
         /**
+         * DetectScreenOut
+         * @description Result of auto-detecting the green screen across sampled frames of a shot.
+         */
+        DetectScreenOut: {
+            /** Green Median */
+            green_median: number;
+            /** Height */
+            height: number;
+            /** Inscribed Rect */
+            inscribed_rect: number[];
+            /** Luminance Stops */
+            luminance_stops: number;
+            /** Outer Rect */
+            outer_rect: number[];
+            /** Screen Hex */
+            screen_hex: string;
+            /** Screen Hue */
+            screen_hue: number;
+            /** Width */
+            width: number;
+        };
+        /**
          * EffectiveDate
          * @description A capture date at one level of a tape, with which level it came from.
          */
@@ -2990,6 +3072,11 @@ export interface components {
             saturation: number;
             /** White */
             white: number;
+        };
+        /** GreenScreenDetectIn */
+        GreenScreenDetectIn: {
+            /** Filter Id */
+            filter_id: string;
         };
         /**
          * Group
@@ -6772,6 +6859,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TimelineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    detect_greenscreen_api_projects__project_id__timeline_greenscreen_detect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GreenScreenDetectIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetectScreenOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_greenscreen_clip_api_projects__project_id__timeline_greenscreen_export_get: {
+        parameters: {
+            query: {
+                filter_id: string;
+                fmt?: "rgba_mov" | "matte_mp4" | "fg_mp4";
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": unknown;
+                    "video/quicktime": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_greenscreen_api_projects__project_id__timeline_greenscreen_preview_get: {
+        parameters: {
+            query: {
+                filter_id: string;
+                at?: number | null;
+                view?: "composite" | "alpha";
+                v?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
                 };
             };
             /** @description Validation Error */

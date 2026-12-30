@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-30
+
+**Green screen auto-crop, Spatial IBK keying, live preview, and multi-lane alpha compositing (branch `feat/greenscreen`).** Jonathan: add green screen support to `strata-reels`, starting with cropping to the green screen cloth and evaluating/performing clean masking on uneven, creased footage.
+- `pyproject.toml`, `uv.lock`: enabled `strata-python[db,vision]` to bring `opencv-python-headless` alongside `numpy`.
+- **new** `src/app/greenscreen.py`: `greenscreen` timeline filter schema and validator, `temporal_green_max` clean-plate synthesis, `detect_screen_bounds` (largest connected emerald cloth contour + maximal inscribed pure-green rect + hue/luma stats), `guided_filter_gray` (He et al. luma-guided edge snapping), `despill_and_unmix`, `keep_largest_component` (`keep_largest_only`, default `True`, removing detached specks and edge slivers not attached to the main subject), `key_frame` (Spatial IBK dual core/soft matte), named backdrops, `fit_cover`, `composite_frame`, disk-cached temporal contour detection (`cached_contour_mask`, `detect_for_filter`), `preview_frame`, `export_clip` (content-addressed native-resolution ProRes 4444 RGBA `.mov`, soft alpha matte `.mp4`, or despilled foreground on mid-grey `.mp4`), `plan_greenscreen`, and 4-worker piped `render_greenscreen_timeline`.
+- `src/app/filter_kinds.py`, `src/app/timelines.py`, `src/app/timeline_render.py`, `src/app/server/app.py`: registered `greenscreen` in `/api/filter-kinds`, validated filter params on timeline save, wired multi-lane compositing (lower video lane or `background_source_id` still/video) into `timeline_render`, and added `POST /api/projects/{id}/timeline/greenscreen/detect`, `GET /api/projects/{id}/timeline/greenscreen/preview`, and `GET /api/projects/{id}/timeline/greenscreen/export`.
+- `web/openapi.json`, `web/src/api.generated.ts`, `web/src/api.ts`: regenerated OpenAPI schema and typed API client.
+- **new** `web/src/screens/GreenScreenEditor.tsx`, `web/src/screens/FilterPanel.tsx`: registered custom `greenscreen` editor using `RegionEditor` for free-aspect crop/garbage matte, auto-detect diagnostics, tight pure-green crop and reset buttons, background source picker, live `Composite` / `Alpha matte` frame preview scrubber, and native-resolution masked clip export (`ProRes 4444 RGBA (.mov)`, `Alpha matte (.mp4)`, `Foreground on grey (.mp4)`).
+- `web/src/mocks/filters.ts`, `web/src/mocks/handlers.ts`, `web/tests/integration/TimelineFilters.test.tsx`, **new** `web/tests/integration/GreenScreenEditor.test.tsx`, **new** `tests/unit/test_greenscreen.py`: added MSW mocks, unit tests, and integration tests covering keying, auto-detection, preview, and multi-lane compositing.
+
 ## 2026-12-29: browser faults are logged
 
 - Takes strata-react 3.24.6 and starts its client log in the web app's `main.tsx`, so errors and slow or failed requests reach the site's collector.
