@@ -135,7 +135,16 @@ def test_filter_kinds_lists_greenscreen() -> None:
     assert len(match) == 1
     assert match[0].domain == "picture"
     names = {s["name"] for s in match[0].settings}
-    assert {"crop_x", "crop_y", "crop_w", "crop_h", "use_contour_matte", "background", "background_source_id"} <= names
+    assert {
+        "crop_x",
+        "crop_y",
+        "crop_w",
+        "crop_h",
+        "use_contour_matte",
+        "keep_largest_only",
+        "background",
+        "background_source_id",
+    } <= names
 
 
 def test_temporal_green_max_and_detect_screen_bounds() -> None:
@@ -241,6 +250,40 @@ def test_key_frame_despill_backdrops_and_composite() -> None:
     # Off-screen offset clips cleanly without throwing
     off = greenscreen.composite_frame(fg, alpha, sky, scale=0.5, offset_x=1.0, offset_y=1.0)
     assert off.shape == (180, 320, 3)
+
+
+def test_keep_largest_component_and_key_frame_speck_removal() -> None:
+    empty = np.zeros((40, 60), dtype=np.float32)
+    assert not np.any(greenscreen.keep_largest_component(empty))
+
+    matte = np.zeros((80, 120), dtype=np.float32)
+    matte[20:60, 40:80] = 1.0
+    matte[20:60, 39] = 0.45  # attached soft edge must be preserved
+    matte[5:12, 5:12] = 0.9  # detached speck
+    matte[60:72, 105:115] = 0.7  # detached sliver
+    cleaned = greenscreen.keep_largest_component(matte)
+    assert float(cleaned[40, 60]) == 1.0
+    assert float(cleaned[40, 39]) == pytest.approx(0.45)
+    assert float(cleaned[8, 8]) == 0.0
+    assert float(cleaned[65, 110]) == 0.0
+
+    # Keying with a detached small subject speck inside the screen
+    frame = _make_synthetic_screen_frame()
+    frame[15:30, 82:96] = (200, 100, 40)
+    bounds = greenscreen.detect_screen_bounds(frame)
+    _, a_clean = greenscreen.key_frame(
+        frame,
+        {"use_contour_matte": True, "min_blob_px": 0, "keep_largest_only": True},
+        contour_mask=bounds.contour_mask,
+    )
+    _, a_keep_all = greenscreen.key_frame(
+        frame,
+        {"use_contour_matte": True, "min_blob_px": 0, "keep_largest_only": False},
+        contour_mask=bounds.contour_mask,
+    )
+    assert float(a_clean[75, 162]) > 0.95
+    assert float(a_clean[22, 89]) == 0.0
+    assert float(a_keep_all[22, 89]) > 0.5
 
 
 def test_shot_for_filter_and_plan_greenscreen(engine: Engine) -> None:
@@ -552,3 +595,106 @@ def test_real_ffmpeg_detect_preview_render_and_api(client: TestClient, engine: E
     )
     assert out_multi.is_file()
     assert len(seen_prog) == 2
+
+    # Export masked clip API & direct helper: ProRes 4444 RGBA (.mov, cached), cropped matte (.mp4), fg without audio (.mp4)
+    r_bad_fmt = client.get(f"/api/projects/{pid}/timeline/greenscreen/export", params={"filter_id": fid, "fmt": "avi"})
+    assert r_bad_fmt.status_code == 422
+
+    r_mov = client.get(f"/api/projects/{pid}/timeline/greenscreen/export", params={"filter_id": fid, "fmt": "rgba_mov"})
+    assert r_mov.status_code == 200, r_mov.text
+    assert r_mov.headers["content-type"] == "video/quicktime"
+    mov_path = tmp_path / "exported.mov"
+    mov_path.write_bytes(r_mov.content)
+    mov_probe = media.probe(str(mov_path))
+    assert mov_probe.video is not None
+    assert mov_probe.video.pix_fmt in {"yuva444p10le", "yuva444p12le"}
+    assert mov_probe.audio is not None
+    # Repeat hits disk cache identically
+    r_mov2 = client.get(
+        f"/api/projects/{pid}/timeline/greenscreen/export", params={"filter_id": fid, "fmt": "rgba_mov"}
+    )
+    assert r_mov2.status_code == 200
+    assert r_mov2.content == r_mov.content
+
+    # Cropped alpha matte export
+    with Session(engine) as s:
+        proj = projects.get(s, pid)
+        head_c = timelines.head(s, proj)
+        assert head_c is not None
+        timelines.edit(
+            s,
+            proj,
+            head_c.id,
+            {
+                "op": "filter_set",
+                "shots": [],
+                "filter": fid,
+                "params": {
+                    "crop_x": 0.15,
+                    "crop_y": 0.0,
+                    "crop_w": 0.65,
+                    "crop_h": 1.0,
+                    "crop_to_box": True,
+                    "use_contour_matte": True,
+                },
+            },
+            author="test",
+        )
+    r_matte = client.get(
+        f"/api/projects/{pid}/timeline/greenscreen/export", params={"filter_id": fid, "fmt": "matte_mp4"}
+    )
+    assert r_matte.status_code == 200, r_matte.text
+    assert r_matte.headers["content-type"] == "video/mp4"
+    matte_path = tmp_path / "exported_matte.mp4"
+    matte_path.write_bytes(r_matte.content)
+    m_probe = media.probe(str(matte_path))
+    assert m_probe.video is not None
+    assert m_probe.video.width == 208
+    assert m_probe.audio is None
+
+    # Foreground on grey export on a video WITHOUT audio + error cases
+    no_aud_path = tmp_path / "fg_no_audio.mp4"
+    _write_video(
+        no_aud_path, [_make_synthetic_screen_frame(subject_x=130) for _ in range(10)], fps=10, with_audio=False
+    )
+    with Session(engine, expire_on_commit=False) as s:
+        na_src, _ = sources.add(s, str(no_aud_path))
+        proj_na = projects.create(s, "Green No Audio")
+        projects.add_source(s, proj_na, na_src)
+        s.commit()
+        pid_na, na_id = proj_na.id, na_src.id
+    r_na1 = client.post(
+        f"/api/projects/{pid_na}/timeline/add",
+        json={"base": None, "source_id": na_id, "kind": "source", "at": "0", "lane": 0},
+    )
+    assert r_na1.status_code == 201
+    r_na2 = client.post(
+        f"/api/projects/{pid_na}/timeline/edit",
+        json={
+            "base": r_na1.json()["revision"],
+            "op": "filter_add",
+            "kind": "greenscreen",
+            "at": "0",
+            "length": "0.5",
+            "lane": 0,
+            "shots": [],
+            "params": {"use_contour_matte": False},
+        },
+    )
+    assert r_na2.status_code == 200
+    fid_na = r_na2.json()["doc"]["filters"][0]["id"]
+    r_fg = client.get(
+        f"/api/projects/{pid_na}/timeline/greenscreen/export", params={"filter_id": fid_na, "fmt": "fg_mp4"}
+    )
+    assert r_fg.status_code == 200, r_fg.text
+    assert r_fg.headers["content-type"] == "video/mp4"
+    fg_out_path = tmp_path / "exported_fg.mp4"
+    fg_out_path.write_bytes(r_fg.content)
+    fg_probe = media.probe(str(fg_out_path))
+    assert fg_probe.video is not None
+    assert fg_probe.audio is None
+
+    with Session(engine) as s:
+        proj_na = projects.get(s, pid_na)
+        with pytest.raises(ValueError, match="unsupported export format"):
+            greenscreen.export_clip(s, proj_na, fid_na, fmt="webm")  # type: ignore[arg-type]

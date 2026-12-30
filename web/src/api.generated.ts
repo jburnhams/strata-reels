@@ -705,6 +705,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/timeline/greenscreen/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Greenscreen Clip
+         * @description Export the keyed green screen filter span at native resolution as ProRes 4444 RGBA (.mov), soft alpha matte (.mp4), or despilled foreground (.mp4).
+         */
+        get: operations["export_greenscreen_clip_api_projects__project_id__timeline_greenscreen_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/timeline/greenscreen/preview": {
         parameters: {
             query?: never;
@@ -6874,6 +6894,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DetectScreenOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_greenscreen_clip_api_projects__project_id__timeline_greenscreen_export_get: {
+        parameters: {
+            query: {
+                filter_id: string;
+                fmt?: "rgba_mov" | "matte_mp4" | "fg_mp4";
+            };
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": unknown;
+                    "video/quicktime": unknown;
                 };
             };
             /** @description Validation Error */

@@ -9,6 +9,7 @@ import {
   Alert,
   AsyncButton,
   Button,
+  ButtonLink,
   type EditableRegion,
   Field,
   NativeSelect,
@@ -75,6 +76,7 @@ export function GreenScreenEditor({ filter, values, onChange, disabled, picture,
   const [detected, setDetected] = useState<DetectScreen | null>(null)
   const [view, setView] = useState<'composite' | 'alpha'>('composite')
   const [framePct, setFramePct] = useState(50)
+  const [exportFmt, setExportFmt] = useState<'rgba_mov' | 'matte_mp4' | 'fg_mp4'>('rgba_mov')
 
   const detect = useAsyncAction(async (pid: number) => {
     const res = await api.post('/api/projects/{project_id}/timeline/greenscreen/detect', {
@@ -112,6 +114,15 @@ export function GreenScreenEditor({ filter, values, onChange, disabled, picture,
             at: previewAt.toFixed(3),
             view,
             v: previewKey,
+          }).toString()}`,
+        )
+      : null
+  const exportUrl =
+    projectId !== undefined
+      ? api.url(
+          `/api/projects/${projectId}/timeline/greenscreen/export?${new URLSearchParams({
+            filter_id: filter.id,
+            fmt: exportFmt,
           }).toString()}`,
         )
       : null
@@ -205,6 +216,26 @@ export function GreenScreenEditor({ filter, values, onChange, disabled, picture,
           <Field label="Preview frame (% of filter)">
             <Slider value={framePct} onChange={setFramePct} min={0} max={100} step={5} unit="percent" aria-label="Preview frame" />
           </Field>
+        </div>
+      )}
+      {exportUrl && (
+        <div className="grid gap-2">
+          <Field label="Masked clip export" hint="Downloads the keyed filter span at native source resolution.">
+            <NativeSelect
+              value={exportFmt}
+              disabled={disabled}
+              onChange={e => setExportFmt(e.target.value as 'rgba_mov' | 'matte_mp4' | 'fg_mp4')}
+            >
+              <option value="rgba_mov">ProRes 4444 RGBA (.mov)</option>
+              <option value="matte_mp4">Alpha matte (.mp4)</option>
+              <option value="fg_mp4">Foreground on grey (.mp4)</option>
+            </NativeSelect>
+          </Field>
+          <div>
+            <ButtonLink href={exportUrl} download variant="outline">
+              Export masked clip
+            </ButtonLink>
+          </div>
         </div>
       )}
     </section>

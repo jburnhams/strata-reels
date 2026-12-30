@@ -258,6 +258,7 @@ export const paths = {
   timelineVisionMixer: '/api/projects/:id/timeline/visionmixer',
   timelineGreenScreenDetect: '/api/projects/:id/timeline/greenscreen/detect',
   timelineGreenScreenPreview: '/api/projects/:id/timeline/greenscreen/preview',
+  timelineGreenScreenExport: '/api/projects/:id/timeline/greenscreen/export',
   timelineStill: '/api/projects/:id/timeline/still',
   sourceStill: '/api/sources/:id/still',
   sourceStills: '/api/sources/:id/stills',
@@ -1159,6 +1160,16 @@ export const handlers = [
     at(paths.timelineGreenScreenPreview),
     () => new HttpResponse(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { headers: { 'Content-Type': 'image/jpeg' } }),
   ),
+  http.get(at(paths.timelineGreenScreenExport), ({ request }) => {
+    const fmt = new URL(request.url).searchParams.get('fmt') ?? 'rgba_mov'
+    const isMov = fmt === 'rgba_mov'
+    return new HttpResponse(new Uint8Array([0, 0, 0, 0]), {
+      headers: {
+        'Content-Type': isMov ? 'video/quicktime' : 'video/mp4',
+        'Content-Disposition': `attachment; filename="clip-${isMov ? 'rgba.mov' : fmt === 'matte_mp4' ? 'matte.mp4' : 'fg.mp4'}"`,
+      },
+    })
+  }),
   http.get(
     at(paths.timelineStill),
     () =>

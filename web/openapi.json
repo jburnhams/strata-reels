@@ -10224,6 +10224,67 @@
     "summary": "Detect Greenscreen"
    }
   },
+  "/api/projects/{project_id}/timeline/greenscreen/export": {
+   "get": {
+    "description": "Export the keyed green screen filter span at native resolution as ProRes 4444 RGBA (.mov), soft alpha matte (.mp4), or despilled foreground (.mp4).",
+    "operationId": "export_greenscreen_clip_api_projects__project_id__timeline_greenscreen_export_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "title": "Project Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "filter_id",
+      "required": true,
+      "schema": {
+       "title": "Filter Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "fmt",
+      "required": false,
+      "schema": {
+       "default": "rgba_mov",
+       "enum": [
+        "rgba_mov",
+        "matte_mp4",
+        "fg_mp4"
+       ],
+       "title": "Fmt",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "video/mp4": {},
+       "video/quicktime": {}
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Export Greenscreen Clip"
+   }
+  },
   "/api/projects/{project_id}/timeline/greenscreen/preview": {
    "get": {
     "description": "Render a single keyed JPEG preview frame for a green screen filter.",

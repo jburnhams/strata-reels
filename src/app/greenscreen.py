@@ -25,6 +25,7 @@ import itertools
 import json
 import math
 import os
+import re
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
@@ -45,6 +46,9 @@ from app.models import Project, Source
 NAME = "greenscreen"
 VERSION = 1
 BACKGROUNDS: tuple[str, ...] = ("lower_lane", "checker", "sky", "light", "dark", "black", "white", "alpha")
+ExportFormat = Literal["rgba_mov", "matte_mp4", "fg_mp4"]
+EXPORT_FORMATS: tuple[str, ...] = ("rgba_mov", "matte_mp4", "fg_mp4")
+_SLUG = re.compile(r"[^a-zA-Z0-9._-]+")
 
 _cv2: Any = cv2  # cv2 ships partial/dynamic stubs under pyright strict
 _np: Any = np  # numpy 2.x overloads have partially-unknown stub signatures under pyright strict
@@ -63,6 +67,7 @@ _DEFAULTS: dict[str, Any] = {
     "edge_blur": 4,
     "despill": 1.0,
     "min_blob_px": 350,
+    "keep_largest_only": True,
     "background": "lower_lane",
     "background_source_id": 0,
     "scale": 1.0,
@@ -238,6 +243,19 @@ SCHEMA: list[dict[str, object]] = [
         "unit": "px",
         "choices": [],
         "help": "Removes isolated foreground islands smaller than this area (scaled relative to 1080p).",
+        "group": "Key",
+    },
+    {
+        "name": "keep_largest_only",
+        "label": "Keep main subject only",
+        "kind": "bool",
+        "default": True,
+        "min": None,
+        "max": None,
+        "step": None,
+        "unit": "",
+        "choices": [],
+        "help": "Remove disconnected specks and background slivers not attached to the largest foreground subject.",
         "group": "Key",
     },
     {
@@ -577,6 +595,16 @@ def despill_and_unmix(
     return _np.asarray(_np.clip(out, 0.0, 255.0), dtype=_np.float32)
 
 
+def keep_largest_component(alpha: NDArray[np.float32], *, threshold: float = 0.02) -> NDArray[np.float32]:
+    """Keep only the single largest 8-connected foreground component while preserving soft attached edge alpha."""
+    bw = (alpha > threshold).astype(_np.uint8)
+    num, labels, stats, _ = _cv2.connectedComponentsWithStats(bw, connectivity=8)
+    if num <= 1:
+        return _np.zeros_like(alpha, dtype=_np.float32)
+    best = 1 + int(_np.argmax(stats[1:, _cv2.CC_STAT_AREA]))
+    return _np.asarray(_np.where(labels == best, alpha, 0.0), dtype=_np.float32)
+
+
 def _crop_pixel_box(w: int, h: int, p: dict[str, Any]) -> tuple[int, int, int, int]:
     cx, cy, cw, ch = float(p["crop_x"]), float(p["crop_y"]), float(p["crop_w"]), float(p["crop_h"])
     x0 = max(0, min(w - 2, round(cx * w)))
@@ -692,6 +720,11 @@ def key_frame(
                 keep[labels == i] = 1
     else:
         keep = core_raw
+    if bool(p["keep_largest_only"]):
+        num_k, labels_k, stats_k, _ = _cv2.connectedComponentsWithStats(keep, connectivity=8)
+        if num_k > 1:
+            best_k = 1 + int(_np.argmax(stats_k[1:, _cv2.CC_STAT_AREA]))
+            keep = (labels_k == best_k).astype(_np.uint8)
 
     keep = _cv2.morphologyEx(keep, _cv2.MORPH_CLOSE, _cv2.getStructuringElement(_cv2.MORPH_ELLIPSE, (9, 9)))
     sure_fg = _cv2.erode(keep, _cv2.getStructuringElement(_cv2.MORPH_ELLIPSE, (7, 7)))
@@ -704,6 +737,8 @@ def key_frame(
     alpha = _np.clip((alpha - 0.03) / 0.94, 0.0, 1.0).astype(_np.float32)
     if gmatte is not None:
         alpha = alpha * gmatte.astype(_np.float32)
+    if bool(p["keep_largest_only"]):
+        alpha = keep_largest_component(alpha, threshold=0.02)
 
     fg = despill_and_unmix(f, alpha, screen_map, strength=float(p["despill"]))
     return _np.asarray(fg, dtype=_np.float32), _np.asarray(alpha, dtype=_np.float32)
@@ -1059,6 +1094,252 @@ def preview_frame(
         alpha_only=alpha_only,
     )
     return _encode_jpeg(comp)
+
+
+def _export_cache_key(source: Source, start_s: float, end_s: float, params: dict[str, Any], fmt: str) -> str:
+    ident = source.sha256 or source.fingerprint
+    raw = json.dumps(
+        {
+            "src": ident,
+            "start": round(start_s, 4),
+            "end": round(end_s, 4),
+            "params": params,
+            "fmt": fmt,
+            "v": VERSION,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+
+def _slug(text: str) -> str:
+    return _SLUG.sub("-", text).strip("-.") or "clip"
+
+
+def _encode_export_frame(
+    fg_arr: NDArray[np.float32],
+    a_arr: NDArray[np.float32],
+    *,
+    out_w: int,
+    out_h: int,
+    fmt: ExportFormat,
+) -> bytes:
+    fg_c = fg_arr[:out_h, :out_w]
+    a_c = _np.clip(a_arr[:out_h, :out_w], 0.0, 1.0)
+    if fmt == "rgba_mov":
+        a_u8 = _np.round(a_c * 255.0).astype(_np.uint8)
+        rgb_u8 = _np.clip(fg_c, 0.0, 255.0).astype(_np.uint8)
+        rgb_u8[a_u8 == 0] = 0
+        return bytes(_np.dstack([rgb_u8, a_u8]).tobytes())
+    if fmt == "matte_mp4":
+        a_u8 = _np.round(a_c * 255.0).astype(_np.uint8)
+        return bytes(_np.repeat(a_u8[..., None], 3, axis=-1).tobytes())
+    comp = _np.clip(fg_c * a_c[..., None] + 128.0 * (1.0 - a_c[..., None]), 0.0, 255.0).astype(_np.uint8)
+    return bytes(comp.tobytes())
+
+
+def export_clip(
+    db: Session,
+    project: Project,
+    filter_id: str,
+    *,
+    fmt: ExportFormat = "rgba_mov",
+) -> tuple[str, str, str]:
+    """Export the keyed filter span at native resolution as ProRes 4444 RGBA (`.mov`), alpha matte (`.mp4`), or despilled foreground on grey (`.mp4`)."""
+    from app import timelines
+
+    if fmt not in EXPORT_FORMATS:
+        raise ValueError(f"unsupported export format {fmt!r}; expected one of {', '.join(EXPORT_FORMATS)}")
+    doc = timelines.get(db, project).doc
+    flt, shot = shot_for_filter(doc, filter_id)
+    p = validate_params(flt.get("params") or {})
+    source = db.get(Source, int(shot["source_id"]))
+    if source is None:
+        raise KeyError(f"source {shot['source_id']} is gone")
+
+    probe = media.Probe.from_json(source.path, source.probe)
+    if probe.video is None or not probe.video.width or not probe.video.height:
+        raise ValueError(f"{source.name} has no video dimensions")
+    src_w = max(2, int(probe.video.width) // 2 * 2)
+    src_h = max(2, int(probe.video.height) // 2 * 2)
+    rate = sources.video_rate(source)
+    fps = float(rate.fps) if rate is not None else 25.0
+
+    flt_at = mediatime.rational(flt["at"])
+    flt_end = flt_at + mediatime.rational(flt["length"])
+    shot_at = mediatime.rational(shot["at"])
+    shot_start = mediatime.rational(shot["start"])
+    shot_end = mediatime.rational(shot["end"])
+    shot_tl_end = shot_at + (shot_end - shot_start)
+    tl_lo = max(flt_at, shot_at)
+    tl_hi = min(flt_end, shot_tl_end)
+    if tl_hi <= tl_lo:
+        raise ValueError("green screen filter does not overlap its video shot")
+
+    clip_off, _ = sources.clip_exact_bounds(source)
+    src_start = float(shot_start + (tl_lo - shot_at) + clip_off)
+    src_end = float(shot_start + (tl_hi - shot_at) + clip_off)
+    dur = max(1.0 / fps, src_end - src_start)
+    frames = max(1, round(dur * fps))
+
+    if bool(p["crop_to_box"]):
+        x0, y0, x1, y1 = _crop_pixel_box(src_w, src_h, p)
+        out_w = max(2, (x1 - x0) // 2 * 2)
+        out_h = max(2, (y1 - y0) // 2 * 2)
+    else:
+        out_w, out_h = src_w, src_h
+
+    if fmt == "rgba_mov":
+        ext, suffix, media_type = "mov", "rgba", "video/quicktime"
+    elif fmt == "matte_mp4":
+        ext, suffix, media_type = "mp4", "matte", "video/mp4"
+    else:
+        ext, suffix, media_type = "mp4", "fg", "video/mp4"
+
+    stem = _slug(os.path.splitext(source.name)[0])
+    filename = f"{stem}-{_slug(filter_id)}-{suffix}.{ext}"
+    export_dir = os.path.join(_cache_dir(), "exports")
+    os.makedirs(export_dir, exist_ok=True)
+    cache_key = _export_cache_key(source, src_start, src_end, p, fmt)
+    out_path = os.path.join(export_dir, f"{cache_key}.{ext}")
+    if os.path.isfile(out_path):
+        return out_path, filename, media_type
+
+    contour: NDArray[np.uint8] | None = None
+    if bool(p["use_contour_matte"]):
+        contour, _ = cached_contour_mask(source, src_start, src_end)
+
+    exe = media.tool("ffmpeg")
+    has_audio = probe.audio is not None and fmt in ("rgba_mov", "fg_mp4")
+    in_pix = "rgba" if fmt == "rgba_mov" else "rgb24"
+    dec_proc = subprocess.Popen(  # noqa: S603 - fixed ffmpeg argv
+        [
+            exe,
+            "-nostdin",
+            "-hide_banner",
+            "-v",
+            "error",
+            "-ss",
+            f"{max(0.0, src_start):.6f}",
+            "-i",
+            source.path,
+            "-vf",
+            f"scale={src_w}:{src_h}:flags=area",
+            "-frames:v",
+            str(frames),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ],
+        stdout=subprocess.PIPE,
+    )
+
+    frame_bytes = src_w * src_h * 3
+
+    def _work(fr_rgb: NDArray[np.uint8]) -> bytes:
+        fg_arr, a_arr = key_frame(fr_rgb, p, contour_mask=contour)
+        return _encode_export_frame(fg_arr, a_arr, out_w=out_w, out_h=out_h, fmt=fmt)
+
+    with files.atomic_path(out_path) as tmp_out:
+        enc_cmd: list[str] = [
+            exe,
+            "-nostdin",
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            in_pix,
+            "-s",
+            f"{out_w}x{out_h}",
+            "-r",
+            f"{fps:.6f}",
+            "-i",
+            "-",
+        ]
+        if has_audio:
+            enc_cmd += [
+                "-ss",
+                f"{max(0.0, src_start):.6f}",
+                "-t",
+                f"{dur:.6f}",
+                "-i",
+                source.path,
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-shortest",
+            ]
+        else:
+            enc_cmd += ["-an"]
+
+        if fmt == "rgba_mov":
+            enc_cmd += [
+                "-c:v",
+                "prores_ks",
+                "-profile:v",
+                "4444",
+                "-vendor",
+                "apl0",
+                "-pix_fmt",
+                "yuva444p10le",
+                "-f",
+                "mov",
+                tmp_out,
+            ]
+        else:
+            enc_cmd += [
+                "-c:v",
+                "libx264",
+                "-crf",
+                "16",
+                "-preset",
+                "medium",
+                "-pix_fmt",
+                "yuv420p",
+                "-f",
+                "mp4",
+                tmp_out,
+            ]
+
+        enc_proc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE)  # noqa: S603 - fixed ffmpeg argv
+        batch_size = 8
+        try:
+            if dec_proc.stdout is None or enc_proc.stdin is None:
+                raise RuntimeError("ffmpeg pipes failed to open")
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                batch: list[NDArray[np.uint8]] = []
+                for _ in range(frames):
+                    raw_fg = _read_exact(dec_proc.stdout, frame_bytes)
+                    if raw_fg is None:
+                        break
+                    batch.append(_np.frombuffer(raw_fg, dtype=_np.uint8).reshape((src_h, src_w, 3)).copy())
+                    if len(batch) >= batch_size:
+                        for encoded in pool.map(_work, batch):
+                            enc_proc.stdin.write(encoded)
+                        batch.clear()
+                if batch:
+                    for encoded in pool.map(_work, batch):
+                        enc_proc.stdin.write(encoded)
+        finally:
+            if dec_proc.stdout is not None:
+                dec_proc.stdout.close()
+            if enc_proc.stdin is not None:
+                enc_proc.stdin.close()
+            dec_proc.wait()
+            rc = enc_proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"ffmpeg exited {rc} exporting green screen clip")
+    return out_path, filename, media_type
 
 
 def has_active_greenscreen(doc: dict[str, Any], lo: Fraction, hi: Fraction) -> bool:

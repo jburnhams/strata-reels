@@ -67,6 +67,7 @@ describe('GreenScreenEditor', () => {
     expect(screen.getByText('No picture of this shot yet')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Detect green screen' })).not.toBeInTheDocument()
     expect(screen.queryByAltText('Keyed green screen preview')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Export masked clip' })).not.toBeInTheDocument()
   })
 
   it('auto-detects bounds, exposes tight pure-green crop and reset crop, and renders diagnostics', async () => {
@@ -158,5 +159,14 @@ describe('GreenScreenEditor', () => {
     const firstOpt = select.querySelectorAll('option')[1] as HTMLOptionElement
     await user.selectOptions(select, firstOpt.value)
     expect(seen).toHaveBeenLastCalledWith({ background_source_id: Number(firstOpt.value) })
+
+    const exportLink = screen.getByRole('link', { name: 'Export masked clip' })
+    expect(exportLink.getAttribute('href')).toContain('/api/projects/1/timeline/greenscreen/export?')
+    expect(exportLink.getAttribute('href')).toContain('fmt=rgba_mov')
+    const fmtSelect = screen.getByRole('combobox', { name: 'Masked clip export' })
+    await user.selectOptions(fmtSelect, 'matte_mp4')
+    expect(exportLink.getAttribute('href')).toContain('fmt=matte_mp4')
+    await user.selectOptions(fmtSelect, 'fg_mp4')
+    expect(exportLink.getAttribute('href')).toContain('fmt=fg_mp4')
   })
 })

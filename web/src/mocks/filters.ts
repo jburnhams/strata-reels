@@ -51,6 +51,7 @@ export const filterKinds: FilterKinds = {
         s('edge_blur', 'Guided edge radius', 'int', 4, { min: 1, max: 12, step: 1, unit: 'px', group: 'Key' }),
         s('despill', 'Despill strength', 'float', 1, { min: 0, max: 1.5, step: 0.05, group: 'Key' }),
         s('min_blob_px', 'Speckle threshold', 'int', 350, { min: 0, max: 5000, step: 25, unit: 'px', group: 'Key' }),
+        s('keep_largest_only', 'Keep main subject only', 'bool', true, { group: 'Key' }),
         s('background', 'Background', 'choice', 'lower_lane', {
           choices: ['lower_lane', 'checker', 'sky', 'light', 'dark', 'black', 'white', 'alpha'],
           group: 'Composite',

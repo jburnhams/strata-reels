@@ -721,6 +721,27 @@ def create_app(*, run_jobs: Literal["processes", "threads", "off"] = "processes"
         return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": REVALIDATE})
 
     @app.get(
+        "/api/projects/{project_id}/timeline/greenscreen/export",
+        response_class=FileResponse,
+        responses={200: {"content": {"video/quicktime": {}, "video/mp4": {}}}},
+    )
+    def export_greenscreen_clip(
+        project_id: int,
+        filter_id: str,
+        s: DbSession,
+        fmt: greenscreen.ExportFormat = "rgba_mov",
+    ) -> FileResponse:
+        """Export the keyed green screen filter span at native resolution as ProRes 4444 RGBA (.mov), soft alpha matte (.mp4), or despilled foreground (.mp4)."""
+        project = projects.get(s, project_id)
+        path, filename, media_type = greenscreen.export_clip(s, project, filter_id, fmt=fmt)
+        return FileResponse(
+            path,
+            media_type=media_type,
+            filename=filename,
+            headers={"Cache-Control": REVALIDATE},
+        )
+
+    @app.get(
         "/api/projects/{project_id}/timeline/still",
         response_class=Response,
         responses={200: {"content": {"image/png": {}}}},
