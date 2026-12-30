@@ -50,7 +50,19 @@ from strata_python.grade import Grade, Look
 from strata_python.tasks import report_progress
 from strata_python.tasks.queue import Job, Queue
 
-from app import colour, derived, looks, projects, renders, results, settings, timeline_doc, timelines, visionmixer
+from app import (
+    colour,
+    derived,
+    greenscreen,
+    looks,
+    projects,
+    renders,
+    results,
+    settings,
+    timeline_doc,
+    timelines,
+    visionmixer,
+)
 from app import sources as sources_mod
 from app.models import Project, Source, TimelineRender, TimelineRevision
 
@@ -140,6 +152,7 @@ class Plan:
     custom_audio: bool = False
     mix_audio: tuple[MixTrack, ...] = ()
     vision_mix: visionmixer.VisionMixPlanOut | None = None
+    greenscreen_plan: greenscreen.GreenScreenPlanOut | None = None
 
 
 def _visible_video_slices(
@@ -471,8 +484,27 @@ def plan(
             if ps.segments:
                 vm_plan = ps
                 custom_audio = True
+    gs_plan: greenscreen.GreenScreenPlanOut | None = None
+    if (
+        "effects" not in prof.skip
+        and vm_plan is None
+        and greenscreen.has_active_greenscreen(doc, origin, origin + total)
+    ):
+        cand_gs = greenscreen.plan_greenscreen(db, doc, lo=origin, hi=origin + total)
+        if cand_gs.segments:
+            gs_plan = cand_gs
+            custom_audio = True
     mix_audio = _plan_mix_audio(db, doc, prof, origin, total) if custom_audio else ()
-    return Plan(placed, rest, origin, total, custom_audio=custom_audio, mix_audio=mix_audio, vision_mix=vm_plan)
+    return Plan(
+        placed,
+        rest,
+        origin,
+        total,
+        custom_audio=custom_audio,
+        mix_audio=mix_audio,
+        vision_mix=vm_plan,
+        greenscreen_plan=gs_plan,
+    )
 
 
 def _effects(doc: dict[str, Any], prof: Profile, origin: Fraction, total: Fraction) -> tuple[effects.Applied, ...]:
@@ -483,7 +515,7 @@ def _effects(doc: dict[str, Any], prof: Profile, origin: Fraction, total: Fracti
     for f in sorted(
         doc.get("filters") or (), key=lambda f: (int(f.get("lane") or 0), mediatime.rational(f["at"]), f["id"])
     ):
-        if f.get("kind") == visionmixer.NAME:
+        if f.get("kind") in (visionmixer.NAME, greenscreen.NAME):
             continue
         a = mediatime.rational(f["at"]) - origin
         b = a + mediatime.rational(f["length"])
@@ -701,6 +733,17 @@ def key_of(db: Session, project: Project, prof: Profile, p: Plan, output: render
                     vm_looks_key[str(sid)] = [lid, files.sha256_hex(resolved.path), round(resolved.strength, 6)]
             if vm_looks_key:
                 data["vision_mix_looks"] = vm_looks_key
+    if p.greenscreen_plan is not None:
+        gs_ids = _greenscreen_source_ids(p.greenscreen_plan)
+        for sid in gs_ids:
+            source = db.get(Source, sid)
+            if source is None or source.sha256 is None:
+                raise ValueError(
+                    f"a green screen source (source {sid}) is not hashed yet: render it after the hash step"
+                )
+            shas[str(source.id)] = source.sha256
+        data["greenscreen_version"] = greenscreen.VERSION
+        data["greenscreen_plan"] = p.greenscreen_plan.model_dump(mode="json")
     if project.aspect_ratio is not None:
         data["aspect_ratio"] = project.aspect_ratio
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
@@ -1103,6 +1146,15 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
                     resolved = looks.resolve(lid, strength)
                     if resolved is not None and resolved.strength > 0.0:
                         vm_source_looks[tile.source_id] = resolved
+    if p.greenscreen_plan is not None:
+        member_ids = {m.id for m in projects.members(db, project)}
+        for sid in _greenscreen_source_ids(p.greenscreen_plan):
+            if sid not in sources:
+                s = db.get(Source, sid)
+                if s is None or s.id not in member_ids:
+                    raise KeyError(f"source {sid} is not in the project")
+                jobs.same_footage(s.path, s.fingerprint)
+                sources[sid] = s
     total = float(p.length)
     rel = os.path.join(folder(r.key), "timeline.mp4")
     home = settings.SETTINGS.home()
@@ -1152,6 +1204,48 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
             width=(vid.width if vid and vid.width else out_w),
             height=(vid.height if vid and vid.height else out_h),
             command=["ffmpeg", "visionmixer", target],
+            ffmpeg="ffmpeg",
+            sha256=files.sha256_hex(target),
+            bytes=os.path.getsize(target),
+            cuts=[],
+            output=output.to_json(),
+        )
+    elif p.greenscreen_plan is not None and p.greenscreen_plan.segments:
+        first_fg = sources[p.greenscreen_plan.segments[0].fg_source_id]
+        pr_first = media.Probe.from_json(first_fg.path, first_fg.probe)
+        src_w = int(pr_first.video.width) if pr_first.video and pr_first.video.width else 1920
+        src_h = int(pr_first.video.height) if pr_first.video and pr_first.video.height else 1080
+        out_h = int(output.height) if output.height is not None else src_h
+        target_aspect = projects.parse_aspect(project.aspect_ratio)
+        eff_aspect = target_aspect if target_aspect is not None else src_w / max(1, src_h)
+        out_w = max(2, round(out_h * eff_aspect) & ~1)
+        out_h = max(2, out_h & ~1)
+        rate_s = pr_first.video.raw.get("r_frame_rate") if pr_first.video else None
+        rate = mediatime.Rate(mediatime.rational(rate_s)) if rate_s else mediatime.Rate(Fraction(25, 1))
+        greenscreen.render_greenscreen_timeline(
+            p.greenscreen_plan,
+            sources,
+            target,
+            width=out_w,
+            height=out_h,
+            fps=float(rate.fps),
+            crf=output.crf,
+            preset=output.preset,
+            origin_s=float(p.origin),
+            total_s=total,
+            progress=lambda s: report_progress(int(s), int(total) or None, f"render: {int(s)} s of {int(total)} s"),
+        )
+        _mix_audio_onto(target, p.mix_audio, total)
+        pr = media.probe(target)
+        vid = pr.video
+        made = render.Rendered(
+            probe=pr,
+            frames=round(float(p.length) * float(rate.fps)),
+            duration=p.length,
+            rate=rate,
+            width=(vid.width if vid and vid.width else out_w),
+            height=(vid.height if vid and vid.height else out_h),
+            command=["ffmpeg", "greenscreen", target],
             ffmpeg="ffmpeg",
             sha256=files.sha256_hex(target),
             bytes=os.path.getsize(target),
@@ -1230,6 +1324,20 @@ def make(db: Session, r: TimelineRender, *, job_id: int | None = None) -> Timeli
     r.finished = datetime.datetime.now(datetime.UTC)
     db.commit()
     return r
+
+
+def _greenscreen_source_ids(gs_plan: greenscreen.GreenScreenPlanOut) -> list[int]:
+    """Every unique source ID referenced by a green screen compositing plan (foreground, lower lane, and background source)."""
+    ids: set[int] = set()
+    for seg in gs_plan.segments:
+        ids.add(seg.fg_source_id)
+        if seg.bg_source_id is not None:
+            ids.add(seg.bg_source_id)
+        if seg.params:
+            bg_src_id = int(seg.params.get("background_source_id") or 0)
+            if bg_src_id > 0:
+                ids.add(bg_src_id)
+    return sorted(ids)
 
 
 def run(job: Job) -> dict[str, Any]:

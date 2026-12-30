@@ -26,6 +26,7 @@ import {
 import { api, type FilterKinds, keys, type TimelineEdit } from '../api'
 import { changedParams, type DocFilter, type FilterDomain, filterLabel, type Setting, valuesOf } from './filterDoc'
 import './CameraEditor'
+import './GreenScreenEditor'
 import { filterEditorFor } from './filterEditors'
 import { ParamForm } from './ParamForm'
 import { usePictureUnder } from './pictureUnder'
